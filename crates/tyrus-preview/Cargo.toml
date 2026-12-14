@@ -1,6 +1,6 @@
 [package]
 name = "tyrus-preview"
-description = "tyrus's panel on the right: pictures"
+description = "tyrus's panel on the right: pictures, Markdown and text"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,6 +9,10 @@ publish.workspace = true
 [dependencies]
 gpui-kit.workspace = true
 image.workspace = true
+markdown.workspace = true
+chrono.workspace = true
+# a board's settings keep their order
+serde_json = { workspace = true, features = ["preserve_order"] }
 tyrus-ui.workspace = true
 log.workspace = true
 anyhow.workspace = true

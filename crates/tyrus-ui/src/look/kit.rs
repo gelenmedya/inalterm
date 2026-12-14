@@ -16,6 +16,7 @@ pub fn apply_to_kit(look: &Look, colors: &mut ThemeColor) {
     colors.ring = p.accent;
     colors.primary = p.accent;
     colors.primary_foreground = p.accent_text;
+    colors.link = p.accent;
     colors.danger = p.danger;
     colors.secondary = p.tile_bg;
     colors.secondary_hover = p.tile_hover;

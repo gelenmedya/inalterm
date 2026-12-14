@@ -21,33 +21,32 @@ const EDITORS: [&str; 4] = ["nvim", "vim", "micro", "nano"];
 
 /// Starts the user's shell the way a terminal does, so its files set PATH and EDITOR, and runs `PICK` in it. The
 /// values travel as variables: nothing of the file's name is read as shell text.
-/// Arguments: the script, the file, the editor from the settings, the message for "none found".
-const LOGIN: &str = r#"export TYRUS_PICK="$1" TYRUS_FILE="$2" TYRUS_EDITOR="$3" TYRUS_NONE="$4" TYRUS_ZDOTDIR="$ZDOTDIR"; exec "${SHELL:-/bin/sh}" -l -i -c 'exec /bin/sh -c "$TYRUS_PICK"'"#;
+/// Arguments: the script, the file, the editor from the settings.
+const LOGIN: &str = r#"export TYRUS_PICK="$1" TYRUS_FILE="$2" TYRUS_EDITOR="$3"; exec "${SHELL:-/bin/sh}" -l -i -c 'exec /bin/sh -c "$TYRUS_PICK"'"#;
 
-/// The first editor that is there opens the file; with none, the message and a shell to install one from. (That shell
-/// is not exec'd: with the process id of the one before it, what both start by that id gets in each other's way, as
-/// powerlevel10k's gitstatus does.)
-const PICK: &str = r#"file=$TYRUS_FILE none=$TYRUS_NONE zdotdir=$TYRUS_ZDOTDIR first=$TYRUS_EDITOR
-unset TYRUS_PICK TYRUS_FILE TYRUS_EDITOR TYRUS_NONE TYRUS_ZDOTDIR
+/// What the terminal ends with where Linux has no editor.
+pub const NO_EDITOR: i32 = 97;
+
+/// The first editor that is there opens the file.
+const PICK: &str = r#"file=$TYRUS_FILE first=$TYRUS_EDITOR
+unset TYRUS_PICK TYRUS_FILE TYRUS_EDITOR
 for e in "$first" "$VISUAL" "$EDITOR" nvim vim micro nano vi; do
   [ -n "$e" ] || continue
   command -v "${e%% *}" >/dev/null 2>&1 || continue
   exec /bin/sh -c "$e \"\$1\"" sh "$file"
 done
-printf '%s\n\n' "$none"
-[ -z "$zdotdir" ] || export ZDOTDIR="$zdotdir"
-"${SHELL:-/bin/sh}" -l"#;
+exit 97"#;
 
 /// What opens `file`, and the shell the terminal counts as (for a split, for paths typed into it). `shell`: the one in
-/// use. `setting`: the editor from the settings, "" for automatic. `none`: what to say when there is no editor (WSL).
-/// `None` when Windows has no terminal editor.
-pub fn editor_command(file: &Path, cwd: &Path, shell: Option<&ShellProfile>, setting: &str, none: &str) -> Option<(ShellProfile, Command)> {
+/// use. `setting`: the editor from the settings, "" for automatic. `None` when Windows has no terminal editor; that Linux
+/// has none only shows when the command runs (`NO_EDITOR`).
+pub fn editor_command(file: &Path, cwd: &Path, shell: Option<&ShellProfile>, setting: &str) -> Option<(ShellProfile, Command)> {
     let in_wsl = match wsl::split(file) {
         Some((distro, _)) => pick_shell(&format!("wsl:{distro}")).filter(|s| s.id.starts_with("wsl")),
         None => shell.filter(|s| s.id == "wsl" || s.id.starts_with("wsl:")).cloned(),
     };
     if let Some(profile) = in_wsl {
-        let cmd = linux_command(&profile, file, cwd, setting, none);
+        let cmd = linux_command(&profile, file, cwd, setting);
         return Some((profile, cmd));
     }
     let (program, mut args) = find_editor(setting)?;
@@ -56,10 +55,10 @@ pub fn editor_command(file: &Path, cwd: &Path, shell: Option<&ShellProfile>, set
     Some((profile, Command { program: program.to_string_lossy().into_owned(), args }))
 }
 
-fn linux_command(profile: &ShellProfile, file: &Path, cwd: &Path, setting: &str, none: &str) -> Command {
+fn linux_command(profile: &ShellProfile, file: &Path, cwd: &Path, setting: &str) -> Command {
     let mut args = profile.args.clone();
     args.extend(["--cd".into(), wsl::linux_path(cwd), "--exec".into(), "/bin/sh".into(), "-c".into(), LOGIN.into(), "sh".into()]);
-    args.extend([PICK.into(), wsl::linux_path(file), setting.trim().into(), none.into()]);
+    args.extend([PICK.into(), wsl::linux_path(file), setting.trim().into()]);
     Command { program: profile.program.to_string_lossy().into_owned(), args }
 }
 
@@ -161,12 +160,13 @@ mod tests {
 
     #[test]
     fn a_wsl_terminal_edits_in_linux() {
-        let (shell, cmd) = editor_command(Path::new(r"C:\a b\$(x).js"), Path::new(r"C:\a b"), Some(&arch()), " micro ", "none").unwrap();
+        let (shell, cmd) = editor_command(Path::new(r"C:\a b\$(x).js"), Path::new(r"C:\a b"), Some(&arch()), " micro ").unwrap();
         assert_eq!(shell.id, "wsl:Arch");
         assert_eq!(cmd.args[..6], ["-d", "Arch", "--cd", "/mnt/c/a b", "--exec", "/bin/sh"]);
         // the name is an argument of its own, never part of a script
-        assert_eq!(cmd.args[cmd.args.len() - 3..], ["/mnt/c/a b/$(x).js", "micro", "none"]);
+        assert_eq!(cmd.args[cmd.args.len() - 2..], ["/mnt/c/a b/$(x).js", "micro"]);
         assert!(!cmd.args.iter().any(|a| a.contains("$(x)") && a.contains("exec")));
+        assert!(PICK.ends_with(&format!("exit {NO_EDITOR}")));
     }
 
     #[cfg(windows)]

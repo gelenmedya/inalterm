@@ -78,6 +78,12 @@ text, never one element per cell, so a full screen of output costs about 0.07 ms
 - **A click opens a file**: text in a terminal editor, in a tab of its own (your `$EDITOR`, else nvim, vim, micro or
   nano; Settings › File tree names another), pictures (PNG, JPEG, GIF, WebP, SVG) in a panel on the right with zoom and
   pan. Other files open with Windows' program on a double click.
+- **Markdown** opens drawn in the same panel: click the check boxes, follow links, press Ctrl+E to edit. It saves by
+  itself and asks before it writes over what another program changed. With no terminal editor installed, the panel edits
+  code and text too.
+- **Kanban boards** in Markdown files, the same files Obsidian's Kanban plugin uses: drag cards and lists, check boxes,
+  tags, dates (type `@`), notes (`[[note]]`), limits (`Doing (5)`), search, archive. Beside the terminal or over the
+  whole window. An empty `.md` file becomes one with a click.
 - **Shells**: PowerShell 7, Windows PowerShell, cmd, Git Bash, Nushell and every WSL distribution, found on their own.
   New tabs and splits open in the folder the shell reports (OSC 7, OSC 9;9), and so does the file tree: inside WSL too
   (bash and zsh), also when you type `wsl` in PowerShell.

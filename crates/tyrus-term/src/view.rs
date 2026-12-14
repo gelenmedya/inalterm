@@ -583,12 +583,6 @@ impl TerminalView {
     fn handle_event(&mut self, event: EngineEvent, cx: &mut Context<Self>) {
         match event {
             EngineEvent::Cwd(path) => {
-                // an editor reports no folder: none was found, and a shell runs in its place from now on
-                if self.opts.command.take().is_some() {
-                    self.opts.title = None;
-                    self.title = self.shell.as_ref().map(|s| s.name.clone()).unwrap_or_default().into();
-                    cx.emit(TerminalEvent::BecameShell);
-                }
                 if self.cwd.as_ref() != Some(&path) {
                     self.cwd = Some(path.clone());
                     cx.emit(TerminalEvent::CwdChanged(path));

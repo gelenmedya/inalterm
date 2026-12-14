@@ -10,6 +10,8 @@ pub const DEFAULT_WIDTH: f32 = 1180.;
 pub const DEFAULT_HEIGHT: f32 = 760.;
 pub const DEFAULT_SIDEBAR: f32 = 260.;
 pub const DEFAULT_PREVIEW: f32 = 420.;
+/// Three lists of a Kanban board.
+pub const DEFAULT_BOARD: f32 = 880.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
@@ -34,13 +36,16 @@ pub struct State {
     pub sidebar_open: bool,
     pub sidebar_width: f32,
     pub preview_width: f32,
+    /// The panel's width while it shows a Kanban board, and whether the board takes the place of the panes.
+    pub board_width: f32,
+    pub board_expanded: bool,
     /// The splits and tabs of the last window closed.
     pub layout: Option<tyrus_panes::SerializedLayout>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { window: None, sidebar_open: true, sidebar_width: DEFAULT_SIDEBAR, preview_width: DEFAULT_PREVIEW, layout: None }
+        Self { window: None, sidebar_open: true, sidebar_width: DEFAULT_SIDEBAR, preview_width: DEFAULT_PREVIEW, board_width: DEFAULT_BOARD, board_expanded: false, layout: None }
     }
 }
 
@@ -96,6 +101,8 @@ mod tests {
             window: Some(SavedWindow { rect: Rect { x: 10., y: 20., w: 800., h: 600. }, maximized: true }),
             sidebar_open: false,
             sidebar_width: 300.,
+            board_width: 900.,
+            board_expanded: true,
             preview_width: 500.,
             layout: None,
         };

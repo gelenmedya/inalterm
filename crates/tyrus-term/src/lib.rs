@@ -35,7 +35,7 @@ mod wsl_hook;
 
 use std::path::PathBuf;
 
-pub use editor::{Command, editor_command};
+pub use editor::{Command, NO_EDITOR, editor_command};
 pub use shells::{ShellProfile, detect_shells, pick_shell};
 pub use view::TerminalView;
 pub use clip::paste_dir;
@@ -88,8 +88,6 @@ pub enum TerminalEvent {
     TitleChanged,
     /// The shell reported a new working folder (OSC 7 / OSC 9;9).
     CwdChanged(PathBuf),
-    /// The command it was started with (`SpawnOptions::command`) gave way to a shell.
-    BecameShell,
     /// The shell ended, with its exit code when known.
     Exited(Option<i32>),
     Bell,

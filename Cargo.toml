@@ -27,7 +27,9 @@ tyrus-preview = { path = "crates/tyrus-preview" }
 
 # Exactly this version: rustyfiles' GPUI Windows fork (patch below) is built for it. A newer gpui-kit asks for a newer
 # gpui-pre-windows, which the patch would then no longer replace.
-gpui-kit = "=0.9.0"
+gpui-kit = { version = "=0.9.0", features = ["syntect"] }
+# the Markdown parser GPUI's text view uses
+markdown = "1"
 # the image crate GPUI uses (RenderImage frames)
 image = { version = "0.25", default-features = false }
 serde = { version = "1", features = ["derive"] }
@@ -40,6 +42,8 @@ dirs = "6"
 # file watching (the file tree)
 notify = "8"
 serde_json = "1"
+# dates on Kanban cards (the calendar's type)
+chrono = "0.4"
 # Zed theme files allow comments and trailing commas
 serde_json_lenient = "0.2"
 # blocking HTTP (rustls) for Zed's extension registry

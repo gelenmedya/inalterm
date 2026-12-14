@@ -167,6 +167,12 @@ impl Workspace {
         subs.push(cx.subscribe_in(&tree, window, Self::on_tree));
         subs.push(cx.subscribe_in(&preview, window, |this, _, e: &PreviewEvent, window, cx| match e {
             PreviewEvent::Close => this.close_preview(window, cx),
+            PreviewEvent::Expand => {
+                this.state.board_expanded = !this.state.board_expanded;
+                this.state.save();
+                cx.notify();
+            }
+            PreviewEvent::Open(path) => this.open_file(path.clone(), Ask::Show, window, cx),
         }));
         // coming back to the window is looking at its active terminal
         subs.push(cx.observe_window_activation(window, |this, window, cx| {
@@ -189,13 +195,22 @@ impl Workspace {
             Theme::set_system_dark(tyrus_ui::look::is_dark(window.appearance()), cx);
         }));
 
+        subs.push(cx.on_app_quit(|this, cx| {
+            this.leave_preview(cx);
+            async {}
+        }));
+
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             if let Some(ws) = weak.upgrade() {
-                ws.update(cx, |ws, cx| {
+                return ws.update(cx, |ws, cx| {
+                    if !ws.leave_preview(cx) {
+                        return false;
+                    }
                     ws.save_state(window, cx);
                     // while the window still has its handle (detaching later works on a destroyed window)
                     ws.glass.stop();
+                    true
                 });
             }
             true
@@ -396,6 +411,11 @@ impl Workspace {
     fn on_panes(&mut self, _: &Entity<PaneGroup>, e: &PaneGroupEvent, window: &mut Window, cx: &mut Context<Self>) {
         match e {
             PaneGroupEvent::Empty => {
+                // text that could not be saved keeps the window
+                if !self.leave_preview(cx) {
+                    self.open_terminal(None, None, window, cx);
+                    return;
+                }
                 self.save_state(window, cx);
                 self.glass.stop();
                 window.remove_window();
@@ -451,12 +471,12 @@ impl Workspace {
                 }
                 cx.notify();
             }
-            TerminalEvent::BecameShell => {
-                if let Some((host, _)) = self.live_terms().find(|(_, t)| t == term) {
-                    host.update(cx, |h, _| h.file = None);
+            TerminalEvent::Exited(Some(tyrus_term::NO_EDITOR)) if self.is_editor(term, cx) => {
+                let file = self.live_terms().find(|(_, t)| t == term).and_then(|(h, _)| h.read(cx).file.clone());
+                self.close_editor(term.clone(), window, cx);
+                if let Some(file) = file {
+                    self.edit_in_panel(file, window, cx);
                 }
-                self.save_soon(cx);
-                cx.notify();
             }
             TerminalEvent::Exited(code) => {
                 // an editor that ended well takes its tab with it
@@ -510,7 +530,8 @@ impl Workspace {
         self.live_terms().any(|(h, t)| &t == term && h.read(cx).file.is_some())
     }
 
-    /// The file in a terminal editor, in a tab of its own (the one it already has, if it is open).
+    /// The file in a terminal editor, in a tab of its own (the one it already has, if it is open); in the panel where
+    /// there is none.
     fn edit_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.live_terms().find(|(h, t)| h.read(cx).file.as_ref() == Some(&path) && t.read(cx).exited().is_none());
         if let Some((host, _)) = open
@@ -526,10 +547,9 @@ impl Workspace {
             .filter(|c| path.starts_with(c))
             .or_else(|| path.parent().map(Path::to_path_buf))
             .unwrap_or_else(home);
-        let none = t!("No editor was found here. Install nvim, vim, micro or nano, or name yours in Settings.");
         let setting = Settings::get(cx).editor.clone();
-        let Some((shell, command)) = tyrus_term::editor_command(&path, &cwd, shell.as_ref(), &setting, none) else {
-            cx.open_with_system(&path);
+        let Some((shell, command)) = tyrus_term::editor_command(&path, &cwd, shell.as_ref(), &setting) else {
+            self.edit_in_panel(path, window, cx);
             return;
         };
         let title = path.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -555,16 +575,34 @@ impl Workspace {
         self.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
     }
 
+    /// A picture or Markdown in the panel on the right.
     fn show_preview(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.preview.update(cx, |p, cx| p.open(path, cx));
         self.preview_open = true;
-        // escape closes it right away
-        let handle = self.preview.read(cx).focus_handle(cx);
-        handle.focus(window, cx);
+        self.preview.update(cx, |p, cx| p.open(path, window, cx));
         cx.notify();
     }
 
+    /// Any text file in the panel's own editor.
+    fn edit_in_panel(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview_open = true;
+        self.preview.update(cx, |p, cx| p.edit(path, window, cx));
+        cx.notify();
+    }
+
+    /// Saves what was typed in the panel. False when that needs an answer, which the panel then asks for.
+    fn leave_preview(&mut self, cx: &mut Context<Self>) -> bool {
+        self.preview.update(cx, |p, cx| p.save(cx))
+    }
+
+    /// A board remembers a width of its own.
+    fn preview_width(&mut self, cx: &App) -> &mut f32 {
+        if self.preview.read(cx).is_board(cx) { &mut self.state.board_width } else { &mut self.state.preview_width }
+    }
+
     fn close_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.leave_preview(cx) {
+            return;
+        }
         self.preview_open = false;
         let had_keys = self.preview.read(cx).focus_handle(cx).contains_focused(window, cx);
         if had_keys {
@@ -1432,7 +1470,11 @@ impl Render for Workspace {
         }
         // the preview does the same on the right; a narrow window takes from it before it takes from the panes
         let room = (f32::from(window.viewport_size().width) - sidebar_w - PANES_MIN).max(PREVIEW_MIN);
-        let preview_full = self.state.preview_width.clamp(PREVIEW_MIN, room);
+        let is_board = self.preview.read(cx).is_board(cx);
+        let preview_full = if is_board { self.state.board_width } else { self.state.preview_width }.clamp(PREVIEW_MIN, room);
+        // a board can lie over the panes, which keep their size: the terminals notice nothing
+        let expanded = is_board && self.preview_open && self.state.board_expanded;
+        self.preview.update(cx, |p, cx| p.set_expanded(expanded, cx));
         let target = if self.preview_open { preview_full } else { 0. };
         self.preview_w.set_target(target, now, animate && self.resizing != Some(Edge::Preview));
         let preview_w = self.preview_w.value(now).max(0.);
@@ -1457,6 +1499,11 @@ impl Render for Workspace {
             .bg(window_bg)
             .font_family(ui_font)
             .text_color(p.text)
+            .on_action(cx.listener(|this, _: &crate::keys::Quit, _, cx| {
+                if this.leave_preview(cx) {
+                    cx.quit();
+                }
+            }))
             .on_action(cx.listener(|this, _: &keys::NewTab, window, cx| this.open_terminal(None, None, window, cx)))
             .on_action(cx.listener(|this, _: &keys::ClosePane, window, cx| this.panes.update(cx, |p, cx| p.close_active(window, cx))))
             .on_action(cx.listener(|this, _: &keys::CloseSplit, window, cx| this.panes.update(cx, |p, cx| p.close_active_pane(window, cx))))
@@ -1500,7 +1547,8 @@ impl Render for Workspace {
                     this.state.sidebar_width = f32::from(e.position.x).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
                 } else {
                     let w = f32::from(window.viewport_size().width);
-                    this.state.preview_width = (w - f32::from(e.position.x)).clamp(PREVIEW_MIN, (w - PANES_MIN).max(PREVIEW_MIN));
+                    let width = (w - f32::from(e.position.x)).clamp(PREVIEW_MIN, (w - PANES_MIN).max(PREVIEW_MIN));
+                    *this.preview_width(cx) = width;
                 }
                 cx.notify();
             }))
@@ -1566,7 +1614,7 @@ impl Render for Workspace {
                                 })),
                         )
                     })
-                    .child(div().flex_1().min_w_0().h_full().child(self.panes.clone()))
+                    .child(div().flex_1().min_w_0().h_full().when(expanded, |d| d.invisible()).child(self.panes.clone()))
                     .when(preview_w > 0.5, |d| {
                         d.child(
                             div()
@@ -1578,7 +1626,7 @@ impl Render for Workspace {
                                 .justify_center()
                                 .cursor_col_resize()
                                 .group("preview-resize")
-                                .child(divider_v(cx).group_hover("preview-resize", |s| s.bg(p.accent)))
+                                .when(!expanded, |d| d.child(divider_v(cx).group_hover("preview-resize", |s| s.bg(p.accent))))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _, cx| {
@@ -1588,22 +1636,29 @@ impl Render for Workspace {
                                 )
                                 .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
                                     if e.click_count() == 2 {
-                                        this.state.preview_width = state::DEFAULT_PREVIEW;
+                                        let usual = if this.preview.read(cx).is_board(cx) { state::DEFAULT_BOARD } else { state::DEFAULT_PREVIEW };
+                                        *this.preview_width(cx) = usual;
                                         this.state.save();
                                         cx.notify();
                                     }
                                 })),
                         )
-                        .child(
+                        .child({
                             // it keeps its width and slides in from the right
-                            div()
-                                .w(px(preview_w))
-                                .h_full()
-                                .flex_none()
-                                .overflow_hidden()
-                                .bg(p.sidebar_bg)
-                                .child(div().w(px(preview_full)).h_full().opacity((preview_w / preview_full).clamp(0., 1.)).child(self.preview.clone())),
-                        )
+                            let width = if expanded { f32::from(window.viewport_size().width) - sidebar_w } else { preview_full };
+                            let shown = (preview_w / preview_full).clamp(0., 1.);
+                            div().w(px(preview_w)).h_full().flex_none().relative().when(!expanded, |d| d.overflow_hidden()).child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .h_full()
+                                    .w(px(width))
+                                    .map(|d| if expanded { d.right_0().occlude() } else { d.left_0() })
+                                    .bg(p.sidebar_bg)
+                                    .opacity(shown)
+                                    .child(self.preview.clone()),
+                            )
+                        })
                     }),
             )
             .child(status_bar)
