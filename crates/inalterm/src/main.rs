@@ -75,8 +75,8 @@ fn main() {
         inal_ui::theme::init(&first, look::is_dark(cx.window_appearance()), cx);
         inal_zed::init(cx);
         shells::init(cx);
-        keys::bind_keys(cx);
         palette::bind_keys(cx);
+        keys::init(cx);
         cx.on_action(|_: &keys::Quit, cx| cx.quit());
 
         let mut updates = look::watch::watch(theme_arg, first.clone());

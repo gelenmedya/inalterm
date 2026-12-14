@@ -1275,8 +1275,9 @@ impl PaneGroup {
 
     /// The active pane's tabs with "+", the new-tab menu's arrow and (with several panes) the maximize button, at most
     /// `max_w` wide and no wider than it needs: the app draws it in its title bar. It blocks the mouse for what is
-    /// behind it, so a title bar's drag area does not take a tab's clicks and drags.
-    pub fn tab_strip(&mut self, max_w: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// behind it, so a title bar's drag area does not take a tab's clicks and drags. `new_tab_keys` is the shortcut
+    /// the "+" button's tooltip shows.
+    pub fn tab_strip(&mut self, max_w: f32, new_tab_keys: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let now = self.now();
         let theme = Theme::get(cx);
         let animate = theme.animate();
@@ -1492,7 +1493,7 @@ impl PaneGroup {
                 icon_button(("tab-new", id.0), IconName::Plus)
                     .size(px(BTN))
                     .tooltip(t!("New tab"))
-                    .keys("ctrl-shift-t")
+                    .when_some(new_tab_keys, |b, keys| b.keys(keys))
                     .on_click(move |_, window, cx| {
                         w1.update(cx, |this, cx| this.request_new_tab(id, window, cx)).ok();
                     }),

@@ -64,7 +64,7 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *inal_ui::Theme::get(cx).palette();
         let width = f32::from(window.viewport_size().width) - 16.;
-        let tabs = self.panes.update(cx, |panes, cx| panes.tab_strip(width, window, cx));
+        let tabs = self.panes.update(cx, |panes, cx| panes.tab_strip(width, None, window, cx));
         div()
             .size_full()
             .flex()

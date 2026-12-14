@@ -22,6 +22,12 @@ fn main() {
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
         inal_ui::theme::init(&first, look::is_dark(cx.window_appearance()), cx);
+        let c = Some(inal_term::KEY_CONTEXT);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-shift-c", inal_term::actions::Copy, c),
+            KeyBinding::new("ctrl-v", inal_term::actions::Paste, c),
+            KeyBinding::new("ctrl-shift-f", inal_term::actions::Find, c),
+        ]);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(980.), px(620.)), cx))),

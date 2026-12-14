@@ -6,6 +6,9 @@
 //! shows it on the whole window, a click keeps it. "New theme" opens an editor under the specimen: a dozen colours
 //! and the 16 ANSI ones, saved as an ordinary Zed theme file in `%APPDATA%\inalterm\themes`.
 //!
+//! Shortcuts are recorded: a click on one and the next keys pressed take its place. While one is being recorded the
+//! page takes every key before any binding does.
+//!
 //! Motion answers what the user does: the nav marker and the scroll glide to a section, segmented pills and switch
 //! knobs slide, all on springs (instant with animations off).
 
@@ -23,6 +26,7 @@ use inal_ui::motion::{Clock, Motion, springs};
 use inal_ui::{Settings, TerminalColors, Theme, t};
 use inal_zed::{Draft, Role, Swatch, ThemeEntry};
 
+use crate::keys::{self, SHORTCUTS, Shortcut};
 use crate::shells;
 
 pub enum SettingsEvent {
@@ -56,6 +60,21 @@ struct Editor {
     confirm_delete: bool,
 }
 
+/// A shortcut being recorded.
+struct Recording {
+    shortcut: &'static Shortcut,
+    /// The key it takes the place of; none adds one.
+    at: Option<usize>,
+    /// The modifiers held now.
+    held: Modifiers,
+    /// Keys another shortcut has, and whether they were let go since: pressing them again takes them.
+    taken: Option<(keys::Chord, bool)>,
+    note: Option<SharedString>,
+    /// It is recorded; what is still held must not set off the new shortcut, so keys are taken until one goes up.
+    done: bool,
+    _keys: Subscription,
+}
+
 pub struct SettingsPage {
     focus_handle: FocusHandle,
     scroll: ScrollHandle,
@@ -73,6 +92,9 @@ pub struct SettingsPage {
     hovered: Option<SharedString>,
     preview_task: Option<Task<()>>,
     editor: Option<Editor>,
+    recording: Option<Recording>,
+    /// "Reset all shortcuts" was clicked once.
+    confirm_reset: bool,
     name_input: Entity<InputState>,
     hex_input: Entity<InputState>,
     accent_input: Entity<InputState>,
@@ -101,7 +123,9 @@ impl SettingsPage {
         let accent_input = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB"));
         let current_accent = Settings::get(cx).accent.clone();
         accent_input.update(cx, |i, cx| i.set_value(current_accent, window, cx));
+        let focus_handle = cx.focus_handle();
         let subs = vec![
+            cx.on_focus_out(&focus_handle, window, |this, _, _, cx| this.stop_recording(cx)),
             cx.observe_global::<Settings>(|_, cx| cx.notify()),
             cx.observe_global::<Theme>(|_, cx| cx.notify()),
             cx.observe_global::<inal_zed::ZedStore>(|_, cx| cx.notify()),
@@ -155,7 +179,7 @@ impl SettingsPage {
         clock.tick(Instant::now());
         let opened = clock.now();
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             scroll: ScrollHandle::new(),
             clock,
             opened,
@@ -168,6 +192,8 @@ impl SettingsPage {
             hovered: None,
             preview_task: None,
             editor: None,
+            recording: None,
+            confirm_reset: false,
             name_input,
             hex_input,
             accent_input,
@@ -202,7 +228,8 @@ impl SettingsPage {
         let container = self.scroll.bounds();
         let off = f32::from(self.scroll.offset().y);
         let max = f32::from(self.scroll.max_offset().y);
-        let target = (off - f32::from(item.top() - container.top())).clamp(-max, 0.);
+        // (an item's bounds are those before scrolling)
+        let target = f32::from(container.top() - item.top()).clamp(-max, 0.);
         if Theme::get(cx).animate() {
             let now = self.clock.now();
             let mut m = Motion::at(springs::SMOOTH, off);
@@ -223,7 +250,7 @@ impl SettingsPage {
         if max > 1. && f32::from(self.scroll.offset().y) <= -max + 2. {
             return count - 1;
         }
-        let top = self.scroll.bounds().top() + px(80.);
+        let top = self.scroll.bounds().top() - self.scroll.offset().y + px(80.);
         (0..count).rev().find(|&i| self.scroll.bounds_for_item(i).is_some_and(|b| b.top() <= top)).unwrap_or(0)
     }
 
@@ -961,6 +988,266 @@ impl SettingsPage {
             .into_any_element()
     }
 
+    // ---- shortcuts -------------------------------------------------------------------------------------------------
+
+    fn record(&mut self, shortcut: &'static Shortcut, at: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_handle.focus(window, cx);
+        self.confirm_reset = false;
+        let (page, here) = (cx.weak_entity(), window.window_handle());
+        let keys = cx.intercept_keystrokes(move |e, window, cx| {
+            if window.window_handle() == here && page.update(cx, |this, cx| this.recorded(&e.keystroke, window, cx)).unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        });
+        self.recording = Some(Recording { shortcut, at, held: Modifiers::default(), taken: None, note: None, done: false, _keys: keys });
+        cx.notify();
+    }
+
+    fn stop_recording(&mut self, cx: &mut Context<Self>) {
+        if self.recording.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// A key came while recording; true when it goes no further.
+    fn recorded(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(rec) = self.recording.as_mut() else { return false };
+        let m = ks.modifiers;
+        if !self.focus_handle.is_focused(window) || (ks.key == "f4" && m == Modifiers::alt()) {
+            self.stop_recording(cx);
+            return false;
+        }
+        if rec.done || ks.is_modifier_key() {
+            return true;
+        }
+        cx.notify();
+        if ks.key == "escape" && m == Modifiers::default() {
+            self.recording = None;
+            return true;
+        }
+        let chord = keys::pressed(ks, window.modifiers().shift, cx);
+        if !chord.resolve(keys::super_key(Settings::get(cx))).usable() {
+            rec.taken = None;
+            rec.note = Some(t!("Hold Super, Ctrl, Alt or Win with it: on its own the key belongs to the terminal").into());
+            return true;
+        }
+        let used = keys::used(cx);
+        let other = used.by_other(rec.shortcut.id, &chord, cx);
+        if let Some((owner, _)) = other {
+            match &rec.taken {
+                Some((c, true)) if *c == chord => {}
+                // held down, not pressed again
+                Some((c, false)) if *c == chord => return true,
+                _ => {
+                    let note = inal_ui::i18n::fill(t!("\"{name}\" has these keys. Press them again to take them"), &[("name", inal_ui::i18n::tr(owner.label))]);
+                    rec.note = Some(note.into());
+                    rec.taken = Some((chord, false));
+                    return true;
+                }
+            }
+        }
+        let (shortcut, at) = (rec.shortcut, rec.at);
+        let had = used.by_itself(shortcut.id, &chord, cx);
+        rec.done = true;
+        Settings::update(cx, |s| {
+            if let Some((owner, i)) = other {
+                let mut theirs = owner.keys(s);
+                theirs.remove(i);
+                owner.set_keys(theirs, s);
+            }
+            let keys = keys::with_key(shortcut.keys(s), at, &chord.to_string(), had);
+            shortcut.set_keys(keys, s);
+        });
+        true
+    }
+
+    /// The modifiers SUPER may be; one written by hand into settings.toml is shown too.
+    fn super_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let now = keys::super_key(Settings::get(cx));
+        let mut options: Vec<Modifiers> = keys::SUPER_KEYS.into_iter().filter_map(keys::super_modifiers).collect();
+        if !options.contains(&now) {
+            options.push(now);
+        }
+        let chips = options.into_iter().map(|m| {
+            let value = keys::modifier_text(m);
+            let label = value.split('-').map(inal_ui::widgets::key_label).collect::<Vec<_>>().join("+");
+            chip(label, m == now, move |cx| {
+                let value = value.clone();
+                Settings::update(cx, |s| s.super_key = value)
+            })
+        });
+        self.chips(chips.collect(), cx)
+    }
+
+    fn shortcut_row(&self, s: &'static Shortcut, stack: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = *Theme::get(cx).palette();
+        let settings = &Settings::get(cx).clone();
+        let keys = s.keys(settings);
+        let changed = settings.shortcuts.contains_key(s.id);
+        let recording = self.recording.as_ref().filter(|r| !r.done && std::ptr::eq(r.shortcut, s));
+        let cap = || div().h(px(28.)).px(px(8.)).flex().flex_none().items_center().gap(px(6.)).rounded(px(7.)).border_1();
+        let id = |part: &str, i: usize| SharedString::from(format!("{part}-{}-{i}", s.id));
+        let button = |part: &str, name: IconName, tip: SharedString| {
+            div()
+                .id(id(part, 0))
+                .size(px(28.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(px(7.))
+                .cursor_pointer()
+                .hover(|s| s.bg(p.hover))
+                .child(icon(name, px(13.), p.text_tertiary))
+                .tooltip(move |window, cx| inal_ui::widgets::tooltip(tip.clone(), None, window, cx))
+        };
+        let prompt = |r: &Recording, cx: &mut Context<Self>| {
+            let held = keys::modifier_text(r.held);
+            cap()
+                .id(id("recording", 0))
+                .border_color(p.accent)
+                .bg(Hsla { a: 0.14, ..p.accent })
+                .text_xs()
+                .text_color(p.text)
+                .cursor_pointer()
+                .child(if held.is_empty() { div().child(t!("Press the keys")) } else { inal_ui::widgets::kbd_hint(&held).child("…") })
+                .child(div().text_color(p.text_tertiary).child(t!("Esc cancels")))
+                .on_click(cx.listener(|this, _, _, cx| this.stop_recording(cx)))
+        };
+
+        let mut row = div().flex().flex_wrap().items_center().gap(px(6.)).when(!stack, |d| d.justify_end());
+        for (i, key) in keys.iter().enumerate() {
+            if let Some(r) = recording.filter(|r| r.at == Some(i)) {
+                row = row.child(prompt(r, cx));
+                continue;
+            }
+            let chord = keys::Chord::parse(key).filter(|c| c.resolve(keys::super_key(settings)).usable());
+            let clash = chord.as_ref().and_then(|c| keys::clash(s.id, c, settings));
+            let wrong: Option<SharedString> = match (&chord, clash) {
+                (None, _) => Some(t!("These keys can't be a shortcut").into()),
+                (_, Some(other)) => Some(inal_ui::i18n::fill(t!("\"{name}\" has these keys too"), &[("name", inal_ui::i18n::tr(other.label))]).into()),
+                _ => None,
+            };
+            let group = id("key-group", i);
+            row = row.child(
+                cap()
+                    .id(id("key", i))
+                    .group(group.clone())
+                    .border_color(if wrong.is_some() { p.danger } else { p.divider })
+                    .bg(p.tile_bg)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.tile_hover))
+                    .when_some(wrong, |d, w| d.tooltip(move |window, cx| inal_ui::widgets::tooltip(w.clone(), None, window, cx)))
+                    .child(inal_ui::widgets::kbd_hint(key).opacity(1.))
+                    .child(
+                        div()
+                            .id(id("key-off", i))
+                            .opacity(0.35)
+                            .group_hover(group, |s| s.opacity(1.))
+                            .child(icon(IconName::X, px(11.), p.text_tertiary))
+                            .tooltip(|window, cx| inal_ui::widgets::tooltip(t!("Remove").into(), None, window, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.recording = None;
+                                Settings::update(cx, |settings| {
+                                    let mut keys = s.keys(settings);
+                                    if i < keys.len() {
+                                        keys.remove(i);
+                                    }
+                                    s.set_keys(keys, settings);
+                                });
+                            })),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| this.record(s, Some(i), window, cx))),
+            );
+        }
+        let adding = recording.filter(|r| r.at.is_none());
+        row = match adding {
+            Some(r) => row.child(prompt(r, cx)),
+            None => row
+                .when(keys.is_empty() && recording.is_none(), |d| d.child(div().text_xs().text_color(p.text_tertiary).child(t!("None"))))
+                .child(button("add", IconName::Plus, t!("Add keys").into()).on_click(cx.listener(move |this, _, window, cx| this.record(s, None, window, cx)))),
+        };
+        // its place is kept, so the keys stay lined up
+        row = row.child(if changed {
+            button("reset", IconName::RotateCcw, t!("Back to the default").into())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.recording = None;
+                    Settings::update(cx, |settings| drop(settings.shortcuts.remove(s.id)));
+                }))
+                .into_any_element()
+        } else {
+            div().size(px(28.)).flex_none().into_any_element()
+        });
+        let note = recording.and_then(|r| r.note.clone());
+        let control = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .when(!stack, |d| d.items_end())
+            .child(row)
+            .when_some(note, |d, n| d.child(div().text_xs().text_color(p.text_secondary).child(n)))
+            .into_any_element();
+        self.row(inal_ui::i18n::tr(s.label), None, control, stack, &p)
+    }
+
+    fn shortcut_rows(&self, stack: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = *Theme::get(cx).palette();
+        let mut rows = vec![self.row(
+            t!("Super key"),
+            Some(t!("What \"Super\" stands for in the shortcuts below. Windows keeps many Win combinations for itself")),
+            self.super_row(cx),
+            stack,
+            &p,
+        )];
+        let mut group = "";
+        for s in SHORTCUTS {
+            if s.group != group {
+                group = s.group;
+                rows.push(
+                    div()
+                        .pt(px(26.))
+                        .pb(px(10.))
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.text_tertiary)
+                        .child(inal_ui::i18n::tr(group))
+                        .into_any_element(),
+                );
+            }
+            rows.push(self.shortcut_row(s, stack, cx));
+        }
+        if !Settings::get(cx).shortcuts.is_empty() {
+            rows.push(
+                div()
+                    .py(px(13.))
+                    .border_t_1()
+                    .border_color(p.divider)
+                    .flex()
+                    .justify_end()
+                    .child(
+                        div()
+                            .id("reset-shortcuts")
+                            .text_sm()
+                            .text_color(if self.confirm_reset { p.danger } else { p.text_secondary })
+                            .cursor_pointer()
+                            .hover(|s| s.underline())
+                            .child(if self.confirm_reset { t!("Click again to reset all shortcuts") } else { t!("Reset all shortcuts") })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.recording = None;
+                                if std::mem::replace(&mut this.confirm_reset, true) {
+                                    this.confirm_reset = false;
+                                    Settings::update(cx, |s| s.shortcuts.clear());
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        rows
+    }
+
     // ---- rows ------------------------------------------------------------------------------------------------------
 
     fn accent_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1289,7 +1576,7 @@ impl Render for SettingsPage {
         ];
         let terminal_rows = vec![
             r(self, t!("Font"), None, font_chips),
-            r(self, t!("Font size"), Some(t!("Ctrl+= and Ctrl+- change one terminal")), font_size),
+            r(self, t!("Font size"), Some(t!("The shortcuts for it change one terminal")), font_size),
             r(self, t!("Line height"), None, line_height),
             r(self, t!("Cursor"), None, cursor),
             r(self, t!("Blinking cursor"), None, blink),
@@ -1298,13 +1585,14 @@ impl Render for SettingsPage {
             r(self, t!("Scrollback"), Some(t!("Lines each terminal keeps")), scrollback),
         ];
         let tree_rows = vec![
-            r(self, t!("Open at start"), Some(t!("Otherwise the logo or Ctrl+B opens it")), tree_at_start),
+            r(self, t!("Open at start"), Some(t!("Otherwise the logo or its shortcut opens it")), tree_at_start),
             r(self, t!("Follow the terminal's folder"), None, follow),
             r(self, t!("Show hidden files"), Some(t!("Dimmed when shown")), hidden),
         ];
+        let shortcut_rows = self.shortcut_rows(stack, cx);
         let language_rows = vec![r(self, t!("Language"), None, language)];
 
-        let titles = [t!("Look"), t!("Terminal"), t!("File tree"), t!("Language")];
+        let titles = [t!("Look"), t!("Terminal"), t!("File tree"), t!("Shortcuts"), t!("Language")];
         let section = |ix: usize, top: Vec<AnyElement>, rows: Vec<AnyElement>| {
             div()
                 .id(("section", ix))
@@ -1328,7 +1616,8 @@ impl Render for SettingsPage {
             section(0, vec![specimen, themes], look_rows),
             section(1, vec![], terminal_rows),
             section(2, vec![], tree_rows),
-            section(3, vec![], language_rows),
+            section(3, vec![], shortcut_rows),
+            section(4, vec![], language_rows),
         ];
 
         // ---- the nav rail ----
@@ -1395,6 +1684,20 @@ impl Render for SettingsPage {
         div()
             .id("settings-page")
             .track_focus(&self.focus_handle)
+            .on_modifiers_changed(cx.listener(|this, e: &ModifiersChangedEvent, _, cx| {
+                if let Some(rec) = this.recording.as_mut() {
+                    rec.held = e.modifiers;
+                    cx.notify();
+                }
+            }))
+            .on_key_up(cx.listener(|this, _: &KeyUpEvent, _, cx| {
+                let Some(rec) = this.recording.as_mut() else { return };
+                if rec.done {
+                    this.stop_recording(cx);
+                } else if let Some((_, let_go)) = rec.taken.as_mut() {
+                    *let_go = true;
+                }
+            }))
             .relative()
             .size_full()
             .flex()

@@ -86,7 +86,7 @@ text, never one element per cell, so a full screen of output costs about 0.07 ms
 
 <table>
   <tr>
-    <td width="56%"><img alt="The command palette, opened with Ctrl+Shift+P and filtered by 'split', with the matching letters highlighted and each command's keys on the right" src="docs/readme/palette.png"></td>
+    <td width="56%"><img alt="The command palette, opened with Super+P and filtered by 'split', with the matching letters highlighted and each command's keys on the right" src="docs/readme/palette.png"></td>
     <td width="44%"><img alt="The Appearance section of Settings: theme, colour mode, backdrop (HyperGlass selected), terminal opacity, icon theme and animations" src="docs/readme/settings.png"></td>
   </tr>
   <tr>
@@ -135,25 +135,40 @@ Settings are kept in `%APPDATA%\inalterm`.
 
 ## Keys
 
+<kbd>Super</kbd> is <kbd>Alt</kbd> unless you choose another key in the settings.
+
 | Keys | Does |
 |---|---|
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | new tab with the default shell; the arrow next to "+" picks another |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | new window |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd> | close the tab |
-| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>=</kbd> / <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>-</kbd> | split right / down (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> splits right too) |
-| <kbd>Alt</kbd>+arrows | move to the pane in that direction |
-| <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | next / previous tab |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>PgDn</kbd> / <kbd>PgUp</kbd> | move the tab right / left |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> | maximize or restore the pane |
-| <kbd>Ctrl</kbd>+<kbd>B</kbd> | file tree on or off (or click the logo); <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> focuses it |
-| <kbd>Ctrl</kbd>+<kbd>=</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> / <kbd>Ctrl</kbd>+<kbd>0</kbd> | terminal font bigger / smaller / reset |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> | find in the terminal |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> | copy / paste (<kbd>Ctrl</kbd>+<kbd>C</kbd> copies when there is a selection) |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> or <kbd>F1</kbd> | command palette |
-| <kbd>Ctrl</kbd>+<kbd>,</kbd> | settings |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> | extensions |
+| <kbd>Super</kbd>+<kbd>T</kbd> | new tab with the default shell; the arrow next to "+" picks another |
+| <kbd>Super</kbd>+<kbd>N</kbd> | new window |
+| <kbd>Super</kbd>+<kbd>W</kbd> / <kbd>Super</kbd>+<kbd>Q</kbd> | close the tab / the pane |
+| <kbd>Super</kbd>+<kbd>D</kbd> / <kbd>Super</kbd>+<kbd>S</kbd> | split right / down |
+| <kbd>Super</kbd>+arrows | move to the pane in that direction |
+| <kbd>Super</kbd>+<kbd>M</kbd> / <kbd>Super</kbd>+<kbd>E</kbd> | maximize or restore the pane / even out the panes |
+| <kbd>Super</kbd>+<kbd>PgDn</kbd> / <kbd>Super</kbd>+<kbd>PgUp</kbd> | next / previous tab (<kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> too) |
+| <kbd>Super</kbd>+<kbd>End</kbd> / <kbd>Super</kbd>+<kbd>Home</kbd> | move the tab right / left |
+| <kbd>Super</kbd>+<kbd>B</kbd> | file tree on or off (or click the logo); <kbd>Super</kbd>+<kbd>O</kbd> focuses it |
+| <kbd>Super</kbd>+<kbd>=</kbd> / <kbd>Super</kbd>+<kbd>-</kbd> / <kbd>Super</kbd>+<kbd>R</kbd> | terminal font bigger / smaller / reset |
+| <kbd>Super</kbd>+<kbd>F</kbd> / <kbd>Super</kbd>+<kbd>K</kbd> | find in the terminal / clear it |
+| <kbd>Super</kbd>+<kbd>C</kbd> / <kbd>Super</kbd>+<kbd>V</kbd> | copy / paste (<kbd>Ctrl</kbd>+<kbd>V</kbd> pastes too, <kbd>Ctrl</kbd>+<kbd>C</kbd> copies when there is a selection) |
+| <kbd>Super</kbd>+<kbd>P</kbd> | command palette |
+| <kbd>Super</kbd>+<kbd>,</kbd> | settings |
+| <kbd>Super</kbd>+<kbd>X</kbd> | extensions |
 
 Every other key goes to the shell.
+
+These are the defaults. **Settings › Shortcuts** changes them: click a shortcut and press the new keys, "+" adds a second
+one, × removes one. Changes work at once and are saved in `settings.toml`. Pick your **Super key** there too (Alt unless
+you choose another): a shortcut recorded with it held is kept as `super-…` and follows the Super key when you change it.
+
+```toml
+super_key = "alt"          # alt, ctrl, win, or several: "ctrl-alt"
+
+[shortcuts]                # only what you changed
+new_tab = "ctrl-shift-t"
+find = ["super-f", "f3"]
+extensions = []            # no shortcut
+```
 
 ## Build from source
 

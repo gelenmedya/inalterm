@@ -37,15 +37,16 @@ pub use shells::{ShellProfile, detect_shells, pick_shell};
 pub use view::TerminalView;
 pub use clip::paste_dir;
 
-/// Terminal actions, for the command palette and key bindings ("Terminal" key context). The usual keys (ctrl-shift-c,
-/// ctrl-v, ctrl-shift-f, shift-pageup...) work without binding these.
+/// Terminal actions, for the command palette and key bindings ("Terminal" key context, with "AltScreen" while a
+/// full-screen program runs). The app binds copy, paste and find; the fixed keys (ctrl-c with a selection, ctrl-insert,
+/// shift-insert, shift-pageup...) work without it.
 pub mod actions {
     gpui_kit::actions!(
         terminal,
         [
             /// Copies the selection.
             Copy,
-            /// Pastes the clipboard.
+            /// Pastes the clipboard (into find while it is open).
             Paste,
             /// Clears the scrollback and the screen.
             Clear,
