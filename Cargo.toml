@@ -28,6 +28,9 @@ tyrus-preview = { path = "crates/tyrus-preview" }
 # Exactly this version: rustyfiles' GPUI Windows fork (patch below) is built for it. A newer gpui-kit asks for a newer
 # gpui-pre-windows, which the patch would then no longer replace.
 gpui-kit = { version = "=0.9.0", features = ["syntect"] }
+# Not used directly: switches gpui-kit's syntax highlighter to Oniguruma. Its own choice, fancy-regex, keeps every pattern
+# it compiled for good: three lines of TypeScript took 70 MB, with Oniguruma they take 6.
+syntect = { version = "5.3", default-features = false, features = ["regex-onig"] }
 # the Markdown parser GPUI's text view uses
 markdown = "1"
 # the image crate GPUI uses (RenderImage frames)
