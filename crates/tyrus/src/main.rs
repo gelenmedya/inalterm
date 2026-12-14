@@ -32,13 +32,13 @@ const FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/TyrusSans-Bold.ttf"),
 ];
 
-/// gpui-kit's icon catalogue plus Tyrus's own logo (`tyrus/logo.png`, `tyrus/wordmark.svg`).
+/// gpui-kit's icon catalogue plus Tyrus's own logo (`tyrus/icon.svg`, `tyrus/wordmark.svg`).
 struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         match path {
-            app::LOGO_ICON => Ok(Some(include_bytes!("../assets/logo.png").as_slice().into())),
+            app::LOGO_ICON => Ok(Some(include_bytes!("../assets/icon.svg").as_slice().into())),
             app::LOGO_WORDMARK => Ok(Some(include_bytes!("../assets/wordmark.svg").as_slice().into())),
             _ => gpui_kit::assets::AllAssets.load(path),
         }

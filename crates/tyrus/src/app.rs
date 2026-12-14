@@ -86,6 +86,7 @@ pub struct Workspace {
     /// Where the keyboard was before the palette opened.
     palette_return: Option<FocusHandle>,
     menu: Option<ShellMenu>,
+    logo_turn: Motion,
     icon_theme: Option<Arc<IconTheme>>,
     state: State,
     clock: Clock,
@@ -103,8 +104,8 @@ pub struct Workspace {
     _subs: Vec<Subscription>,
 }
 
-/// The logo's mark and its wordmark (served by main.rs' asset source).
-pub const LOGO_ICON: &str = "tyrus/logo.png";
+/// The logo's mark and its wordmark (served by main.rs' asset source), drawn in the text colour.
+pub const LOGO_ICON: &str = "tyrus/icon.svg";
 pub const LOGO_WORDMARK: &str = "tyrus/wordmark.svg";
 
 /// Zed icon themes in the file tree: the theme's own SVG files, drawn in their colours.
@@ -234,6 +235,7 @@ impl Workspace {
             palette: None,
             palette_return: None,
             menu: None,
+            logo_turn: Motion::at(springs::BOUNCY, if state.sidebar_open { 1. } else { 0. }),
             icon_theme: None,
             state,
             clock: Clock::new(),
@@ -904,10 +906,16 @@ impl Workspace {
 
     // ---- drawing ---------------------------------------------------------------------------------------------------
 
-    fn render_title_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_title_bar(&mut self, now: f64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::get(cx);
-        let p = *theme.palette();
+        let (p, animate) = (*theme.palette(), theme.animate());
         let sidebar_open = self.state.sidebar_open;
+        // the logo's mark turns a whole turn on a bouncy spring as the tree opens, and back as it closes
+        self.logo_turn.set_target(if sidebar_open { 1. } else { 0. }, now, animate);
+        let logo_turn = self.logo_turn.value(now);
+        if self.logo_turn.running(now) {
+            window.request_animation_frame();
+        }
 
         // gpui-kit's title bar never shrinks what it is given, so a narrow window would push the caption buttons out of
         // sight: the bar gets exactly the room left of them, and drops what matters least as the window narrows.
@@ -970,7 +978,17 @@ impl Workspace {
                                     )
                                 })
                                 .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx)))
-                                .child(img(LOGO_ICON).size(px(20.)).flex_none()),
+                                .child(
+                                    svg()
+                                        .path(LOGO_ICON)
+                                        .w(px(20.))
+                                        .h(px(16.))
+                                        .flex_none()
+                                        .text_color(if sidebar_open { p.accent } else { p.text })
+                                        .with_transformation(Transformation::rotate(radians(
+                                            logo_turn * std::f32::consts::TAU,
+                                        ))),
+                                ),
                         )
                         // the wordmark's viewBox is 2577 x 1200 font units: 12 px from the top of the T to the line
                         .when(room.wordmark, |d| d.child(svg().path(LOGO_WORDMARK).w(px(WORDMARK_W)).h(px(WORDMARK_H)).flex_none().text_color(p.text))),
@@ -1467,7 +1485,7 @@ impl Render for Workspace {
         }
         let sidebar_fade = (sidebar_w / self.state.sidebar_width.max(1.)).clamp(0., 1.);
 
-        let title_bar = self.render_title_bar(window, cx);
+        let title_bar = self.render_title_bar(now, window, cx);
         let status_bar = self.render_status_bar(cx);
         let menu = self.render_menu(now, window, cx);
         div()
