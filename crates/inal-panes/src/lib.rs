@@ -84,6 +84,29 @@ impl TabBadge {
         }
     }
 
+    /// How much it asks for the user: what waits for them or wants a look comes before what goes on by itself.
+    fn urgency(&self) -> u8 {
+        match self {
+            TabBadge::Waiting => 5,
+            TabBadge::Attention(_) => 4,
+            TabBadge::Error(_) => 3,
+            TabBadge::Done(_) => 2,
+            TabBadge::Working(_) => 1,
+        }
+    }
+
+    /// The mark in words.
+    fn label(&self) -> SharedString {
+        match self {
+            TabBadge::Working(Some(p)) => format!("{} · {p}%", t!("working")).into(),
+            TabBadge::Working(None) => t!("working").into(),
+            TabBadge::Waiting => t!("waiting for you").into(),
+            TabBadge::Done(_) => t!("finished").into(),
+            TabBadge::Error(_) => t!("failed").into(),
+            TabBadge::Attention(_) => t!("wants a look").into(),
+        }
+    }
+
     fn element(self, accent: Hsla, danger: Hsla, success: Hsla, muted: Hsla) -> AnyElement {
         let slot = || div().size(px(14.)).flex_none().flex().items_center().justify_center();
         match self {
@@ -136,6 +159,13 @@ impl TabBadge {
             }
         }
     }
+}
+
+/// The tab that speaks for a pane not in front: the one whose mark is the most urgent, the tab at `shown` when several
+/// are equal (or none has a mark).
+fn speaker(badges: &[Option<TabBadge>], shown: usize) -> usize {
+    let urgency = |i: usize| badges.get(i).and_then(|b| b.as_ref()).map_or(0, TabBadge::urgency);
+    (0..badges.len()).fold(shown, |best, i| if urgency(i) > urgency(best) { i } else { best })
 }
 
 /// The finished check's colour.
@@ -220,6 +250,9 @@ const TAB_GAP: f32 = 2.0;
 const BAR_PAD: f32 = 6.0;
 const BTN: f32 = 24.0;
 const MENU_BTN: f32 = 18.0;
+/// A pane's chip in the status bar: narrow, only its mark is left.
+const CHIP_MIN: f32 = 26.0;
+const CHIP_MAX: f32 = 180.0;
 const GAP: f32 = 4.0;
 const MIN_PANE: f32 = 96.0;
 const LABEL: f32 = 12.0;
@@ -233,6 +266,11 @@ static TURKISH: &[(&str, &str)] = &[
     ("New tab options", "Yeni sekme seçenekleri"),
     ("Maximize pane", "Bölmeyi büyüt"),
     ("Restore pane", "Bölmeyi geri al"),
+    ("working", "çalışıyor"),
+    ("waiting for you", "seni bekliyor"),
+    ("finished", "bitti"),
+    ("failed", "hata verdi"),
+    ("wants a look", "bakmanı istiyor"),
 ];
 
 /// Adds this crate's Turkish texts (`PaneGroup::new` calls it too).
@@ -1161,7 +1199,8 @@ impl PaneGroup {
         self.read_tabs(window, cx);
     }
 
-    /// Reads every tab's title, icon and mark again and keeps the marks that move moving.
+    /// Reads every tab's title, icon and mark again (the panes not in front show theirs in `pane_chips`), and keeps the
+    /// marks that move moving.
     fn read_tabs(&mut self, window: &Window, cx: &mut Context<Self>) {
         for t in self.panes.iter_mut().flat_map(|p| p.tabs.iter_mut()) {
             if let Some(item) = &t.item {
@@ -1481,6 +1520,58 @@ impl PaneGroup {
             .into_any_element()
     }
 
+    /// A chip for each pane but the active one, whose tabs the strip does not show: the tab that most wants the user
+    /// (else the one the pane shows) with its mark, then the marks of the pane's other tabs. A click goes to that tab.
+    /// For the app's status bar; drawn after `tab_strip`, which reads the tabs.
+    pub fn pane_chips(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = *Theme::get(cx).palette();
+        let mark = |b: TabBadge| b.element(p.accent, p.danger, DONE_GREEN, p.text_secondary);
+        let mut chips = Vec::new();
+        for id in self.tree.leaves() {
+            let Some(pane) = self.pane(id).filter(|_| id != self.active) else { continue };
+            let tabs: Vec<&Tab> = pane.tabs.iter().filter(|t| t.live()).collect();
+            let badges: Vec<Option<TabBadge>> = tabs.iter().map(|t| t.badge).collect();
+            let shown = tabs.iter().position(|t| pane.active == Some(t.id)).unwrap_or(0);
+            let lead = speaker(&badges, shown);
+            let Some(tab) = tabs.get(lead) else { continue };
+            let item = tab.id;
+            let calls = matches!(tab.badge, Some(TabBadge::Waiting | TabBadge::Attention(_)));
+            let tip: SharedString = match &tab.badge {
+                Some(b) => format!("{} · {}", tab.title, b.label()).into(),
+                None => tab.title.clone(),
+            };
+            let others = badges.iter().enumerate().filter(|(i, _)| *i != lead).filter_map(|(_, b)| *b).map(mark);
+            chips.push(
+                div()
+                    .id(("pane-chip", id.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .h(px(18.))
+                    .min_w(px(CHIP_MIN))
+                    .max_w(px(CHIP_MAX))
+                    .px(px(6.))
+                    .rounded(px(5.))
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .text_color(if calls { p.text } else { p.text_secondary })
+                    .when(calls, |d| d.bg(Hsla { a: 0.16, ..p.accent }))
+                    .hover(move |s| s.bg(p.hover).text_color(p.text))
+                    .map(|d| match (tab.badge, tab.icon.clone()) {
+                        (Some(b), _) => d.child(mark(b)),
+                        (None, Some(path)) => d.child(svg().path(path).size(px(12.)).flex_none().text_color(p.text_tertiary)),
+                        (None, None) => d,
+                    })
+                    .child(div().min_w_0().truncate().child(tab.title.clone()))
+                    .children(others)
+                    .tooltip(move |window, cx| inal_ui::widgets::tooltip(tip.clone(), None, window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, item, window, cx)))
+                    .into_any_element(),
+            );
+        }
+        chips
+    }
+
     fn request_new_tab(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         self.activate_pane(pane, window, cx);
         cx.emit(PaneGroupEvent::NewTabRequested { pane });
@@ -1686,5 +1777,27 @@ impl Render for TabPreview {
             .text_color(p.text)
             .when_some(self.icon.clone(), |d, path| d.child(svg().path(path).size(px(14.)).flex_none().text_color(p.accent)))
             .child(div().flex_1().min_w_0().truncate().child(self.title.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TabBadge, speaker};
+
+    #[test]
+    fn the_tab_that_waits_speaks_for_its_pane() {
+        let (working, done, waiting) = (Some(TabBadge::Working(None)), Some(TabBadge::Done(1.0)), Some(TabBadge::Waiting));
+        assert_eq!(speaker(&[working, done, waiting], 0), 2);
+        // finished wants a look; working goes on by itself
+        assert_eq!(speaker(&[working, done], 0), 1);
+        assert_eq!(speaker(&[None, working], 0), 1);
+    }
+
+    #[test]
+    fn the_tab_shown_speaks_among_equals() {
+        let working = Some(TabBadge::Working(None));
+        assert_eq!(speaker(&[None, None, None], 1), 1);
+        assert_eq!(speaker(&[working, working], 1), 1);
+        assert_eq!(speaker(&[None], 0), 0);
     }
 }

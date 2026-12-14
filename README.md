@@ -49,7 +49,8 @@ lot. inalterm is built around what they need:
   untouched.
 - **Tabs tell you who needs you.** A program's OSC 7501 status shows on its tab: a spinner while it works, a dot while
   it waits for you, a check that fades once you have seen it. A bell or an OSC 9 / OSC 777 notification from a tab you
-  are not looking at marks it, and the taskbar button flashes while inalterm is in the background.
+  are not looking at marks it, and the taskbar button flashes while inalterm is in the background. The other panes of
+  a split say the same in the status bar; a click goes to the tab that wants you.
 - **Colour from the first line.** Every shell starts with a fresh user environment, the way Windows Terminal does, so a
   `NO_COLOR` or another terminal's variables left in the parent process never reach your shell.
 - **Long sessions stay fluid.** Output is read in large batches, text is shaped after the terminal lock is released,

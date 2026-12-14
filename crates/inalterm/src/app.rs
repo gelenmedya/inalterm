@@ -911,7 +911,9 @@ impl Workspace {
         row.into_any_element()
     }
 
-    fn render_status_bar(&self, cx: &App) -> AnyElement {
+    fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        // the title bar has the active pane's tabs: the other panes say here how they are doing
+        let chips = self.panes.update(cx, |panes, cx| panes.pane_chips(cx));
         let theme = Theme::get(cx);
         let p = *theme.palette();
         let term = self.active_terminal(cx);
@@ -942,18 +944,21 @@ impl Workspace {
             .flex()
             .flex_none()
             .items_center()
-            .justify_between()
             .h(px(STATUS_HEIGHT))
             .px(px(12.))
             .gap(px(12.))
             .text_size(px(11.))
             .text_color(p.text_tertiary)
             .child(
+                // in a narrow window the folder gives way before the chips
                 div()
                     .flex()
+                    .flex_auto()
+                    .flex_shrink(4.)
                     .items_center()
                     .gap(px(8.))
                     .min_w_0()
+                    .overflow_hidden()
                     .child(
                         div()
                             .flex()
@@ -967,6 +972,10 @@ impl Workspace {
                     .child(dot())
                     .child(div().truncate().child(cwd)),
             )
+            .when(!chips.is_empty(), |d| {
+                d.child(div().flex().items_center().gap(px(4.)).min_w_0().overflow_hidden().children(chips))
+                    .child(div().flex_none().w(px(1.)).h(px(12.)).bg(p.divider))
+            })
             .child(
                 div()
                     .flex()
