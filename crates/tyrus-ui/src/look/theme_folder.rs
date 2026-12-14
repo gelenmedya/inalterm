@@ -1,5 +1,4 @@
-//! A rustyfiles theme folder's colours (`<settings folder>\themes\<name>\theme.toml`, see rustyfiles' docs/themes.md),
-//! laid over the palette the same way rustyfiles does it. Its icons are rustyfiles' business and are ignored.
+//! Theme folder colour overrides (`<settings folder>\themes\<name>\theme.toml`), laid over the base palette.
 
 use std::path::{Path, PathBuf};
 
@@ -7,7 +6,7 @@ use gpui_kit::Hsla;
 
 use super::palette::Palette;
 
-/// The keys a theme may set: the palette's colours (rustyfiles' `themes::COLOR_KEYS`).
+/// The keys a theme may set: the palette's colours.
 const COLOR_KEYS: [&str; 21] = [
     "window_bg",
     "titlebar_bg",
@@ -39,7 +38,7 @@ pub struct ThemeColors {
 }
 
 /// Where the named theme's colours live. A theme is a folder IN the themes folder: one plain name, never a path out of
-/// it or onto another drive or server (rustyfiles had a report of an imported settings file naming `\\host\share`).
+/// it or onto another drive or server (e.g. `\\host\share`).
 pub fn theme_toml_path(config_dir: &Path, name: &str) -> Option<PathBuf> {
     let plain = !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "." && name != "..";
     plain.then(|| config_dir.join("themes").join(name).join("theme.toml"))
@@ -69,7 +68,7 @@ pub fn parse_theme_colors(text: &str) -> Result<ThemeColors, String> {
     })
 }
 
-/// `#RRGGBB` or `#RRGGBBAA`, as rustyfiles' `themes::parse_hex`.
+/// Parses `#RRGGBB` or `#RRGGBBAA`.
 fn parse_color(s: &str) -> Option<Hsla> {
     let h = s.trim().strip_prefix('#')?;
     let v = u32::from_str_radix(h, 16).ok()?;

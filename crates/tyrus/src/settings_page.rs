@@ -706,7 +706,7 @@ impl SettingsPage {
         let tile_of = |this: &Self, e: &ThemeEntry, cx: &mut Context<Self>| this.tile(e.name.clone(), e.name.clone(), &e.swatch, e.applied, e.is_user(), cx);
 
         let base = base_swatch(cx);
-        let mut yours = vec![self.tile("".into(), t!("rustyfiles' look").into(), &base, applied.is_empty(), false, cx)];
+        let mut yours = vec![self.tile("".into(), t!("Default look").into(), &base, applied.is_empty(), false, cx)];
         for e in themes.iter().filter(|e| e.is_user()) {
             yours.push(tile_of(self, e, cx));
         }
@@ -1378,7 +1378,7 @@ fn contrast_of(d: &Draft, role: Role) -> Option<(f32, Hsla)> {
     Some(((hi + 0.05) / (lo + 0.05), other))
 }
 
-/// The preview colours of rustyfiles' own look (what shows with no theme applied).
+/// The preview colours of the default look (what shows with no theme applied).
 fn base_swatch(cx: &App) -> Swatch {
     let theme = Theme::get(cx);
     let look = tyrus_ui::look::resolve(&theme.sources, &Settings::get(cx).overrides(), theme.system_dark);
@@ -1456,17 +1456,19 @@ impl Render for SettingsPage {
         // ---- look ----
         let specimen = self.specimen(now, animate, cx);
         let themes = if self.editor.is_some() { self.editor_view(cx) } else { self.gallery(cx) };
+        let theme_sel = if s.theme == "inherit" { "system" } else { s.theme.as_str() };
         let mode = self.segmented(
             "theme",
-            &[("inherit", t!("Follow rustyfiles")), ("system", t!("System")), ("light", t!("Light")), ("dark", t!("Dark")), ("black", t!("Black"))],
-            &s.theme,
+            &[("system", t!("System")), ("light", t!("Light")), ("dark", t!("Dark")), ("black", t!("Black"))],
+            theme_sel,
             |s, v| s.theme = v.into(),
             cx,
         );
+        let backdrop_sel = if s.backdrop == "inherit" { "mica" } else { s.backdrop.as_str() };
         let backdrop = self.segmented(
             "backdrop",
-            &[("inherit", t!("Follow rustyfiles")), ("glass", t!("HyperGlass")), ("mica", t!("Mica")), ("acrylic", t!("Acrylic")), ("solid", t!("Solid"))],
-            &s.backdrop,
+            &[("glass", t!("HyperGlass")), ("mica", t!("Mica")), ("acrylic", t!("Acrylic")), ("solid", t!("Solid"))],
+            backdrop_sel,
             |s, v| s.backdrop = v.into(),
             cx,
         );
@@ -1486,7 +1488,7 @@ impl Render for SettingsPage {
                     .text_xs()
                     .text_color(if own_tint.is_some() { p.accent } else { p.text_tertiary })
                     .when(own_tint.is_some(), |d| d.cursor_pointer().hover(|s| s.underline()))
-                    .child(if own_tint.is_some() { t!("Follow rustyfiles") } else { t!("From rustyfiles") })
+                    .child(if own_tint.is_some() { t!("Reset") } else { t!("Default") })
                     .on_click(cx.listener(|_, _, _, cx| Settings::update(cx, |s| s.tint = -1))),
             )
             .into_any_element();
@@ -1505,10 +1507,11 @@ impl Render for SettingsPage {
             icon_chips.push(chip(e.name.clone(), e.applied, move |cx| tyrus_zed::apply_icon_theme(&name, cx)));
         }
         let icon_chips = self.chips(icon_chips, cx);
+        let anim_sel = if s.animations == "inherit" { "system" } else { s.animations.as_str() };
         let animations = self.segmented(
             "animations",
-            &[("inherit", t!("Follow rustyfiles")), ("on", t!("On")), ("system", t!("Follow Windows")), ("off", t!("Off"))],
-            &s.animations,
+            &[("on", t!("On")), ("system", t!("Follow Windows")), ("off", t!("Off"))],
+            anim_sel,
             |s, v| s.animations = v.into(),
             cx,
         );
@@ -1570,7 +1573,7 @@ impl Render for SettingsPage {
             &s.language,
             |s, v| {
                 s.language = v.into();
-                // "inherit" falls back to rustyfiles' --lang, then Windows'
+                // "inherit" falls back to `--lang`, then Windows' language
                 tyrus_ui::i18n::init(Some(v), crate::LANG_ARG.get().and_then(|a| a.as_deref()));
             },
             cx,
@@ -1578,8 +1581,8 @@ impl Render for SettingsPage {
 
         let r = |this: &Self, label: &'static str, hint: Option<&'static str>, control: AnyElement| this.row(label, hint, control, stack, &p);
         let look_rows = vec![
-            r(self, t!("Colour mode"), Some(t!("Light or dark for rustyfiles' look; Black works over every backdrop")), mode),
-            r(self, t!("Backdrop"), Some(t!("What shows through the window. HyperGlass is rustyfiles' live glass")), backdrop),
+            r(self, t!("Colour mode"), Some(t!("Light or dark for the default look; Black works over every backdrop")), mode),
+            r(self, t!("Backdrop"), Some(t!("What shows through the window. HyperGlass is a live glass backdrop")), backdrop),
             r(self, t!("Tint"), Some(t!("How much colour lies over the backdrop")), tint),
             r(self, t!("Terminal opacity"), Some(t!("How much the terminal covers the backdrop")), opacity),
             r(self, t!("Accent"), Some(t!("Cursor, selection and highlights, over any theme")), accent),

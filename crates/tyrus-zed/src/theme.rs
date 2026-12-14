@@ -3,7 +3,7 @@
 //! A Zed theme file is a family: `{ "name", "author", "themes": [{ "name", "appearance": "light"|"dark", "style": {..} }] }`.
 //! The style is a flat map of dotted keys (`"surface.background"`, `"terminal.ansi.red"`) to `#RRGGBBAA` colours, plus
 //! `"players"` and `"accents"` arrays. Files may carry comments and trailing commas. Reading is lenient: a key that is
-//! missing or not a colour is skipped, and whatever the theme doesn't set keeps rustyfiles' look.
+//! missing or not a colour is skipped, and whatever the theme doesn't set keeps the default look.
 
 use std::collections::HashMap;
 
@@ -134,7 +134,7 @@ impl ZedTheme {
             .or_else(|| self.accents.first().copied())
     }
 
-    /// The palette Tyrus would use under this theme (rustyfiles' dark or light, without the accent).
+    /// The palette Tyrus would use under this theme (dark or light, without the accent).
     fn base_palette(&self) -> Palette {
         if self.dark { Palette::dark(None) } else { Palette::light(None) }
     }
@@ -326,7 +326,7 @@ mod tests {
         let f = parse_family(FIXTURE.as_bytes()).unwrap();
         let light = &f.themes[1];
         let o = light.to_override();
-        // an empty style sets no palette colour: rustyfiles' light palette shows
+        // an empty style sets no palette colour: the default light palette shows
         assert!(o.ui.is_empty());
         assert!(!o.dark);
         let ours = TerminalColors::for_palette(&Palette::light(None));

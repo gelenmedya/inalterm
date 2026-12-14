@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [features]
 default = ["hyperglass"]
-# rustyfiles' HyperGlass backdrop (Windows only; ignored elsewhere)
+# HyperGlass live glass backdrop (Windows only; ignored elsewhere)
 hyperglass = ["dep:rf-glass"]
 
 [dependencies]

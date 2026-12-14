@@ -1,5 +1,5 @@
-//! Keeps the look in step with rustyfiles, Tyrus's own settings file and Windows. A thread of its own reads the
-//! files and the registry every couple of seconds, so the UI thread never touches the disk or the registry; it sends
+//! Keeps the look in step with Tyrus's settings file and Windows. A thread of its own reads the
+//! file and the registry every couple of seconds, so the UI thread never touches the disk or the registry; it sends
 //! the result only when something changed.
 
 use std::path::{Path, PathBuf};
@@ -10,9 +10,9 @@ use futures::channel::mpsc;
 
 use super::accent::parse_palette;
 use super::resolve::Sources;
-use super::rf_settings::{RfLook, ThemePref, config_dir, parse_settings};
+use super::rf_settings::{RfLook, ThemePref};
 use super::sys;
-use super::theme_folder::{ThemeColors, parse_theme_colors, theme_toml_path};
+use super::theme_folder::ThemeColors;
 use crate::settings::Settings;
 
 /// How often the sources are checked.
@@ -80,7 +80,7 @@ impl<T: Clone> Cached<T> {
     }
 }
 
-/// The look when rustyfiles' settings.toml is not there: defaults, with the theme rustyfiles passed if it did.
+/// Base look defaults, applying `--theme` if passed on the command line.
 fn without_settings(theme_arg: Option<ThemePref>) -> RfLook {
     RfLook { theme: theme_arg.unwrap_or_default(), ..RfLook::default() }
 }
@@ -92,10 +92,7 @@ pub fn read_now(theme_arg: Option<ThemePref>) -> Update {
 
 struct Reader {
     theme_arg: Option<ThemePref>,
-    dir: Option<PathBuf>,
     mica: bool,
-    rf: Cached<RfLook>,
-    theme: Cached<ThemeColors>,
     own: Cached<Settings>,
 }
 
@@ -103,28 +100,15 @@ impl Reader {
     fn new(theme_arg: Option<ThemePref>) -> Self {
         Self {
             theme_arg,
-            dir: config_dir(),
             mica: sys::mica_supported(),
-            rf: Cached::new(),
-            theme: Cached::new(),
             own: Cached::new(),
         }
     }
 
     fn read(&mut self, prev: Option<&Update>) -> Update {
-        let base_sources = prev.map(|p| p.sources.clone()).unwrap_or_default();
         let base_settings = prev.map(|p| p.settings.clone()).unwrap_or_default();
-        let settings_path = self.dir.as_ref().map(|d| d.join("settings.toml"));
-        let rf = match self.rf.get(settings_path.as_deref(), parse_settings) {
-            None => without_settings(self.theme_arg),
-            read => pick(&base_sources.rf, read),
-        };
-        let theme_path = self
-            .dir
-            .as_deref()
-            .zip(rf.theme_folder.as_deref())
-            .and_then(|(d, name)| theme_toml_path(d, name));
-        let theme = pick(&base_sources.theme, self.theme.get(theme_path.as_deref(), parse_theme_colors));
+        let rf = without_settings(self.theme_arg);
+        let theme = ThemeColors::default();
         let windows_accent = sys::accent_palette().and_then(|raw| parse_palette(&raw));
         let own_path = crate::paths::settings_file();
         let settings = pick(&base_settings, self.own.get(Some(&own_path), Settings::parse));
@@ -132,8 +116,7 @@ impl Reader {
     }
 }
 
-/// `theme_arg` is `--theme`: rustyfiles' light/dark/black choice as it started Tyrus. It is used while rustyfiles'
-/// settings.toml can't be found; when the file is there, the file wins. `first` is what the caller already shows.
+/// `theme_arg` is `--theme`: optional light/dark/black startup override. `first` is what the caller already shows.
 pub fn watch(theme_arg: Option<ThemePref>, first: Update) -> mpsc::Receiver<Update> {
     let (mut tx, rx) = mpsc::channel::<Update>(1);
     thread::Builder::new()

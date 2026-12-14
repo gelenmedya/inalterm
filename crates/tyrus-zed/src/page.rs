@@ -779,7 +779,7 @@ impl ExtensionsPage {
                 }
                 if card.builtin {
                     if any_applied {
-                        row = row.child(button("ext-reset", t!("Use rustyfiles' look"), false, &p).on_click(|_, _, cx| store::apply_theme("", cx)));
+                        row = row.child(button("ext-reset", t!("Use default look"), false, &p).on_click(|_, _, cx| store::apply_theme("", cx)));
                     } else {
                         let pick = pick_for(&lv.themes, p.dark);
                         row = row.child(button(SharedString::from(format!("ext-apply-{}", card.id)), t!("Apply"), true, &p).on_click(move |_, _, cx| store::apply_theme(&pick, cx)));

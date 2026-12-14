@@ -1,5 +1,4 @@
-//! Everything that decides the look, put together the way rustyfiles' `Palette::for_window` does it, with Tyrus's
-//! own overrides on top of rustyfiles' settings.
+//! Everything that decides the look, combining base defaults, system settings and Tyrus's own overrides.
 
 use gpui_kit::WindowBackgroundAppearance;
 
@@ -18,7 +17,7 @@ pub struct Sources {
     pub mica_supported: bool,
 }
 
-/// Tyrus's own choices; `None` follows rustyfiles.
+/// Tyrus's own choices; `None` uses the default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Overrides {
     pub theme: Option<ThemePref>,
@@ -65,7 +64,7 @@ pub fn resolve(s: &Sources, o: &Overrides, system_dark: bool) -> Look {
     };
     let opaque = backdrop == Backdrop::Solid || !s.mica_supported;
     if opaque && !black {
-        // Windows 11's plain window colour, as rustyfiles' "Solid" material
+        // Windows 11's plain window colour for the "Solid" material
         p.window_bg = if p.dark { hex(0x202020) } else { hex(0xF3F3F3) };
     }
     if black && !opaque {
@@ -144,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn rustyfiles_glass_means_hyperglass_on_mica() {
+    fn glass_backdrop_means_hyperglass_on_mica() {
         let l = r(&with(RfLook { backdrop: Backdrop::Glass, ..Default::default() }), true);
         assert!(l.glass);
         assert_eq!(l.material, WindowBackgroundAppearance::MicaBackdrop);

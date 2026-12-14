@@ -2,7 +2,7 @@
 //!
 //! - [`theme`]: the `Theme` global (palette, window material, HyperGlass flag, terminal colours, fonts, Zed override)
 //! - [`settings`]: the `Settings` global (`%APPDATA%\tyrus\settings.toml`)
-//! - [`look`]: rustyfiles' palette and settings, resolved; the watcher that keeps them live
+//! - [`look`]: palette and settings, resolved; the watcher that keeps them live
 //! - [`motion`]: springs, fades, the frame clock
 //! - [`i18n`]: English and Turkish, `t!("text")`
 //! - [`widgets`], [`icons`]: small shared pieces

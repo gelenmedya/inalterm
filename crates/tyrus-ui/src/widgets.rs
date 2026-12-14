@@ -1,5 +1,5 @@
 //! Small shared pieces drawn in the house look: an icon button, a tooltip, dividers and key hints. They read the
-//! `Theme` global, so they follow rustyfiles' palette and a Zed theme.
+//! `Theme` global, so they follow the active palette and Zed theme.
 
 use std::rc::Rc;
 

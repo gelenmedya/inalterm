@@ -1,13 +1,12 @@
-//! Command line. rustyfiles starts its add-ons with `--lang <code>` and `--theme <system|light|dark|black>`, and
-//! Tyrus with `--cwd <folder>` ("open a terminal here"); `--x v` and `--x=v` both work. A bare path is taken as the
-//! folder too. Unknown options are ignored, so a newer rustyfiles never stops an older Tyrus from starting.
+//! Command line. Supports `--lang <code>`, `--theme <system|light|dark|black>`, and `--cwd <folder>`; `--x v` and
+//! `--x=v` both work. A bare path is taken as the folder too. Unknown options are ignored.
 
 use std::path::PathBuf;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Args {
     pub lang: Option<String>,
-    /// rustyfiles' `theme` setting; used while its settings.toml can't be found.
+    /// Optional colour-mode override (`system`, `light`, `dark`, `black`).
     pub theme: Option<String>,
     /// The folder the first terminal and the file tree start in.
     pub cwd: Option<PathBuf>,

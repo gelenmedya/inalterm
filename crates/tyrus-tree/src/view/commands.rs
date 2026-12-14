@@ -377,7 +377,7 @@ impl FileTree {
     }
 
     fn menu_items(target: Option<&Entry>) -> Vec<Option<MenuItem>> {
-        let reveal = if fsops::rustyfiles_exe().is_some() { t!("Reveal in rustyfiles") } else { t!("Reveal in File Explorer") };
+        let reveal = t!("Reveal in File Explorer");
         let mut v = Vec::new();
         match target {
             Some(e) => {

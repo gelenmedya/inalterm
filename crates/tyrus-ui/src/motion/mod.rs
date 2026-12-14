@@ -1,9 +1,9 @@
-//! Motion as pure functions of a clock (copied from HyperTask). Nothing here draws or starts a timer: a caller asks
+//! Motion as pure functions of a clock. Nothing here draws or starts a timer: a caller asks
 //! "where is it at time t" and gets the same answer at 60, 144 or 240 frames a second, and a frame is needed only while
 //! something still moves (`Motion::running`, `Fade::moving`): an idle window requests no frames.
 //!
 //! Every function that starts a motion takes `animate: bool` and, when it is false, goes to the end state at once.
-//! Pass `Theme::get(cx).animate()` (rustyfiles' or Tyrus's Animations setting, "system" asks Windows).
+//! Pass `Theme::get(cx).animate()` (Tyrus's Animations setting, "system" asks Windows).
 //!
 //! The usual shape in a view: keep a `Clock` and the `Motion`s, and in `render`
 //! ```ignore

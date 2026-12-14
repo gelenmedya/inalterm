@@ -1,9 +1,13 @@
-<img alt="Tyrus: a terminal for Windows that keeps up with your agents. Written in Rust. Drawn over a dimmed Tyrus window" src="docs/readme/cover.png" width="100%">
+<p align="center">
+  <img alt="Tyrus logo" src="crates/tyrus/assets/logo.png" width="128">
+</p>
+
+<h1 align="center">Tyrus</h1>
 
 <p align="center">
-  <b>A terminal that stays smooth when the output does not stop.</b><br>
-  Splits, tabs, a file tree and live glass, on Windows Terminal's own ConPTY.<br>
-  Written in Rust with GPUI. A fork of <a href="https://github.com/gelenmedya/inalterm">inalterm</a> by Özer Güzel (gelenmedya).
+  <b>A terminal workspace for Windows that keeps up with your agents.</b><br>
+  Splits, title-bar tabs, a WSL-aware file tree, built-in Markdown &amp; Kanban boards, image preview, and live glass — on Windows Terminal's own ConPTY.<br>
+  Written in Rust with GPUI.
 </p>
 
 <table align="center">
@@ -11,7 +15,7 @@
     <td align="center" width="25%"><h3>0.12 s</h3>to print 20,000 lines<br><sub>the window keeps drawing throughout</sub></td>
     <td align="center" width="25%"><h3>44 ms</h3>to paste a 4K screenshot<br><sub>as the path of a PNG, off the UI thread</sub></td>
     <td align="center" width="25%"><h3>½ the CPU</h3>under a flood of output<br><sub>bundled ConPTY 1.25 against Windows' own</sub></td>
-    <td align="center" width="25%"><h3>0 % CPU</h3>while the window is idle<br><sub>about 4 % with HyperGlass live behind it</sub></td>
+    <td align="center" width="25%"><h3>1/10th RAM</h3>for syntax highlighting<br><sub>Oniguruma instead of fancy-regex</sub></td>
   </tr>
 </table>
 
@@ -29,10 +33,49 @@
 > Tyrus is **experimental**. It is used every day, but expect rough edges, and please
 > [open an issue](https://github.com/tutkuofnight/tyrus/issues) when something looks or feels wrong.
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/readme/hero-light.png">
-  <img alt="Tyrus with three panes: cargo test on the left, git log at the top right, and a colour and Unicode test at the bottom right; the status bar says that a tab there, agent, waits for input and another works; the file tree is open on the left" src="docs/readme/hero-dark.png" width="100%">
-</picture>
+<p align="center">
+  <img alt="Tyrus workspace showing the compact title bar with active pane tabs and an agent waiting indicator, file tree on the left, terminal running cargo test and git log in the middle, and rendered Markdown preview on the right" src="docs/readme/markdown.png" width="100%">
+</p>
+
+## Built-in Markdown preview & editor
+
+Click any `.md` file in the file tree to open it right beside your terminal — no window switching needed:
+
+- **Live `Preview | Edit`** (<kbd>Ctrl</kbd>+<kbd>E</kbd>): renders frontmatter, headings, tables, local images, links, and syntax-highlighted code blocks.
+- **Interactive checkboxes**: click a check box in preview mode to toggle `- [ ]` / `- [x]` directly in the file on disk.
+- **Oniguruma syntax highlighting**: compiles patterns with Oniguruma instead of `fancy-regex`, cutting highlighting memory to roughly a tenth (e.g. 41 MB vs 158 MB across ten languages).
+- **Safe autosave**: saves automatically, keeps existing LF/CRLF line endings untouched, and asks before overwriting changes made by another program or agent.
+- **Built-in fallback editor**: when no terminal editor is installed, text and code files open directly in the panel's own editor.
+
+## Obsidian-compatible Kanban boards
+
+Any Markdown file with `kanban-plugin` in its frontmatter opens as an interactive Kanban board beside your terminal — or expanded over the panes while keeping your terminals running at their size.
+
+<p align="center">
+  <img alt="Tyrus showing an Obsidian-compatible Kanban board beside the terminal and file tree, with Backlog, In Progress with WIP limit 2/3, Done, tags, due dates, time badges, sub-checklists, and wiki-links" src="docs/readme/kanban.png" width="100%">
+</p>
+
+- **Full board workflow**: drag cards and lists, colour-coded lane headers, WIP limits (e.g. `In Progress (3)`), `**Complete**` done lists, search, filter, and archive.
+- **Rich cards**: `#tags`, `@` date and `@@` time pickers (`@{YYYY-MM-DD}` / `@@{HH:mm}`), sub-checklists, and `[[note]]` wiki-links resolved inside the workspace/vault.
+- **Lossless round-trip**: every untouched line, card, and setting is written back exactly as it was — the same files open cleanly in Obsidian's Kanban plugin. Turn an empty `.md` file into a board with a click.
+
+## Click-to-open files, image preview & WSL file tree
+
+Move through a project without leaving the terminal:
+
+<p align="center">
+  <img alt="Tyrus showing the expanded file tree on the left, terminal in the middle, and built-in image preview panel on the right with zoom controls and file dimensions" src="docs/readme/image-preview.png" width="100%">
+</p>
+
+- **Built-in image viewer**: click PNG, JPEG, GIF (animated), WebP, SVG, BMP or ICO files to inspect them beside your terminal with zoom, pan, fit-to-window, dimensions, file size, and live reload on disk changes.
+- **Terminal editor tabs**: clicking a code or text file opens it in a dedicated tab using your `$VISUAL` / `$EDITOR` (or `nvim`, `vim`, `micro`, `nano`, or a custom command in **Settings › File tree**). Double-clicking binary/other files opens them with Windows' default app.
+- **File tree follows WSL**: works seamlessly in WSL tabs (`bash` and `zsh`) and even when you type `wsl` inside PowerShell, tracking Linux directories via `\\wsl.localhost\...` and refreshing open folders automatically.
+- **Drag & file ops**: rename, create, delete to Recycle Bin, copy paths, or drag a file onto a terminal (or from File Explorer) to insert its quoted path.
+
+## Compact title bar & multi-pane status
+
+- **Title-bar tabs**: the active pane's tabs sit right next to the Tyrus logo in the title bar, keeping vertical space for your terminal output. The maximize-pane button stays anchored at the right edge of the title bar so buttons never jump when splits open or close.
+- **Live status across panes**: a program's OSC 7501 status (spinner while working, dot while waiting for input, fading check when done) and OSC 9 / OSC 777 notifications appear on tabs and in the status bar for background panes — click any indicator to jump straight to the tab that needs you.
 
 ## Made for agents in the terminal
 
@@ -45,18 +88,10 @@ lot. Tyrus is built around what they need:
 - **Images paste.** <kbd>Ctrl</kbd>+<kbd>V</kbd> with an image on the clipboard pastes the path of a PNG made from it,
   in about 44 ms for a 4K screenshot. Copied files paste as their paths. <kbd>Alt</kbd>+<kbd>V</kbd> goes to the program
   untouched.
-- **Tabs tell you who needs you.** A program's OSC 7501 status shows on its tab: a spinner while it works, a dot while
-  it waits for you, a check that fades once you have seen it. A bell or an OSC 9 / OSC 777 notification from a tab you
-  are not looking at marks it, and the taskbar button flashes while Tyrus is in the background. The other panes of
-  a split say the same in the status bar; a click goes to the tab that wants you.
 - **Colour from the first line.** Every shell starts with a fresh user environment, the way Windows Terminal does, so a
   `NO_COLOR` or another terminal's variables left in the parent process never reach your shell.
 - **Long sessions stay fluid.** Output is read in large batches, text is shaped after the terminal lock is released,
   and the window asks for one frame per batch. A synchronized update (mode 2026) is drawn once it is complete.
-
-<p align="center">
-  <img alt="A maximized pane whose three tabs are in the title bar: a shell, agent (a dot: it waits for input) and build (a spinner: it is working). Below, a true colour gradient, the 16 colour palette, box drawing, blocks, CJK text and emoji" src="docs/readme/pane.png" width="80%">
-</p>
 
 ## Fast on Windows
 
@@ -69,61 +104,33 @@ The rest of the work happens off the UI thread: the PTY is read and answered on 
 encoded in the background, a resize reaches the program once the size settles. The screen is drawn as shaped runs of
 text, never one element per cell, so a full screen of output costs about 0.07 ms under the terminal lock per frame.
 
-## Splits, tabs and a file tree
+## Splits, tabs and shells
 
 - **Splits** open and close on a spring, dividers drag (double-click evens them), and a pane can be maximized.
 - **Tabs** drag between panes and onto a pane's edge to make a new split.
-- **The file tree** follows the active terminal's folder, watches the disk, and renames, creates, deletes to the
-  Recycle Bin and copies paths. Drag a file onto a terminal, or in from File Explorer, to type its quoted path.
-- **A click opens a file**: text in a terminal editor, in a tab of its own (your `$EDITOR`, else nvim, vim, micro or
-  nano; Settings › File tree names another), pictures (PNG, JPEG, GIF, WebP, SVG) in a panel on the right with zoom and
-  pan. Other files open with Windows' program on a double click.
-- **Markdown** opens drawn in the same panel: click the check boxes, follow links, press Ctrl+E to edit. It saves by
-  itself and asks before it writes over what another program changed. With no terminal editor installed, the panel edits
-  code and text too.
-- **Kanban boards** in Markdown files, the same files Obsidian's Kanban plugin uses: drag cards and lists, check boxes,
-  tags, dates (type `@`), notes (`[[note]]`), limits (`Doing (5)`), search, archive. Beside the terminal or over the
-  whole window. An empty `.md` file becomes one with a click.
 - **Shells**: PowerShell 7, Windows PowerShell, cmd, Git Bash, Nushell and every WSL distribution, found on their own.
-  New tabs and splits open in the folder the shell reports (OSC 7, OSC 9;9), and so does the file tree: inside WSL too
-  (bash and zsh), also when you type `wsl` in PowerShell.
-- **What you had comes back**: the window's place, the sidebar, and the split layout with each terminal's shell and
-  folder.
+  New tabs and splits open in the folder the shell reports (OSC 7, OSC 9;9).
+- **What you had comes back**: the window's place, the sidebar, preview/board widths, and the split layout with each
+  terminal's shell and folder.
 
-## Palette, settings and themes
+## Customizable shortcuts, themes & settings
 
 <table>
   <tr>
-    <td width="56%"><img alt="The command palette, opened with Super+P and filtered by 'split', with the matching letters highlighted and each command's keys on the right" src="docs/readme/palette.png"></td>
-    <td width="44%"><img alt="The Look section of Settings: a live terminal sample, your own themes, and the built-in Tyrus Night and Tyrus Day" src="docs/readme/settings.png"></td>
+    <td width="50%"><img alt="Settings Shortcuts page showing the configurable Super key selector and customizable keybindings" src="docs/readme/shortcuts.png"></td>
+    <td width="50%"><img alt="Settings Look page showing the live terminal specimen, built-in Tyrus Night and Tyrus Day themes, colour mode, and backdrop selector" src="docs/readme/settings.png"></td>
   </tr>
   <tr>
-    <td>Every action is a few letters away in the <b>command palette</b> (<kbd>Super</kbd>+<kbd>P</kbd>). Its theme picker shows each theme on the whole window as you arrow through it.</td>
-    <td><b>Settings</b> (<kbd>Super</kbd>+<kbd>,</kbd>) apply as you change them, on a live terminal sample at the top: fonts, cursor, accent, default shell, backdrop and how much tint lies over it, opacity, animations, language.</td>
+    <td><b>Interactive Shortcuts &amp; Super key</b> (<kbd>Super</kbd>+<kbd>,</kbd> › Shortcuts): pick your own <b>Super</b> modifier (<kbd>Alt</kbd>, <kbd>Ctrl</kbd>, <kbd>Win</kbd>, or chords) and click any action to record new keys, add secondary bindings, or reset.</td>
+    <td><b>Live Settings &amp; Themes</b> (<kbd>Super</kbd>+<kbd>,</kbd> › Look): preview changes live on a terminal specimen — Tyrus Night &amp; Day, custom themes, Zed themes &amp; icon packs, backdrops (<b>HyperGlass</b>, Mica, Acrylic, Solid), tint, and opacity.</td>
   </tr>
 </table>
 
-**Zed themes and icon themes** install from Zed's extension registry (Extensions, <kbd>Super</kbd>+<kbd>X</kbd>)
-and apply to the whole window, terminal colours included. Each one shows a preview before you install it; rest on one
-of its themes to see it on the whole window, click it to install and use it.
-
-**Your own themes**: Settings › Look › New theme starts from what is on screen. Pick the window, text, accent and
-terminal colours and the 16 ANSI ones; the window follows as you go, and a contrast check flags hard-to-read text.
-A saved theme is an ordinary Zed theme file in `%APPDATA%\tyrus\themes`, so it can be shared or opened in Zed.
-Black works with every backdrop, HyperGlass included.
-
-## One look with rustyfiles
-
-Tyrus has a look of its own, and can take [rustyfiles](https://github.com/gelenmedya/rustyfiles)' instead: choose
-"rustyfiles' look" as the theme, "Follow rustyfiles" for the colour mode, backdrop and animations, and no accent of your
-own. It then reads them from there (never writing), and follows changes within about two seconds. With **HyperGlass** as
-the backdrop, rustyfiles' live glass lies behind the window, and "Terminal opacity" sets how much of it shows through.
-Every motion is a spring, and all of them settle instantly when animations are off.
+- **Command palette** (<kbd>Super</kbd>+<kbd>P</kbd>): every action is a few letters away, with live window-wide theme preview as you arrow through themes.
+- **Zed themes and icon themes**: install from Zed's extension registry (Extensions, <kbd>Super</kbd>+<kbd>X</kbd>) and apply to the whole window, terminal colours included.
+- **Your own themes**: **Settings › Look › New theme** starts from what is on screen. Pick window, text, accent, terminal, and all 16 ANSI colours with a live contrast check. Saved themes are standard Zed theme files in `%APPDATA%\tyrus\themes`.
 
 ## Install
-
-There is no Tyrus release yet: until the first one, [build it from source](#build-from-source). The links below work
-from then on.
 
 **With the installer.** Download and run
 [`tyrus-win-Setup.exe`](https://github.com/tutkuofnight/tyrus/releases/latest/download/tyrus-win-Setup.exe)
@@ -139,7 +146,7 @@ Windows' slower built-in ConPTY.
 
 Settings are kept in `%APPDATA%\tyrus`. A new install starts with Tyrus's own defaults: the Tyrus Night
 theme with a blue accent over Acrylic, Consolas, copy on select, animations off, and the interface in English. Settings
-changes any of them. Tyrus and inalterm keep separate settings and run side by side.
+changes any of them.
 
 ## Keys
 
@@ -199,21 +206,18 @@ touching your settings.
 | `tyrus-panes` | the split tree and the tab strip, with drag and drop and a saved layout |
 | `tyrus-tree` | the file tree |
 | `tyrus-zed` | Zed themes and icon themes, and the extension registry client |
+| `tyrus-preview` | the right-hand preview panel: pictures, Markdown, Kanban boards and text |
 | `tyrus-ui` | look, motion, translations and shared widgets |
 | `tyrus` | the app: window, title bar, palette, settings |
 
 ## Thanks
 
-Tyrus is a fork of [inalterm](https://github.com/gelenmedya/inalterm) by Özer Güzel (gelenmedya), who wrote the terminal
-it is built on. It is not affiliated with inalterm or rustyfiles; please report problems with Tyrus here, not there.
-
-Both stand on [GPUI](https://github.com/zed-industries/zed) and gpui-component,
-[alacritty_terminal](https://github.com/alacritty/alacritty), Windows Terminal's
-[ConPTY](https://github.com/microsoft/terminal) and [Cal Sans UI](https://github.com/calcom/sans-ui) by Mark Davis,
-whose UI cut is the interface font (renamed Tyrus Sans). Their licences are in
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Tyrus stands on [inalterm](https://github.com/gelenmedya/inalterm), [GPUI](https://github.com/zed-industries/zed) and
+gpui-component, [alacritty_terminal](https://github.com/alacritty/alacritty), Windows Terminal's
+[ConPTY](https://github.com/microsoft/terminal), [Oniguruma](https://github.com/kkos/oniguruma), and
+[Cal Sans UI](https://github.com/calcom/sans-ui) by Mark Davis, whose UI cut is the interface font (renamed Tyrus Sans).
+Their licences are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ## License
 
-[MIT](LICENSE). The licence carries both copyright notices: inalterm's, by Özer Güzel (gelenmedya), and the one for the
-changes made in Tyrus.
+[MIT](LICENSE).

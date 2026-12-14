@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! Tyrus: a terminal built with GPUI. A fork of inalterm by Özer Güzel (gelenmedya), MIT; it keeps to rustyfiles' look.
+//! Tyrus: a terminal for Windows built with GPUI.
 
 mod app;
 mod args;
@@ -22,7 +22,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use tyrus_ui::look::{self, ThemePref};
 
-/// The `--lang` rustyfiles started us with (the language setting's "Automatic" falls back to it).
+/// The `--lang` argument passed on startup (the language setting's "Automatic" falls back to it).
 pub static LANG_ARG: OnceLock<Option<String>> = OnceLock::new();
 
 const FONTS: [&[u8]; 4] = [
@@ -32,13 +32,13 @@ const FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/TyrusSans-Bold.ttf"),
 ];
 
-/// gpui-kit's icon catalogue plus Tyrus's own logo (`tyrus/icon.svg`, `tyrus/wordmark.svg`).
+/// gpui-kit's icon catalogue plus Tyrus's own logo (`tyrus/logo.png`, `tyrus/wordmark.svg`).
 struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         match path {
-            app::LOGO_ICON => Ok(Some(include_bytes!("../assets/icon.svg").as_slice().into())),
+            app::LOGO_ICON => Ok(Some(include_bytes!("../assets/logo.png").as_slice().into())),
             app::LOGO_WORDMARK => Ok(Some(include_bytes!("../assets/wordmark.svg").as_slice().into())),
             _ => gpui_kit::assets::AllAssets.load(path),
         }
@@ -55,13 +55,13 @@ fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let args = args::parse(std::env::args().skip(1));
     let theme_arg = args.theme.as_deref().map(ThemePref::from_setting);
-    // rustyfiles' and Tyrus's settings, the theme folder and the accent: small files read once before the window
+    // Tyrus's settings, theme folder and accent: small files read once before the window
     // opens, so its first frame is already in the right colours; a thread keeps them live after that.
     let first = look::watch::read_now(theme_arg);
     tyrus_ui::i18n::init(Some(&first.settings.language), args.lang.as_deref());
     tyrus_ui::i18n::add_turkish(i18n_tr::TR);
     let _ = LANG_ARG.set(args.lang.clone());
-    // rustyfiles' "open in" passes an add-on a folder: a fresh window there; else the last layout comes back
+    // A folder passed on the command line opens a fresh window there; else the last layout comes back
     let start = match args.cwd.clone() {
         Some(cwd) => app::Start::Folder(Some(cwd)),
         None => app::Start::Restore,

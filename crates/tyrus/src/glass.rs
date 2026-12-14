@@ -1,6 +1,6 @@
-//! HyperGlass on the main window, as rustyfiles does it (rf-app `workspace.rs`, `start_glass` / `check_glass`): the
-//! window keeps Mica while the engine starts; once the engine reports `Running` the window turns transparent and the
-//! glass shows through; on `Failed` the glass is detached and the window stays on Mica until the setting changes.
+//! HyperGlass on the main window: the window keeps Mica while the engine starts; once the engine reports `Running` the
+//! window turns transparent and the glass shows through; on `Failed` the glass is detached and the window stays on Mica
+//! until the setting changes.
 //!
 //! Without the "hyperglass" feature, or off Windows, `AVAILABLE` is false and every call does nothing.
 
@@ -57,8 +57,8 @@ impl Glass {
         self.generation
     }
 
-    /// rustyfiles' HyperGlass look (frost, tint, refraction, saturation) and its "freeze when behind" switch, for every
-    /// glass of this process. Cheap; call it whenever rustyfiles' settings may have changed.
+    /// HyperGlass look parameters (frost, tint, refraction, saturation) and "freeze when behind" switch, for every
+    /// glass of this process. Cheap; call it whenever settings may have changed.
     pub fn set_look(hg: [u8; 5], freeze_behind: bool) {
         #[cfg(all(windows, feature = "hyperglass"))]
         {
@@ -93,7 +93,7 @@ impl Glass {
                 engine::detach(hwnd);
                 return false;
             }
-            // a window the user works in: its glass may rest while it is behind others, if rustyfiles' setting says so
+            // a window the user works in: its glass may rest while it is behind others
             engine::set_freezable(hwnd, true);
             self.hwnd = hwnd;
             self.dark = Some(dark);

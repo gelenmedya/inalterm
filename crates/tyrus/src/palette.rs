@@ -1,8 +1,7 @@
 //! The command palette (Super+P): every action of the app and the terminal, found by a few letters. "Select
 //! theme" turns it into a theme picker that shows each theme on the whole window while the selection rests on it.
 //!
-//! It runs nothing itself: a chosen row goes back to the window as a `Cmd`. Search is `fuzzy` (plain, tested). Adapted
-//! from HyperTask's palette (by inalterm's author, MIT).
+//! It runs nothing itself: a chosen row goes back to the window as a `Cmd`. Search is `fuzzy` (plain, tested).
 
 // highlight runs are lists of ranges, often a list of one
 #![allow(clippy::single_range_in_vec_init)]
@@ -50,7 +49,7 @@ pub enum Cmd {
     Action(Box<dyn Action>),
     /// A new tab with this shell.
     Shell(String),
-    /// Apply a theme ("" is rustyfiles' look).
+    /// Apply a theme ("" is the default look).
     Theme(String),
     /// Apply an icon theme ("" is the built-in icons).
     IconTheme(String),

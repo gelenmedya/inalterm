@@ -1,5 +1,5 @@
 //! gpui-kit's own components (inputs, buttons, menus, dialogs, the table) painted from the same palette, so stock
-//! components don't look foreign next to rustyfiles' colours.
+//! components match Tyrus's palette.
 
 pub use gpui_kit::component::theme::ThemeColor;
 

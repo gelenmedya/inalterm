@@ -95,7 +95,7 @@ impl Draft {
         }
     }
 
-    /// A draft from what is on screen now (rustyfiles' look, or the applied theme, with the user's accent).
+    /// A draft from what is on screen now (the default look, or the applied theme, with the user's accent).
     pub fn from_look(theme: &tyrus_ui::Theme) -> Self {
         let p = theme.palette();
         let t = &theme.terminal;

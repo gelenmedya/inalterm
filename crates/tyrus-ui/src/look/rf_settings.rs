@@ -1,11 +1,9 @@
-//! The rustyfiles settings Tyrus follows: light/dark/black, accent, window material (HyperGlass included), theme
-//! folder and animations. Read from rustyfiles' own `settings.toml` and never written: rustyfiles owns that file.
-
-use std::path::PathBuf;
+//! Base look preferences and defaults: colour mode (light/dark/black), accent, window material (HyperGlass included),
+//! theme folder and animations.
 
 use super::accent::parse_hex;
 
-/// rustyfiles' `ThemePref` (`settings.rs` there), stored lowercase.
+/// Colour mode preference, stored lowercase.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemePref {
     #[default]
@@ -16,7 +14,7 @@ pub enum ThemePref {
 }
 
 impl ThemePref {
-    /// The value as rustyfiles stores it (and passes it in `--theme`); anything unknown follows the system.
+    /// Parses the stored value (or `--theme`); anything unknown follows the system.
     pub fn from_setting(value: &str) -> ThemePref {
         match value.trim().to_ascii_lowercase().as_str() {
             "light" => ThemePref::Light,
@@ -27,7 +25,7 @@ impl ThemePref {
     }
 }
 
-/// rustyfiles' `AnimPref` (Settings > Appearance > Animations): Tyrus moves only when it allows motion.
+/// Animation preference: Tyrus moves only when it allows motion.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Animations {
     /// As Windows' "Animation effects" says.
@@ -37,7 +35,7 @@ pub enum Animations {
     Off,
 }
 
-/// rustyfiles' `BackdropPref`, stored lowercase. `Glass` is rustyfiles' HyperGlass (the rf-glass crate).
+/// Window backdrop preference, stored lowercase. `Glass` is HyperGlass (the rf-glass crate).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Backdrop {
     #[default]
@@ -69,7 +67,7 @@ impl Animations {
 }
 
 impl Backdrop {
-    /// The value as rustyfiles stores it; anything else is `None`.
+    /// Parses the stored backdrop value; anything else is `None`.
     pub fn parse(value: &str) -> Option<Backdrop> {
         match value.trim().to_ascii_lowercase().as_str() {
             "mica" => Some(Backdrop::Mica),
@@ -117,7 +115,7 @@ pub struct RfLook {
     pub hg_freeze_behind: bool,
 }
 
-/// rustyfiles' HyperGlass defaults (`settings::HG_DEFAULT`): frost, tint, refraction, saturation, surface.
+/// Default HyperGlass parameters: frost, tint, refraction, saturation, surface.
 pub const HG_DEFAULT: [u8; 5] = [52, 50, 67, 62, 50];
 
 impl Default for RfLook {
@@ -134,8 +132,8 @@ impl Default for RfLook {
     }
 }
 
-/// Reads the keys one by one instead of deserializing the whole file: a newer rustyfiles may write a value Tyrus
-/// doesn't know, and that must fall back to the default for that key, not throw away the whole look.
+/// Reads the keys one by one instead of deserializing the whole file so unknown values fall back to their default
+/// instead of discarding the whole look.
 pub fn parse_settings(text: &str) -> Result<RfLook, String> {
     let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
     let str_of = |key: &str| table.get(key).and_then(|v| v.as_str()).map(str::trim);
@@ -160,26 +158,6 @@ pub fn parse_settings(text: &str) -> Result<RfLook, String> {
             .filter(|s| !s.is_empty())
             .map(String::from),
     })
-}
-
-/// rustyfiles' settings folder: `RUSTYFILES_CONFIG_DIR` when set (its test copies), else `%APPDATA%\rustyfiles`.
-pub fn config_dir() -> Option<PathBuf> {
-    config_dir_from(
-        std::env::var_os("RUSTYFILES_CONFIG_DIR"),
-        std::env::var_os("APPDATA"),
-    )
-}
-
-fn config_dir_from(
-    override_dir: Option<std::ffi::OsString>,
-    appdata: Option<std::ffi::OsString>,
-) -> Option<PathBuf> {
-    match override_dir.filter(|d| !d.is_empty()) {
-        Some(d) => Some(PathBuf::from(d)),
-        None => appdata
-            .filter(|d| !d.is_empty())
-            .map(|d| PathBuf::from(d).join("rustyfiles")),
-    }
 }
 
 #[cfg(test)]
@@ -250,21 +228,5 @@ mod tests {
     #[test]
     fn broken_toml_is_an_error() {
         assert!(parse_settings("theme = \"dark").is_err());
-    }
-
-    #[test]
-    fn config_dir_prefers_the_test_folder() {
-        assert_eq!(
-            config_dir_from(
-                Some(r"D:\cfg".into()),
-                Some(r"C:\Users\u\AppData\Roaming".into())
-            ),
-            Some(PathBuf::from(r"D:\cfg"))
-        );
-        assert_eq!(
-            config_dir_from(Some("".into()), Some(r"C:\Roaming".into())),
-            Some(PathBuf::from(r"C:\Roaming\rustyfiles"))
-        );
-        assert_eq!(config_dir_from(None, None), None);
     }
 }

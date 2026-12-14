@@ -12,7 +12,7 @@ members = [
 default-members = ["crates/tyrus"]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -25,7 +25,7 @@ tyrus-tree = { path = "crates/tyrus-tree" }
 tyrus-zed = { path = "crates/tyrus-zed" }
 tyrus-preview = { path = "crates/tyrus-preview" }
 
-# Exactly this version: rustyfiles' GPUI Windows fork (patch below) is built for it. A newer gpui-kit asks for a newer
+# Exactly this version: the patched gpui-pre-windows crate below is built for it. A newer gpui-kit asks for a newer
 # gpui-pre-windows, which the patch would then no longer replace.
 gpui-kit = { version = "=0.9.0", features = ["syntect"] }
 # Not used directly: switches gpui-kit's syntax highlighter to Oniguruma. Its own choice, fancy-regex, keeps every pattern
@@ -56,13 +56,10 @@ tar = "0.4"
 # the terminal engine (grid, parser, ConPTY through its tty module)
 alacritty_terminal = "0.26"
 
-# HyperGlass, rustyfiles' live glass backdrop (Windows only), from rustyfiles' repository at a fixed commit.
-# To work on it next to a rustyfiles checkout, override it locally (not committed):
-#   [patch."https://github.com/gelenmedya/rustyfiles"]
-#   rf-glass = { path = "../rustyfiles/crates/rf-glass" }
+# HyperGlass live glass backdrop (Windows only).
 rf-glass = { git = "https://github.com/gelenmedya/rustyfiles", rev = "8a204b70a1d3a845d0e3fca29ae59ea169e86f4e" }
 
-# Installing and updating the standalone copy (tyrus-win-Setup.exe), the same version as rustyfiles.
+# Installing and updating the standalone copy (tyrus-win-Setup.exe).
 velopack = "=1.2.161"
 
 windows = { version = "0.62", features = [
@@ -97,9 +94,8 @@ codegen-units = 16
 incremental = true
 
 [patch.crates-io]
-# rustyfiles' fork of GPUI's Windows layer (window materials, transparent windows for HyperGlass, renderer); the same rev
-# as rustyfiles so Tyrus looks and behaves like it.
+# Patched GPUI Windows layer (window materials, transparent windows for HyperGlass, renderer).
 gpui-pre-windows = { git = "https://github.com/gelenmedya/gpui-pre-windows", rev = "e377495a0dcb285ee6e13bd3c77616805e3df6c0" }
-# rustyfiles' copy of Velopack: its update downloads trust the certificates Windows trusts (a proxy or a company network
-# that adds its own root), see vendor/velopack/VENDORED.md there.
+# Patched Velopack: its update downloads trust the certificates Windows trusts (a proxy or a company network
+# that adds its own root).
 velopack = { git = "https://github.com/gelenmedya/rustyfiles", rev = "8a204b70a1d3a845d0e3fca29ae59ea169e86f4e" }

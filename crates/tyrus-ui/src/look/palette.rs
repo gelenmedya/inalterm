@@ -1,5 +1,4 @@
-//! rustyfiles' palette, so Tyrus looks like a part of it. Copied from HyperTask (by inalterm's author, MIT), which
-//! copied it from rustyfiles `crates/rf-app/src/theme.rs` (`Palette::light`, `dark`, `black`). Keep them in step.
+//! Tyrus's base light, dark and black palettes.
 
 use gpui_kit::{Hsla, rgb};
 
@@ -15,8 +14,7 @@ pub fn hexa(c: u32, a: f32) -> Hsla {
     h
 }
 
-/// The keys are the ones a rustyfiles `theme.toml` can set (docs/themes.md there), so a user's theme folder colours
-/// Tyrus too.
+/// The keys a `theme.toml` can set to customise Tyrus's base palette.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,

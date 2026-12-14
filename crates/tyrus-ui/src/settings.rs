@@ -1,7 +1,7 @@
 //! Tyrus's own settings (`%APPDATA%\tyrus\settings.toml`). A `Settings` global holds them; the look watcher
 //! reloads the file when it changes on disk, and `Settings::update` saves what the settings page changes.
 //!
-//! The look keys ("theme", "backdrop", "animations") say "inherit" to follow rustyfiles' settings.
+//! The look keys ("theme", "backdrop", "animations") use "inherit" for default behaviour.
 
 use std::collections::BTreeMap;
 
@@ -22,7 +22,7 @@ pub struct Settings {
     pub backdrop: String,
     /// "inherit", "system", "on" or "off".
     pub animations: String,
-    /// "inherit" (what rustyfiles passed with --lang, else Windows'), "en" or "tr".
+    /// "inherit" (`--lang`, else Windows'), "en" or "tr".
     pub language: String,
     /// The terminal font; the fallbacks in `theme::Fonts` follow it.
     pub font_family: String,
@@ -50,13 +50,13 @@ pub struct Settings {
     pub follow_cwd: bool,
     /// The file tree shows hidden and system files (dimmed).
     pub show_hidden: bool,
-    /// The applied Zed theme ("" for none: rustyfiles' look).
+    /// The applied Zed theme ("" for none: the default look).
     pub zed_theme: String,
     /// The applied Zed icon theme ("" for the built-in icons).
     pub zed_icon_theme: String,
-    /// The accent as "#RRGGBB"; empty takes the theme's (or rustyfiles', or Windows').
+    /// The accent as "#RRGGBB"; empty takes the theme's (or Windows').
     pub accent: String,
-    /// How much colour lies over a see-through backdrop, 0..=100 (rustyfiles' "surface wash"); -1 follows rustyfiles.
+    /// How much colour lies over a see-through backdrop, 0..=100; -1 uses the default.
     pub tint: i32,
     /// The modifier (or modifiers) "super-" stands for in `shortcuts`: "alt", "win", "ctrl-shift"...
     pub super_key: String,
@@ -184,7 +184,7 @@ impl Settings {
         (h.len() == 6).then(|| u32::from_str_radix(h, 16).ok()).flatten()
     }
 
-    /// The tint the user chose (`None` follows rustyfiles).
+    /// The tint the user chose (`None` uses the default).
     pub fn own_tint(&self) -> Option<u8> {
         u8::try_from(self.tint).ok()
     }
@@ -207,7 +207,7 @@ impl Settings {
         crate::paths::write_atomic(&crate::paths::settings_file(), self.to_toml().as_bytes())
     }
 
-    /// The look keys as overrides of rustyfiles' settings.
+    /// The look keys as overrides of the base defaults.
     pub fn overrides(&self) -> Overrides {
         fn own(v: &str) -> Option<&str> {
             let v = v.trim();

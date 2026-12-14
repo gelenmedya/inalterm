@@ -1,5 +1,5 @@
-//! How Tyrus looks: rustyfiles' palette, its light/dark/black choice, accent, window material (HyperGlass included)
-//! and theme folder, with Tyrus's own overrides. Copied from HyperTask's `look` and adapted.
+//! How Tyrus looks: palette, light/dark/black choice, accent, window material (HyperGlass included)
+//! and theme overrides.
 
 pub mod accent;
 pub mod kit;

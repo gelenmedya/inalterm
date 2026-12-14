@@ -4,7 +4,7 @@
 //! keyed by the English text; each crate adds its own with `i18n::add_turkish(&[("New terminal", "Yeni terminal")])`
 //! at start (tyrus-ui's are added by `init`). A text without a translation shows in English.
 //!
-//! The language comes from Tyrus's "language" setting, else `--lang` (rustyfiles passes "system", "tr", "en" or a
+//! The language comes from Tyrus's "language" setting, else `--lang` ("system", "tr", "en" or a
 //! locale such as "tr-TR"), else Windows' UI language. Anything but Turkish is English.
 
 use std::collections::HashMap;
@@ -29,7 +29,7 @@ pub fn parse_tag(tag: &str) -> Option<Lang> {
     Some(if t.split(['-', '_']).next() == Some("tr") { Lang::Tr } else { Lang::En })
 }
 
-/// Sets the language from Tyrus's setting (`setting`) and rustyfiles' `--lang` (`arg`), in that order, falling back
+/// Sets the language from Tyrus's setting (`setting`) and the `--lang` argument (`arg`), in that order, falling back
 /// to Windows' UI language. Adds tyrus-ui's own Turkish texts. Call once at start; `set_lang` changes it later.
 pub fn init(setting: Option<&str>, arg: Option<&str>) {
     add_turkish(crate::i18n_tr::TR);

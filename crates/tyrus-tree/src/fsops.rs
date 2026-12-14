@@ -1,9 +1,8 @@
-//! Disk work for the tree: reading a folder, renaming, creating, the Recycle Bin, opening rustyfiles. Everything here
+//! Disk work for the tree: reading a folder, renaming, creating, the Recycle Bin, opening File Explorer. Everything here
 //! blocks, so the view calls it on a background thread.
 
 use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::path::Path;
 
 use crate::model::Entry;
 
@@ -103,78 +102,8 @@ pub fn trash(_path: &Path) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "no recycle bin on this platform yet"))
 }
 
-/// rustyfiles' program, if it is installed: `PATH`, Windows' App Paths (user, then machine), then the usual install
-/// folders. Looked up once.
-pub fn rustyfiles_exe() -> Option<&'static Path> {
-    static EXE: OnceLock<Option<PathBuf>> = OnceLock::new();
-    EXE.get_or_init(find_rustyfiles).as_deref()
-}
-
-fn find_rustyfiles() -> Option<PathBuf> {
-    let exe = if cfg!(windows) { "rustyfiles.exe" } else { "rustyfiles" };
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            let p = dir.join(exe);
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    #[cfg(windows)]
-    if let Some(p) = app_path(exe) {
-        return Some(p);
-    }
-    let mut guesses = Vec::new();
-    if let Some(l) = std::env::var_os("LOCALAPPDATA") {
-        guesses.push(PathBuf::from(&l).join("Programs").join("rustyfiles").join(exe));
-        guesses.push(PathBuf::from(&l).join("rustyfiles").join(exe));
-    }
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        guesses.push(PathBuf::from(pf).join("rustyfiles").join(exe));
-    }
-    guesses.into_iter().find(|p| p.is_file())
-}
-
-#[cfg(windows)]
-fn app_path(exe: &str) -> Option<PathBuf> {
-    use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
-    use windows::core::{HSTRING, PCWSTR};
-
-    let key = HSTRING::from(format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}"));
-    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-        let mut buf = [0u16; 1024];
-        let mut len = (buf.len() * 2) as u32;
-        // SAFETY: the buffer and its byte length match; the value name is null (the key's default value).
-        let r = unsafe {
-            RegGetValueW(
-                HKEY(root.0),
-                &key,
-                PCWSTR::null(),
-                RRF_RT_REG_SZ,
-                None,
-                Some(buf.as_mut_ptr().cast()),
-                Some(&mut len),
-            )
-        };
-        if r.is_ok() {
-            let n = (len as usize / 2).saturating_sub(1);
-            let s = String::from_utf16_lossy(&buf[..n]);
-            let p = PathBuf::from(s.trim().trim_matches('"'));
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    None
-}
-
-/// Shows `path` in rustyfiles if it is installed, else in the system file manager (a file is selected in its
-/// folder).
+/// Shows `path` in the system file manager (a file is selected in its folder).
 pub fn reveal(path: &Path) -> io::Result<()> {
-    if let Some(exe) = rustyfiles_exe() {
-        std::process::Command::new(exe).arg(path).spawn()?;
-        return Ok(());
-    }
     #[cfg(windows)]
     {
         let mut c = std::process::Command::new("explorer.exe");

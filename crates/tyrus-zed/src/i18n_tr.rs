@@ -35,7 +35,7 @@ pub static TR: &[(&str, &str)] = &[
     ("Try another word, or look in the other tab.", "Başka bir sözcük deneyin ya da diğer sekmeye bakın."),
     ("Update to {version}", "{version} sürümüne güncelle"),
     ("Updating the library…", "Kütüphane güncelleniyor…"),
-    ("Use rustyfiles' look", "rustyfiles görünümüne dön"),
+    ("Use default look", "Varsayılan görünüme dön"),
     ("Zed's library is out of reach", "Zed kütüphanesine ulaşılamıyor"),
     ("Tyrus's own night and day themes. Always here, even offline.", "Tyrus'un kendi gece ve gündüz temaları. Çevrimdışıyken bile hep burada."),
     ("just now", "az önce"),

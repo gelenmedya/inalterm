@@ -1,4 +1,4 @@
-//! The `Theme` global: the resolved look (rustyfiles' palette and material, Tyrus's overrides), the terminal's
+//! The `Theme` global: the resolved look (palette, material and overrides), the terminal's
 //! colours, the fonts, and an optional Zed theme laid over all of it.
 //!
 //! Read it with `Theme::get(cx)`. Anything that draws with it re-renders on change if it observes the global:
@@ -50,7 +50,7 @@ fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
 }
 
 impl TerminalColors {
-    /// Tyrus's own terminal colours, made to sit on rustyfiles' palette: the accent is the cursor and the
+    /// Tyrus's own terminal colours, made to sit on the base palette: the accent is the cursor and the
     /// selection, the background follows dark, light or black.
     pub fn for_palette(p: &Palette) -> Self {
         let black_theme = Hsla { a: 1.0, ..p.window_bg } == hex(0x000000);
@@ -105,8 +105,8 @@ pub struct Fonts {
     pub line_height: f32,
 }
 
-/// The alpha of `window_bg` and `content_bg` over HyperGlass for rustyfiles' "surface wash" (0..=100), as its
-/// `theme::glass_washes`: 50 is dark 0.18 / 0.22, light 0.20 / 0.35; 0 no veil; 100 the strength made for Mica.
+/// The alpha of `window_bg` and `content_bg` over HyperGlass for a given surface wash (0..=100):
+/// 50 is dark 0.18 / 0.22, light 0.20 / 0.35; 0 no veil; 100 the strength made for Mica.
 pub fn glass_washes(dark: bool, surface: u8) -> (f32, f32) {
     let ((w50, c50), (w100, c100)) = if dark { ((0.18, 0.22), (0.40, 0.45)) } else { ((0.20, 0.35), (0.30, 0.50)) };
     let v = f32::from(surface.min(100));
@@ -120,7 +120,7 @@ pub fn glass_washes(dark: bool, surface: u8) -> (f32, f32) {
     }
 }
 
-/// The alpha of bars over HyperGlass (rustyfiles' `glass_bar_wash`): never thin, so bar text stays readable.
+/// The alpha of bars over HyperGlass: never thin, so bar text stays readable.
 pub fn glass_bar_wash(surface: u8) -> f32 {
     0.40 + 0.30 * f32::from(surface.min(100)) / 100.0
 }
@@ -160,11 +160,11 @@ impl Fonts {
     }
 }
 
-/// A theme from outside (a Zed theme) laid over rustyfiles' look. Built by tyrus-zed.
+/// A theme from outside (a Zed theme) laid over the base look. Built by tyrus-zed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThemeOverride {
     pub name: SharedString,
-    /// The theme is a dark one: the palette under it is the dark one (rustyfiles' black stays black).
+    /// The theme is a dark one: the palette under it is the dark one (black stays black).
     pub dark: bool,
     /// Palette colours by their key (`Palette::field_mut`: "window_bg", "text", "accent", ...). Keep surfaces
     /// translucent where the window material should show (window_bg, content_bg, sidebar_bg).
@@ -247,8 +247,8 @@ impl Theme {
         let surface = settings.own_tint().unwrap_or(self.sources.rf.hg[4]);
         let p = &mut look.palette;
         if self.glass_shown {
-            // Over HyperGlass the washes are the veil, at rustyfiles' strength (its HyperGlass "surface wash" default,
-            // or Tyrus's own tint): the strength made for Mica would hide most of the live screen. Bars stay
+            // Over HyperGlass the washes are the veil (at the default surface wash, or Tyrus's own tint):
+            // the strength made for Mica would hide most of the live screen. Bars stay
             // readable. Black takes a deeper veil of black.
             let (w, c) = glass_washes(p.dark, surface);
             let (w, c) = if black { ((w * 2.4).min(0.92), (c * 1.8).min(0.92)) } else { (w, c) };
@@ -278,7 +278,7 @@ impl Theme {
         &self.look.palette
     }
 
-    /// Whether things may move (rustyfiles' or Tyrus's Animations setting; "system" asks Windows).
+    /// Whether things may move (Tyrus's Animations setting; "system" asks Windows).
     pub fn animate(&self) -> bool {
         self.look.animate(self.reduce_motion)
     }
@@ -297,7 +297,7 @@ impl Theme {
     /// opaque on an opaque window.
     pub fn terminal_background(&self) -> Hsla {
         let a = if self.glass_shown {
-            // one thin veil over the window's wash, as rustyfiles' content area; the setting scales it (0.72 = default)
+            // one thin veil over the window's wash; the setting scales it (0.72 = default)
             (self.look.palette.content_bg.a * self.terminal_opacity / 0.72).clamp(0.0, 1.0)
         } else if self.see_through() {
             self.terminal_opacity
@@ -307,7 +307,7 @@ impl Theme {
         Hsla { a, ..self.terminal.background }
     }
 
-    /// Lays a Zed theme over the look (`None` goes back to rustyfiles' look). Observers of the global are told.
+    /// Lays a Zed theme over the look (`None` goes back to the default look). Observers of the global are told.
     pub fn set_override(o: Option<ThemeOverride>, cx: &mut App) {
         Self::change(cx, |t| t.zed = o.map(Arc::new));
     }

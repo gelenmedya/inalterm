@@ -1,6 +1,6 @@
 [package]
 name = "tyrus-ui"
-description = "tyrus's shared look: rustyfiles' palette and settings, the Theme global (terminal colours included), motion, i18n and small widgets"
+description = "tyrus's shared look: palette and settings, the Theme global (terminal colours included), motion, i18n and small widgets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

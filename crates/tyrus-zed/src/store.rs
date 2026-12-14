@@ -293,7 +293,7 @@ fn sync_from_settings(cx: &mut App) {
     }
 }
 
-/// Lays theme `name` over the look ("" goes back to rustyfiles' look) without saving it.
+/// Lays theme `name` over the look ("" goes back to the default look) without saving it.
 fn show_theme(name: &str, cx: &mut App) {
     let o = if name.is_empty() { None } else { store(cx).theme(name).map(|t| t.to_override()) };
     if o.is_none() && !name.is_empty() {
@@ -327,12 +327,12 @@ pub fn installed_themes(cx: &App) -> Vec<ThemeEntry> {
     s.themes.iter().map(|t| ThemeEntry { applied: t.entry.name.as_ref() == s.applied, ..t.entry.clone() }).collect()
 }
 
-/// The applied theme's name ("" for rustyfiles' own look).
+/// The applied theme's name ("" for the default look).
 pub fn applied_theme(cx: &App) -> SharedString {
     store(cx).applied.clone().into()
 }
 
-/// Applies theme `name` and saves the choice (`zed_theme` in settings.toml). "" goes back to rustyfiles' look.
+/// Applies theme `name` and saves the choice (`zed_theme` in settings.toml). "" goes back to the default look.
 pub fn apply_theme(name: &str, cx: &mut App) {
     let name = name.trim().to_string();
     update(cx, |s| s.previewing = None);
@@ -460,7 +460,7 @@ pub fn save_user_theme(draft: &crate::custom::Draft, replacing: Option<&str>, cx
     Ok(name)
 }
 
-/// Deletes a theme made in Tyrus. If it was applied, rustyfiles' look comes back.
+/// Deletes a theme made in Tyrus. If it was applied, the default look comes back.
 pub fn delete_user_theme(name: &str, cx: &mut App) {
     let Some(path) = store(cx).user.iter().find(|(_, f)| f.themes.iter().any(|t| t.name == name)).map(|(p, _)| p.clone()) else {
         return;

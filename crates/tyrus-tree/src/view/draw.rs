@@ -14,7 +14,7 @@ use tyrus_ui::{Theme, t};
 use super::*;
 use crate::icons::{default_icon, default_tint};
 use crate::model::{Entry, RowKind};
-use crate::{DraggedPath, FileTreeEvent, fsops};
+use crate::{DraggedPath, FileTreeEvent};
 
 /// The small card that follows the pointer while a row is dragged.
 struct DragPreview {
@@ -279,7 +279,7 @@ impl FileTree {
         let full: SharedString = root.display().to_string().into();
         let a = self.header_shown.value(self.now).clamp(0., 1.);
         let hidden = self.model.show_hidden();
-        let open_label = if fsops::rustyfiles_exe().is_some() { t!("Open in rustyfiles") } else { t!("Open in File Explorer") };
+        let open_label = t!("Open in File Explorer");
         let s = px(22.);
         div()
             .id("file-tree-header")

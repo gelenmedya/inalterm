@@ -86,7 +86,6 @@ pub struct Workspace {
     /// Where the keyboard was before the palette opened.
     palette_return: Option<FocusHandle>,
     menu: Option<ShellMenu>,
-    logo_turn: Motion,
     icon_theme: Option<Arc<IconTheme>>,
     state: State,
     clock: Clock,
@@ -95,7 +94,7 @@ pub struct Workspace {
     glass: Glass,
     /// The backdrop last put on the window: (HyperGlass wanted, material).
     applied: Option<(bool, WindowBackgroundAppearance)>,
-    /// The HyperGlass look last handed to the engine (rustyfiles' hg_* settings).
+    /// The HyperGlass look last handed to the engine.
     glass_look: Option<([u8; 5], bool)>,
     /// When the taskbar button was last flashed for a terminal (at most every few seconds).
     last_flash: Option<Instant>,
@@ -104,8 +103,8 @@ pub struct Workspace {
     _subs: Vec<Subscription>,
 }
 
-/// The logo's mark and its wordmark (served by main.rs' asset source), drawn in the text colour.
-pub const LOGO_ICON: &str = "tyrus/icon.svg";
+/// The logo's mark and its wordmark (served by main.rs' asset source).
+pub const LOGO_ICON: &str = "tyrus/logo.png";
 pub const LOGO_WORDMARK: &str = "tyrus/wordmark.svg";
 
 /// Zed icon themes in the file tree: the theme's own SVG files, drawn in their colours.
@@ -119,7 +118,7 @@ impl IconProvider for ZedIcons {
 
 /// What a new window starts with.
 pub enum Start {
-    /// A terminal in this folder (rustyfiles' "open in" for an add-on, a second window).
+    /// A terminal in this folder (a fresh window opened at a given path).
     Folder(Option<PathBuf>),
     /// The saved layout, else a terminal in the home folder.
     Restore,
@@ -235,7 +234,6 @@ impl Workspace {
             palette: None,
             palette_return: None,
             menu: None,
-            logo_turn: Motion::at(springs::BOUNCY, if state.sidebar_open { 1. } else { 0. }),
             icon_theme: None,
             state,
             clock: Clock::new(),
@@ -760,7 +758,7 @@ fn palette_rows(mode: Mode, cx: &App) -> Vec<Row> {
             Mode::Themes => {
                 let applied = tyrus_zed::applied_theme(cx);
                 let mut rows = vec![{
-                    let mut r = Row::new(t!("rustyfiles' look"), IconName::SunMoon, Cmd::Theme(String::new())).keywords("rustyfiles default none");
+                    let mut r = Row::new(t!("Default look"), IconName::SunMoon, Cmd::Theme(String::new())).keywords("default none");
                     r.preview = Some(String::new());
                     r.note = applied.is_empty().then(|| t!("current").into());
                     r
@@ -837,7 +835,7 @@ impl Workspace {
         let want_glass = look.glass && Glass::AVAILABLE;
         let (hg, freeze) = (theme.sources.rf.hg, theme.sources.rf.hg_freeze_behind);
         if want_glass && self.glass_look != Some((hg, freeze)) {
-            // the glass looks as it does in rustyfiles (its Settings › HyperGlass)
+            // keep HyperGlass look parameters up to date
             self.glass_look = Some((hg, freeze));
             Glass::set_look(hg, freeze);
         }
@@ -906,16 +904,10 @@ impl Workspace {
 
     // ---- drawing ---------------------------------------------------------------------------------------------------
 
-    fn render_title_bar(&mut self, now: f64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_title_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::get(cx);
-        let (p, animate) = (*theme.palette(), theme.animate());
+        let p = *theme.palette();
         let sidebar_open = self.state.sidebar_open;
-        // the logo's mark turns a whole turn on a bouncy spring as the tree opens, and back as it closes
-        self.logo_turn.set_target(if sidebar_open { 1. } else { 0. }, now, animate);
-        let logo_turn = self.logo_turn.value(now);
-        if self.logo_turn.running(now) {
-            window.request_animation_frame();
-        }
 
         // gpui-kit's title bar never shrinks what it is given, so a narrow window would push the caption buttons out of
         // sight: the bar gets exactly the room left of them, and drops what matters least as the window narrows.
@@ -978,17 +970,7 @@ impl Workspace {
                                     )
                                 })
                                 .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx)))
-                                .child(
-                                    svg()
-                                        .path(LOGO_ICON)
-                                        .w(px(15.))
-                                        .h(px(16.5))
-                                        .flex_none()
-                                        .text_color(if sidebar_open { p.accent } else { p.text })
-                                        .with_transformation(Transformation::rotate(radians(
-                                            logo_turn * std::f32::consts::TAU,
-                                        ))),
-                                ),
+                                .child(img(LOGO_ICON).size(px(20.)).flex_none()),
                         )
                         // the wordmark's viewBox is 2577 x 1200 font units: 12 px from the top of the T to the line
                         .when(room.wordmark, |d| d.child(svg().path(LOGO_WORDMARK).w(px(WORDMARK_W)).h(px(WORDMARK_H)).flex_none().text_color(p.text))),
@@ -1109,7 +1091,7 @@ impl Workspace {
         let exited = t.is_some_and(|t| t.exited().is_some());
         let theme_name: SharedString = {
             let n = tyrus_zed::applied_theme(cx);
-            if n.is_empty() { "rustyfiles".into() } else { n }
+            if n.is_empty() { t!("Default").into() } else { n }
         };
         let backdrop: SharedString = if self.glass.shown() {
             t!("HyperGlass").into()
@@ -1485,7 +1467,7 @@ impl Render for Workspace {
         }
         let sidebar_fade = (sidebar_w / self.state.sidebar_width.max(1.)).clamp(0., 1.);
 
-        let title_bar = self.render_title_bar(now, window, cx);
+        let title_bar = self.render_title_bar(window, cx);
         let status_bar = self.render_status_bar(cx);
         let menu = self.render_menu(now, window, cx);
         div()

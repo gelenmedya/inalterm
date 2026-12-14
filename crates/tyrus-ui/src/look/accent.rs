@@ -1,5 +1,4 @@
-//! The accent colour's shades, as rustyfiles reads and makes them (copied from rustyfiles `crates/rf-win/src/accent.rs`
-//! at commit e011a6b3, so the add-on's accent is the very colour rustyfiles wears).
+//! Accent colour shade generation and hex parsing.
 
 /// Shades of the accent, as 0xRRGGBB: `[light3, light2, light1, base, dark1, dark2, dark3]`.
 /// Fluent uses `light2` for accents on dark surfaces and `dark1` on light ones.
@@ -39,7 +38,7 @@ fn mix(a: u32, b: u32, t: f32) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
-/// Shades made from one colour (the accent the user chose in rustyfiles): three lighter, the colour, three darker,
+/// Shades made from one colour: three lighter, the colour, three darker,
 /// laid out like Windows' own palette.
 pub fn from_color(base: u32) -> AccentShades {
     let base = base & 0xFF_FFFF;
@@ -56,7 +55,7 @@ pub fn from_color(base: u32) -> AccentShades {
     }
 }
 
-/// A colour as rustyfiles stores the user's accent: "#1A2B3C", "1a2b3c", or the short "#abc". `None` for anything else.
+/// Parses an accent colour hex string: "#1A2B3C", "1a2b3c", or the short "#abc". `None` for anything else.
 pub fn parse_hex(text: &str) -> Option<u32> {
     let t = text.trim().trim_start_matches('#');
     if !t.chars().all(|c| c.is_ascii_hexdigit()) {
