@@ -1,0 +1,16 @@
+[package]
+name = "tyrus-panes"
+description = "tyrus's split-pane tree with tabs, generic over its items"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+tyrus-ui.workspace = true
+log.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+toml.workspace = true

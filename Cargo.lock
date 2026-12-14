@@ -3300,99 +3300,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e44b0a4eaa4c82f441d50a963f2d5f05a787240aeee097597033e72accfd22f"
 
 [[package]]
-name = "inal-panes"
-version = "0.1.2"
-dependencies = [
- "gpui-kit",
- "inal-ui",
- "log",
- "serde",
- "toml 0.8.23",
-]
-
-[[package]]
-name = "inal-term"
-version = "0.1.2"
-dependencies = [
- "alacritty_terminal",
- "env_logger",
- "futures",
- "gpui-kit",
- "image",
- "inal-ui",
- "log",
- "polling",
- "unicode-width",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "inal-tree"
-version = "0.1.2"
-dependencies = [
- "futures",
- "gpui-kit",
- "inal-ui",
- "log",
- "notify",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "inal-ui"
-version = "0.1.2"
-dependencies = [
- "dirs 6.0.0",
- "futures",
- "gpui-kit",
- "log",
- "serde",
- "toml 0.8.23",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "inal-zed"
-version = "0.1.2"
-dependencies = [
- "flate2",
- "futures",
- "gpui-kit",
- "inal-ui",
- "log",
- "serde",
- "serde_json",
- "serde_json_lenient",
- "tar",
- "toml 0.8.23",
- "ureq",
-]
-
-[[package]]
-name = "inalterm"
-version = "0.1.2"
-dependencies = [
- "anyhow",
- "embed-resource",
- "env_logger",
- "futures",
- "gpui-kit",
- "image",
- "inal-panes",
- "inal-term",
- "inal-tree",
- "inal-ui",
- "inal-zed",
- "log",
- "raw-window-handle",
- "rf-glass",
- "serde",
- "toml 0.8.23",
- "velopack",
- "windows 0.62.2",
-]
-
-[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7103,6 +7010,99 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "tyrus"
+version = "0.1.2"
+dependencies = [
+ "anyhow",
+ "embed-resource",
+ "env_logger",
+ "futures",
+ "gpui-kit",
+ "image",
+ "log",
+ "raw-window-handle",
+ "rf-glass",
+ "serde",
+ "toml 0.8.23",
+ "tyrus-panes",
+ "tyrus-term",
+ "tyrus-tree",
+ "tyrus-ui",
+ "tyrus-zed",
+ "velopack",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "tyrus-panes"
+version = "0.1.2"
+dependencies = [
+ "gpui-kit",
+ "log",
+ "serde",
+ "toml 0.8.23",
+ "tyrus-ui",
+]
+
+[[package]]
+name = "tyrus-term"
+version = "0.1.2"
+dependencies = [
+ "alacritty_terminal",
+ "env_logger",
+ "futures",
+ "gpui-kit",
+ "image",
+ "log",
+ "polling",
+ "tyrus-ui",
+ "unicode-width",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "tyrus-tree"
+version = "0.1.2"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "log",
+ "notify",
+ "tyrus-ui",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "tyrus-ui"
+version = "0.1.2"
+dependencies = [
+ "dirs 6.0.0",
+ "futures",
+ "gpui-kit",
+ "log",
+ "serde",
+ "toml 0.8.23",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "tyrus-zed"
+version = "0.1.2"
+dependencies = [
+ "flate2",
+ "futures",
+ "gpui-kit",
+ "log",
+ "serde",
+ "serde_json",
+ "serde_json_lenient",
+ "tar",
+ "toml 0.8.23",
+ "tyrus-ui",
+ "ureq",
+]
 
 [[package]]
 name = "uds_windows"

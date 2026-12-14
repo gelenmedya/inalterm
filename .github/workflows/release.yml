@@ -1,10 +1,8 @@
 name: Release
 
-# Push a tag like v0.1.0: builds inalterm for x64 and arm64 and publishes a GitHub release with, for each:
-# - the zip and its SHA-256. rustyfiles installs the add-on from it (its id is "inalterm", so inalterm.exe is at the top
-#   of the zip, with the ConPTY it runs shells on next to it), checking the SHA-256 against its addons.json. The zip also
-#   runs from any folder.
-# - the standalone installer, packed with Velopack: inalterm-win-Setup.exe (x64) and inalterm-win-arm64-Setup.exe, with
+# Push a tag like v0.1.0: builds Tyrus for x64 and arm64 and publishes a GitHub release with, for each:
+# - the zip and its SHA-256: tyrus.exe with the ConPTY it runs shells on next to it, to run from any folder.
+# - the standalone installer, packed with Velopack: tyrus-win-Setup.exe (x64) and tyrus-win-arm64-Setup.exe, with
 #   the packages and the releases.<channel>.json an installed copy updates from (src/update.rs). ARM64 is a channel of its
 #   own, win-arm64, so each architecture only ever takes its own build.
 on:
@@ -43,15 +41,15 @@ jobs:
           $crate = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           if ($v -ne $crate) { throw "tag $v but Cargo.toml says $crate" }
       - name: Build
-        run: cargo build --release --locked -p inalterm --target ${{ matrix.target }}
+        run: cargo build --release --locked -p tyrus --target ${{ matrix.target }}
       - name: Zip
         shell: pwsh
         run: |
           $v = '${{ github.ref_name }}'.TrimStart('v')
           $out = 'target/${{ matrix.target }}/release'
           New-Item -ItemType Directory pack | Out-Null
-          Copy-Item "$out/inalterm.exe", "$out/conpty.dll", "$out/OpenConsole.exe", LICENSE, README.md, THIRD-PARTY-NOTICES.md pack
-          $zip = "inalterm-$v-${{ matrix.arch }}.zip"
+          Copy-Item "$out/tyrus.exe", "$out/conpty.dll", "$out/OpenConsole.exe", LICENSE, README.md, THIRD-PARTY-NOTICES.md pack
+          $zip = "tyrus-$v-${{ matrix.arch }}.zip"
           Compress-Archive -Path pack/* -DestinationPath $zip
           # (one LF-ended line, the way `sha256sum -c` reads it)
           [IO.File]::WriteAllText("$PWD/$zip.sha256", (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() + "  $zip`n")
@@ -66,11 +64,11 @@ jobs:
         shell: pwsh
         run: |
           $v = '${{ github.ref_name }}'.TrimStart('v')
-          vpk pack -u inalterm -v $v -r ${{ matrix.rid }} -c ${{ matrix.channel }} -o Releases -p pack -e inalterm.exe --packTitle inalterm --packAuthors "Özer Güzel" -i crates/inalterm/assets/inalterm.ico
+          vpk pack -u tyrus -v $v -r ${{ matrix.rid }} -c ${{ matrix.channel }} -o Releases -p pack -e tyrus.exe --packTitle Tyrus --packAuthors "Tutku Ucan" -i crates/tyrus/assets/tyrus.ico
           # what goes into the release: the installer, this version's packages and the feed (not Velopack's own
           # portable zip: the zip above is the portable one)
           New-Item -ItemType Directory out | Out-Null
-          Copy-Item inalterm-*.zip*, Releases/*-Setup.exe, "Releases/inalterm-$v-*.nupkg", Releases/releases.*.json out
+          Copy-Item tyrus-*.zip*, Releases/*-Setup.exe, "Releases/tyrus-$v-*.nupkg", Releases/releases.*.json out
           Get-ChildItem out | ForEach-Object { "$($_.Name) $($_.Length)" }
       - uses: actions/upload-artifact@v4
         with:
@@ -89,4 +87,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "inalterm $v" --notes "inalterm $v (experimental). On its own: run inalterm-win-Setup.exe (inalterm-win-arm64-Setup.exe on ARM), which installs it for you and keeps it up to date. With rustyfiles: Settings > Add-ons. The zip runs from any folder." *
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Tyrus $v" --notes "Tyrus $v (experimental). Run tyrus-win-Setup.exe (tyrus-win-arm64-Setup.exe on ARM), which installs it for you and keeps it up to date. The zip runs from any folder." *

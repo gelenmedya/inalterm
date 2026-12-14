@@ -1,0 +1,40 @@
+[package]
+name = "tyrus"
+description = "A terminal for Windows built with GPUI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "tyrus"
+path = "src/main.rs"
+
+[features]
+default = ["hyperglass"]
+# rustyfiles' HyperGlass backdrop (Windows only; ignored elsewhere)
+hyperglass = ["dep:rf-glass"]
+
+[dependencies]
+gpui-kit.workspace = true
+image.workspace = true
+tyrus-ui.workspace = true
+tyrus-term.workspace = true
+tyrus-panes.workspace = true
+tyrus-tree.workspace = true
+tyrus-zed.workspace = true
+serde.workspace = true
+toml.workspace = true
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true
+futures.workspace = true
+raw-window-handle = "0.6"
+velopack.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+rf-glass = { workspace = true, optional = true }
+
+[build-dependencies]
+embed-resource = "3"

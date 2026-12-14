@@ -1,14 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/inal-ui",
-    "crates/inal-term",
-    "crates/inal-panes",
-    "crates/inal-tree",
-    "crates/inal-zed",
-    "crates/inalterm",
+    "crates/tyrus-ui",
+    "crates/tyrus-term",
+    "crates/tyrus-panes",
+    "crates/tyrus-tree",
+    "crates/tyrus-zed",
+    "crates/tyrus",
 ]
-default-members = ["crates/inalterm"]
+default-members = ["crates/tyrus"]
 
 [workspace.package]
 version = "0.1.2"
@@ -17,11 +17,11 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-inal-ui = { path = "crates/inal-ui" }
-inal-term = { path = "crates/inal-term" }
-inal-panes = { path = "crates/inal-panes" }
-inal-tree = { path = "crates/inal-tree" }
-inal-zed = { path = "crates/inal-zed" }
+tyrus-ui = { path = "crates/tyrus-ui" }
+tyrus-term = { path = "crates/tyrus-term" }
+tyrus-panes = { path = "crates/tyrus-panes" }
+tyrus-tree = { path = "crates/tyrus-tree" }
+tyrus-zed = { path = "crates/tyrus-zed" }
 
 # Exactly this version: rustyfiles' GPUI Windows fork (patch below) is built for it. A newer gpui-kit asks for a newer
 # gpui-pre-windows, which the patch would then no longer replace.
@@ -53,7 +53,7 @@ alacritty_terminal = "0.26"
 #   rf-glass = { path = "../rustyfiles/crates/rf-glass" }
 rf-glass = { git = "https://github.com/gelenmedya/rustyfiles", rev = "8a204b70a1d3a845d0e3fca29ae59ea169e86f4e" }
 
-# Installing and updating the standalone copy (inalterm-win-Setup.exe), the same version as rustyfiles.
+# Installing and updating the standalone copy (tyrus-win-Setup.exe), the same version as rustyfiles.
 velopack = "=1.2.161"
 
 windows = { version = "0.62", features = [
@@ -89,7 +89,7 @@ incremental = true
 
 [patch.crates-io]
 # rustyfiles' fork of GPUI's Windows layer (window materials, transparent windows for HyperGlass, renderer); the same rev
-# as rustyfiles so inalterm looks and behaves like it.
+# as rustyfiles so Tyrus looks and behaves like it.
 gpui-pre-windows = { git = "https://github.com/gelenmedya/gpui-pre-windows", rev = "e377495a0dcb285ee6e13bd3c77616805e3df6c0" }
 # rustyfiles' copy of Velopack: its update downloads trust the certificates Windows trusts (a proxy or a company network
 # that adds its own root), see vendor/velopack/VENDORED.md there.

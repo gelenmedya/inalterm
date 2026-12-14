@@ -1,0 +1,29 @@
+// App icon: id 1 is what GPUI loads for its windows (the title bar and the taskbar).
+1 ICON "assets/tyrus.ico"
+
+// The name Windows shows for the program (Task Manager, Properties > Details, Open with).
+// 0.1.0 is a placeholder: build.rs writes the crate's version into a copy.
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Tyrus"
+      VALUE "ProductName", "Tyrus"
+      VALUE "FileVersion", "0.1.0"
+      VALUE "ProductVersion", "0.1.0"
+      VALUE "OriginalFilename", "tyrus.exe"
+      VALUE "InternalName", "tyrus"
+      VALUE "LegalCopyright", "MIT License"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 0x04B0
+  END
+END

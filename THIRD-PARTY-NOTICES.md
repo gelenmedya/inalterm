@@ -1,6 +1,8 @@
 # Third-party notices
 
-inalterm itself is MIT licensed (see `LICENSE`). The release zip also carries, or the exe embeds, the following.
+Tyrus is MIT licensed (see `LICENSE`). It is a fork of inalterm (https://github.com/gelenmedya/inalterm), Copyright (c)
+2026 Özer Güzel (gelenmedya), MIT; `LICENSE` keeps that notice. The release zip also
+carries, or the exe embeds, the following.
 
 ## ConPTY (`conpty.dll`, `OpenConsole.exe`)
 
@@ -31,11 +33,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Inal Sans (embedded in `inalterm.exe`)
+## Tyrus Sans (embedded in `tyrus.exe`)
 
-The interface font is Cal Sans UI 1.500 by Mark Davis (https://github.com/calcom/sans-ui), renamed to Inal Sans,
-converted to TrueType outlines and hinted with ttfautohint. As a Modified Version it stays under the SIL Open Font
-License 1.1.
+The interface font is Cal Sans UI 1.500 by Mark Davis (https://github.com/calcom/sans-ui), renamed to Tyrus Sans
+(inalterm's "Inal Sans"), converted to TrueType outlines and hinted with ttfautohint. As a Modified Version it stays
+under the SIL Open Font License 1.1.
 
 ```
 Copyright (c) 2025, Mark Davis <mark@wordmark.nyc> <https://www.designermarkdavis.com>, 
@@ -136,12 +138,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## Rust crates
 
-inalterm is built on GPUI and gpui-component (Apache-2.0), alacritty_terminal (Apache-2.0), the windows crates (MIT
+Tyrus is built on GPUI and gpui-component (Apache-2.0), alacritty_terminal (Apache-2.0), the windows crates (MIT
 or Apache-2.0) and other crates from crates.io under MIT, Apache-2.0 or similar licences; `Cargo.lock` lists them all.
 HyperGlass comes from rustyfiles (MIT).
 
 ## Velopack (the installer and its updates)
 
-`inalterm-win-Setup.exe`, the `Update.exe` it installs and the `velopack` crate in `inalterm.exe` are Velopack
+`tyrus-win-Setup.exe`, the `Update.exe` it installs and the `velopack` crate in `tyrus.exe` are Velopack
 (https://github.com/velopack/velopack), MIT licence, Copyright (c) Velopack Ltd. The crate is rustyfiles' copy of
 Velopack 1.2.161, which trusts the certificates Windows trusts for its downloads.

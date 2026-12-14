@@ -1,0 +1,1500 @@
+//! The main window's view: title bar, file tree sidebar, the pane group of terminals and pages, status bar, the
+//! command palette and the new-tab menu; the window's material (HyperGlass, Mica, opaque) and the app's actions.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::component::TitleBar;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use tyrus_panes::{PaneGroup, PaneGroupEvent, PaneItem, SplitDirection};
+use tyrus_term::{ShellProfile, SpawnOptions, TerminalEvent, TerminalView};
+use tyrus_tree::{FileTree, FileTreeEvent, IconProvider};
+use tyrus_ui::icons::{IconName, icon, names};
+use tyrus_ui::motion::{Clock, Motion, Spring, springs};
+use tyrus_ui::widgets::{divider_v, icon_button};
+use tyrus_ui::{Settings, Theme, t};
+use tyrus_zed::{ExtensionsPage, IconTheme, ZedStore};
+
+use crate::glass::{Glass, Poll};
+use crate::items::{PageItem, Saved, TermHost, TerminalItem, parse_key, typed_paths};
+use crate::keys;
+use crate::palette::{Cmd, Mode, Palette, PaletteEvent, Row};
+use crate::settings_page::{SettingsEvent, SettingsPage};
+use crate::shells;
+use crate::state::{self, State};
+
+const SIDEBAR_MIN: f32 = 160.;
+const SIDEBAR_MAX: f32 = 560.;
+const STATUS_HEIGHT: f32 = 24.;
+const MENU_W: f32 = 268.;
+/// Where the new-tab menu opens: just below the title bar.
+const MENU_TOP: f32 = 40.;
+/// The active terminal's folder in the title bar: off for now (the status bar shows the folder).
+const SHOW_BREADCRUMB: bool = false;
+const MENU_OPEN: Spring = Spring::new(28.0, 0.78);
+
+/// A terminal of this window: the host the pane shows and the terminal inside it.
+struct Term {
+    host: WeakEntity<TermHost>,
+    term: WeakEntity<TerminalView>,
+}
+
+/// The new-tab menu (the shells), open below the arrow next to the title bar's "+".
+struct ShellMenu {
+    at: Point<Pixels>,
+    opened: f64,
+    appear: Motion,
+    closing: bool,
+}
+
+pub struct Workspace {
+    panes: Entity<PaneGroup>,
+    tree: Entity<FileTree>,
+    terms: Vec<Term>,
+    /// The terminal last active (what the title bar, status bar and file tree follow while a page is active).
+    current: Option<WeakEntity<TerminalView>>,
+    settings_page: WeakEntity<SettingsPage>,
+    extensions_page: WeakEntity<ExtensionsPage>,
+    palette: Option<Entity<Palette>>,
+    /// Where the keyboard was before the palette opened.
+    palette_return: Option<FocusHandle>,
+    menu: Option<ShellMenu>,
+    logo_turn: Motion,
+    icon_theme: Option<Arc<IconTheme>>,
+    state: State,
+    clock: Clock,
+    sidebar: Motion,
+    resizing_sidebar: bool,
+    glass: Glass,
+    /// The backdrop last put on the window: (HyperGlass wanted, material).
+    applied: Option<(bool, WindowBackgroundAppearance)>,
+    /// The HyperGlass look last handed to the engine (rustyfiles' hg_* settings).
+    glass_look: Option<([u8; 5], bool)>,
+    /// When the taskbar button was last flashed for a terminal (at most every few seconds).
+    last_flash: Option<Instant>,
+    save_task: Option<Task<()>>,
+    focus_handle: FocusHandle,
+    _subs: Vec<Subscription>,
+}
+
+/// The logo's mark and its wordmark (served by main.rs' asset source), drawn in the text colour.
+pub const LOGO_ICON: &str = "tyrus/icon.svg";
+pub const LOGO_WORDMARK: &str = "tyrus/wordmark.svg";
+
+/// Zed icon themes in the file tree: the theme's own SVG files, drawn in their colours.
+struct ZedIcons(Arc<IconTheme>);
+
+impl IconProvider for ZedIcons {
+    fn icon(&self, path: &Path, is_dir: bool, expanded: bool) -> Option<SharedString> {
+        self.0.icon_for(path, is_dir, expanded).map(|p| SharedString::from(p.to_string_lossy().into_owned()))
+    }
+}
+
+/// What a new window starts with.
+pub enum Start {
+    /// A terminal in this folder (rustyfiles' "open in" for an add-on, a second window).
+    Folder(Option<PathBuf>),
+    /// The saved layout, else a terminal in the home folder.
+    Restore,
+}
+
+impl Workspace {
+    pub fn new(start: Start, state: State, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let home = home();
+        let (cwd, layout) = match start {
+            Start::Folder(cwd) => (cwd.filter(|p| p.is_dir()), None),
+            Start::Restore => (None, state.layout.clone()),
+        };
+
+        // the panes: the saved layout when there is one, else one terminal
+        let made: Rc<std::cell::RefCell<Vec<Made>>> = Rc::default();
+        let panes = {
+            let made = made.clone();
+            let first_cwd = cwd.clone().unwrap_or_else(|| home.clone());
+            cx.new(|cx| {
+                let restored = layout.as_ref().and_then(|l| {
+                    PaneGroup::from_layout(l, |key, window, cx| make_saved(key, &made, window, cx), window, cx)
+                });
+                restored.unwrap_or_else(|| {
+                    let (item, m) = make_terminal(SpawnOptions { cwd: Some(first_cwd), ..Default::default() }, window, cx);
+                    made.borrow_mut().push(m);
+                    PaneGroup::new(item, window, cx)
+                })
+            })
+        };
+        let root = cwd.unwrap_or_else(|| {
+            // the tree starts where the active terminal is
+            panes.read(cx).active_item().and_then(|i| {
+                made.borrow().iter().find_map(|m| match m {
+                    Made::Term(h, t) if h.entity_id() == i.view().entity_id() => t.read(cx).cwd(),
+                    _ => None,
+                })
+            })
+            .unwrap_or(home)
+        });
+        let tree = cx.new(|cx| FileTree::new(root, window, cx));
+
+        let mut subs = Vec::new();
+        subs.push(cx.subscribe_in(&panes, window, Self::on_panes));
+        subs.push(cx.subscribe_in(&tree, window, Self::on_tree));
+        // coming back to the window is looking at its active terminal
+        subs.push(cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active()
+                && let Some(t) = this.active_terminal(cx)
+            {
+                t.update(cx, |t, cx| t.mark_seen(cx));
+            }
+        }));
+        subs.push(cx.observe_global_in::<Theme>(window, |this, window, cx| {
+            this.sync_backdrop(window, cx);
+            cx.notify();
+        }));
+        subs.push(cx.observe_global_in::<ZedStore>(window, |this, _, cx| {
+            this.sync_icon_theme(cx);
+            cx.notify();
+        }));
+        subs.push(cx.observe_global::<shells::Shells>(|_, cx| cx.notify()));
+        subs.push(cx.observe_window_appearance(window, |_, window, cx| {
+            Theme::set_system_dark(tyrus_ui::look::is_dark(window.appearance()), cx);
+        }));
+
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            if let Some(ws) = weak.upgrade() {
+                ws.update(cx, |ws, cx| {
+                    ws.save_state(window, cx);
+                    // while the window still has its handle (detaching later works on a destroyed window)
+                    ws.glass.stop();
+                });
+            }
+            true
+        });
+
+        // the tree starts closed unless Settings says otherwise; its width is remembered
+        let mut state = state;
+        state.sidebar_open = Settings::get(cx).show_file_tree;
+        let open = if state.sidebar_open { state.sidebar_width } else { 0. };
+        let mut this = Self {
+            panes,
+            tree,
+            terms: Vec::new(),
+            current: None,
+            settings_page: WeakEntity::new_invalid(),
+            extensions_page: WeakEntity::new_invalid(),
+            palette: None,
+            palette_return: None,
+            menu: None,
+            logo_turn: Motion::at(springs::BOUNCY, if state.sidebar_open { 1. } else { 0. }),
+            icon_theme: None,
+            state,
+            clock: Clock::new(),
+            sidebar: Motion::at(springs::LIVELY, open),
+            resizing_sidebar: false,
+            glass: Glass::default(),
+            applied: None,
+            glass_look: None,
+            last_flash: None,
+            save_task: None,
+            focus_handle: cx.focus_handle(),
+            _subs: subs,
+        };
+        for m in made.borrow_mut().drain(..) {
+            this.adopt(m, window, cx);
+        }
+        this.sync_active(window, cx);
+        this.sync_icon_theme(cx);
+        this.sync_backdrop(window, cx);
+        this.dev_open(window, cx);
+        this
+    }
+
+    /// `TYRUS_OPEN=palette|themes|shells|menu|settings|extensions` opens that at start: a development aid for
+    /// looking at a surface without clicking to it.
+    ///
+    /// `TYRUS_TYPE=<text>` types the text (`\r` for Enter) into the first terminal: for measuring a flood of output.
+    fn dev_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(text) = std::env::var("TYRUS_TYPE")
+            && let Some(t) = self.active_terminal(cx)
+        {
+            let text = text.replace("\\r", "\r");
+            let t = t.downgrade();
+            // after the shell is up: a line editor starting (PSReadLine) drops what was typed before it
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(Duration::from_millis(2500)).await;
+                let _ = t.update(cx, |t, cx| t.send_text(&text, cx));
+            })
+            .detach();
+        }
+        let Ok(what) = std::env::var("TYRUS_OPEN") else { return };
+        let weak = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            let _ = weak.update(cx, |this, cx| match what.as_str() {
+                "palette" => this.toggle_palette(Mode::Commands, window, cx),
+                "themes" => this.toggle_palette(Mode::Themes, window, cx),
+                "shells" => this.toggle_palette(Mode::Shells, window, cx),
+                "menu" => this.open_menu(point(px(700.), px(40.)), cx),
+                "settings" => this.open_settings(window, cx),
+                "extensions" => this.open_extensions(window, cx),
+                _ => {}
+            });
+        });
+    }
+
+    // ---- making items ----------------------------------------------------------------------------------------------
+
+    /// Subscribes to an item made for this window.
+    fn adopt(&mut self, made: Made, window: &mut Window, cx: &mut Context<Self>) {
+        match made {
+            Made::Term(host, term) => {
+                cx.subscribe_in(&term, window, Self::on_terminal).detach();
+                self.terms.push(Term { host: host.downgrade(), term: term.downgrade() });
+            }
+            Made::Settings(page) => {
+                cx.subscribe_in(&page, window, |this, _, e: &SettingsEvent, window, cx| match e {
+                    SettingsEvent::OpenExtensions => this.open_extensions(window, cx),
+                })
+                .detach();
+                self.settings_page = page.downgrade();
+            }
+            Made::Extensions(page) => self.extensions_page = page.downgrade(),
+        }
+    }
+
+    fn new_terminal(&mut self, shell: Option<ShellProfile>, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Box<dyn PaneItem> {
+        let cwd = cwd.or_else(|| self.active_terminal(cx).and_then(|t| t.read(cx).cwd()));
+        let (item, made) = make_terminal(SpawnOptions { shell, cwd, ..Default::default() }, window, cx);
+        self.adopt(made, window, cx);
+        item
+    }
+
+    fn open_terminal(&mut self, shell: Option<ShellProfile>, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let item = self.new_terminal(shell, cwd, window, cx);
+        self.panes.update(cx, |p, cx| p.add_tab(item, window, cx));
+    }
+
+    fn open_shell(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let shell = shells::list(cx).iter().find(|s| s.id == id).cloned().or_else(|| tyrus_term::pick_shell(id));
+        self.open_terminal(shell, None, window, cx);
+    }
+
+    fn split(&mut self, dir: SplitDirection, window: &mut Window, cx: &mut Context<Self>) {
+        // a split runs the same shell as the terminal it splits, in its folder
+        let shell = self.active_terminal(cx).and_then(|t| t.read(cx).shell().cloned());
+        let item = self.new_terminal(shell, None, window, cx);
+        self.panes.update(cx, |p, cx| p.split(dir, item, window, cx));
+    }
+
+    /// Activates the tab showing `view`, if it is in this window.
+    fn activate_view(&mut self, view: EntityId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let found = {
+            let panes = self.panes.read(cx);
+            panes.panes().into_iter().find_map(|pane| {
+                panes.pane_items(pane).iter().position(|(_, item)| item.view().entity_id() == view).map(|ix| (pane, ix))
+            })
+        };
+        let Some((pane, ix)) = found else { return false };
+        self.panes.update(cx, |p, cx| {
+            p.activate_pane(pane, window, cx);
+            p.activate_tab(ix, window, cx);
+        });
+        true
+    }
+
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(page) = self.settings_page.upgrade()
+            && self.activate_view(page.entity_id(), window, cx)
+        {
+            return;
+        }
+        let (item, made) = make_settings(window, cx);
+        self.adopt(made, window, cx);
+        self.panes.update(cx, |p, cx| p.add_tab(item, window, cx));
+    }
+
+    fn open_extensions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(page) = self.extensions_page.upgrade()
+            && self.activate_view(page.entity_id(), window, cx)
+        {
+            return;
+        }
+        let (item, made) = make_extensions(window, cx);
+        self.adopt(made, window, cx);
+        self.panes.update(cx, |p, cx| p.add_tab(item, window, cx));
+    }
+
+    // ---- what is active --------------------------------------------------------------------------------------------
+
+    fn live_terms(&self) -> impl Iterator<Item = (Entity<TermHost>, Entity<TerminalView>)> + '_ {
+        self.terms.iter().filter_map(|t| Some((t.host.upgrade()?, t.term.upgrade()?)))
+    }
+
+    /// The terminal in the active tab, else the one active last.
+    fn active_terminal(&self, cx: &App) -> Option<Entity<TerminalView>> {
+        let active = self.panes.read(cx).active_item().map(|i| i.view().entity_id());
+        active
+            .and_then(|id| self.live_terms().find(|(h, _)| h.entity_id() == id).map(|(_, t)| t))
+            .or_else(|| self.current.as_ref().and_then(|w| w.upgrade()))
+            .or_else(|| self.live_terms().last().map(|(_, t)| t))
+    }
+
+    /// Follows a change of the active tab: the file tree, the window's title.
+    fn sync_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.terms.retain(|t| t.term.upgrade().is_some());
+        let Some(term) = self.active_terminal(cx) else { return };
+        let changed = self.current.as_ref().and_then(|w| w.upgrade()).is_none_or(|c| c != term);
+        self.current = Some(term.downgrade());
+        if changed && let Some(cwd) = term.read(cx).cwd() {
+            self.tree.update(cx, |tree, cx| tree.follow_cwd(cwd, cx));
+        }
+        let title = term.read(cx).title();
+        window.set_window_title(&format!("{title} — Tyrus"));
+    }
+
+    fn on_panes(&mut self, _: &Entity<PaneGroup>, e: &PaneGroupEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match e {
+            PaneGroupEvent::Empty => {
+                self.save_state(window, cx);
+                self.glass.stop();
+                window.remove_window();
+            }
+            PaneGroupEvent::ActiveItemChanged => {
+                self.sync_active(window, cx);
+                cx.notify();
+            }
+            PaneGroupEvent::NewTabRequested { .. } => self.open_terminal(None, None, window, cx),
+            PaneGroupEvent::NewTabMenu { position, .. } => self.open_menu(point(position.x, px(MENU_TOP)), cx),
+            PaneGroupEvent::CloseRequested { pane, item } => {
+                let (pane, item) = (*pane, *item);
+                self.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
+            }
+            PaneGroupEvent::LayoutChanged => self.save_soon(cx),
+        }
+    }
+
+    fn on_tree(&mut self, _: &Entity<FileTree>, e: &FileTreeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match e {
+            FileTreeEvent::OpenFile(p) => self.open_file(p, cx),
+            FileTreeEvent::OpenTerminalHere(p) => self.open_terminal(None, Some(p.clone()), window, cx),
+            FileTreeEvent::InsertPath(p) => {
+                if let Some(t) = self.active_terminal(cx) {
+                    let text = typed_paths(&t, std::slice::from_ref(p), cx);
+                    t.update(cx, |t, cx| t.send_text(&text, cx));
+                    let handle = t.read(cx).focus_handle(cx);
+                    handle.focus(window, cx);
+                }
+            }
+        }
+    }
+
+    fn on_terminal(&mut self, term: &Entity<TerminalView>, e: &TerminalEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let is_active = self.active_terminal(cx).is_some_and(|t| &t == term);
+        match e {
+            TerminalEvent::TitleChanged => {
+                if is_active {
+                    let title = term.read(cx).title();
+                    window.set_window_title(&format!("{title} — Tyrus"));
+                }
+                cx.notify();
+            }
+            TerminalEvent::CwdChanged(cwd) => {
+                // the layout keeps each terminal's folder
+                self.save_soon(cx);
+                if is_active {
+                    let cwd = cwd.clone();
+                    self.tree.update(cx, |tree, cx| tree.follow_cwd(cwd, cx));
+                }
+                cx.notify();
+            }
+            TerminalEvent::Exited(_) => cx.notify(),
+            TerminalEvent::Bell | TerminalEvent::Notify { .. } => {
+                let window_active = window.is_window_active();
+                if !(is_active && window_active) {
+                    term.update(cx, |t, cx| t.set_attention(cx));
+                }
+                if !window_active {
+                    self.flash(window);
+                }
+                cx.notify();
+            }
+            TerminalEvent::StatusChanged => {
+                // a program that waits for the user or finished while the window is elsewhere
+                use tyrus_term::Activity;
+                let wants_look = matches!(term.read(cx).activity(), Some(Activity::Waiting | Activity::Done { fade: 1.0 } | Activity::Error { fade: 1.0 }));
+                if wants_look && !window.is_window_active() {
+                    self.flash(window);
+                }
+                cx.notify();
+            }
+            TerminalEvent::OpenPath(p) => self.open_file(p, cx),
+        }
+    }
+
+    /// A file from the tree or a ctrl-click: in `$EDITOR` (typed into the active terminal) when that is set, else
+    /// with the program Windows has for it. A folder becomes the tree's root.
+    fn open_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if path.is_dir() {
+            let p = path.to_path_buf();
+            self.tree.update(cx, |tree, cx| tree.set_root(p, cx));
+            return;
+        }
+        let editor = std::env::var("VISUAL").ok().or_else(|| std::env::var("EDITOR").ok()).filter(|e| !e.trim().is_empty());
+        if let (Some(editor), Some(t)) = (editor, self.active_terminal(cx)) {
+            let quoted = typed_paths(&t, &[path.to_path_buf()], cx);
+            let line = format!("{} {}\r", editor.trim(), quoted.trim_end());
+            t.update(cx, |t, cx| t.send_text(&line, cx));
+        } else {
+            cx.open_with_system(path);
+        }
+    }
+
+    fn sync_icon_theme(&mut self, cx: &mut Context<Self>) {
+        let now = tyrus_zed::active_icon_theme(cx);
+        let same = match (&now, &self.icon_theme) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.icon_theme = now.clone();
+        self.tree.update(cx, |tree, cx| match now {
+            Some(theme) => tree.set_icon_provider(Arc::new(ZedIcons(theme)), cx),
+            None => tree.clear_icon_provider(cx),
+        });
+    }
+
+    // ---- sidebar, zoom, state --------------------------------------------------------------------------------------
+
+    fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.sidebar_open = !self.state.sidebar_open;
+        if !self.state.sidebar_open && self.tree.read(cx).focus_handle(cx).contains_focused(window, cx) {
+            self.focus_terminal(window, cx);
+        }
+        self.state.save();
+        cx.notify();
+    }
+
+    fn focus_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.sidebar_open {
+            self.state.sidebar_open = true;
+            self.state.save();
+        }
+        let handle = self.tree.read(cx).focus_handle(cx);
+        handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(t) = self.active_terminal(cx) {
+            let handle = t.read(cx).focus_handle(cx);
+            handle.focus(window, cx);
+        }
+    }
+
+    fn zoom(&mut self, delta: Option<f32>, cx: &mut Context<Self>) {
+        let Some(t) = self.active_terminal(cx) else { return };
+        t.update(cx, |t, cx| {
+            let size = delta.map(|d| t.font_size(cx) + d);
+            t.set_font_size(size, cx);
+        });
+    }
+
+    /// Saves the layout a moment after the last change (a divider being dragged changes it many times).
+    fn save_soon(&mut self, cx: &mut Context<Self>) {
+        self.save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(900)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.state.layout = Some(this.panes.read(cx).serialize(cx));
+                this.state.save();
+            });
+        }));
+    }
+
+    fn save_state(&mut self, window: &Window, cx: &App) {
+        let (rect, maximized) = match window.window_bounds() {
+            WindowBounds::Windowed(b) => (b, false),
+            WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
+        };
+        self.state.window = Some(state::SavedWindow {
+            rect: state::Rect {
+                x: f32::from(rect.origin.x),
+                y: f32::from(rect.origin.y),
+                w: f32::from(rect.size.width),
+                h: f32::from(rect.size.height),
+            },
+            maximized,
+        });
+        let layout = self.panes.read(cx).serialize(cx);
+        self.state.layout = Some(layout);
+        self.save_task = None;
+        self.state.save();
+    }
+
+    // ---- palette and menu ------------------------------------------------------------------------------------------
+
+    fn toggle_palette(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.palette.clone() {
+            let same = p.read(cx).mode() == mode;
+            p.update(cx, |p, cx| p.close(cx));
+            if same {
+                return;
+            }
+        }
+        self.close_menu(cx);
+        let returning = window.focused(cx).filter(|f| !self.palette.as_ref().is_some_and(|p| p.read(cx).owns(f, cx)));
+        if returning.is_some() {
+            self.palette_return = returning;
+        }
+        let source: crate::palette::Source = Box::new(palette_rows);
+        let palette = cx.new(|cx| Palette::new(mode, source, window, cx));
+        cx.subscribe_in(&palette, window, |this, palette, e: &PaletteEvent, window, cx| match e {
+            PaletteEvent::Run(cmd) => {
+                this.return_focus(window, cx);
+                this.run(cmd.clone(), window, cx);
+            }
+            PaletteEvent::Closing => this.return_focus(window, cx),
+            PaletteEvent::Gone => {
+                if this.palette.as_ref() == Some(palette) {
+                    this.palette = None;
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        self.palette = Some(palette);
+        cx.notify();
+    }
+
+    fn return_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.palette_return.clone() {
+            Some(f) => f.focus(window, cx),
+            None => self.focus_terminal(window, cx),
+        }
+    }
+
+    fn run(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
+        match cmd {
+            Cmd::Action(a) => window.dispatch_action(a, cx),
+            Cmd::Shell(id) => self.open_shell(&id, window, cx),
+            Cmd::Theme(name) => tyrus_zed::apply_theme(&name, cx),
+            Cmd::IconTheme(name) => tyrus_zed::apply_icon_theme(&name, cx),
+            Cmd::Open(mode) => self.toggle_palette(mode, window, cx),
+        }
+    }
+
+}
+
+fn palette_rows(mode: Mode, cx: &App) -> Vec<Row> {
+        match mode {
+            Mode::Commands => command_rows(cx),
+            Mode::Shells => shell_rows(cx),
+            Mode::Themes => {
+                let applied = tyrus_zed::applied_theme(cx);
+                let mut rows = vec![{
+                    let mut r = Row::new(t!("rustyfiles' look"), IconName::SunMoon, Cmd::Theme(String::new())).keywords("rustyfiles default none");
+                    r.preview = Some(String::new());
+                    r.note = applied.is_empty().then(|| t!("current").into());
+                    r
+                }];
+                for e in tyrus_zed::installed_themes(cx) {
+                    let mut r = Row::new(e.name.clone(), IconName::Palette, Cmd::Theme(e.name.to_string()))
+                        .keywords(&format!("{} {}", e.family, if e.dark { "dark" } else { "light" }));
+                    r.swatch = Some((e.swatch.background, e.swatch.accent));
+                    r.preview = Some(e.name.to_string());
+                    r.note = e.applied.then(|| t!("current").into());
+                    rows.push(r);
+                }
+                rows.push(Row::new(t!("Browse more themes…"), IconName::Puzzle, Cmd::Action(Box::new(keys::OpenExtensions))).keywords("extensions install"));
+                rows
+            }
+            Mode::IconThemes => {
+                let current = Settings::get(cx).zed_icon_theme.clone();
+                let mut rows = vec![{
+                    let mut r = Row::new(t!("Built-in icons"), IconName::FolderTree, Cmd::IconTheme(String::new()));
+                    r.note = current.is_empty().then(|| t!("current").into());
+                    r
+                }];
+                for e in tyrus_zed::installed_icon_themes(cx) {
+                    let mut r = Row::new(e.name.clone(), IconName::FolderTree, Cmd::IconTheme(e.name.to_string())).keywords(&e.family);
+                    r.note = e.applied.then(|| t!("current").into());
+                    rows.push(r);
+                }
+                rows.push(Row::new(t!("Browse more icon themes…"), IconName::Puzzle, Cmd::Action(Box::new(keys::OpenExtensions))).keywords("extensions install"));
+                rows
+            }
+        }
+    }
+
+impl Workspace {
+    fn open_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.menu.as_ref().is_some_and(|m| !m.closing) {
+            self.close_menu(cx);
+            return;
+        }
+        self.clock.tick(Instant::now());
+        let now = self.clock.now();
+        let mut appear = Motion::at(MENU_OPEN, 0.);
+        appear.set_target(1., now, Theme::get(cx).animate());
+        self.menu = Some(ShellMenu { at, opened: now, appear, closing: false });
+        cx.notify();
+    }
+
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
+        let animate = Theme::get(cx).animate();
+        let now = self.clock.now();
+        if let Some(m) = &mut self.menu
+            && !m.closing
+        {
+            m.closing = true;
+            let v = m.appear.value(now).clamp(0., 1.);
+            m.appear = Motion::at(springs::SNAPPY, v);
+            m.appear.set_target(0., now, animate);
+            cx.notify();
+        }
+    }
+
+    fn pick_from_menu(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(cx);
+        self.open_shell(&id, window, cx);
+    }
+
+    // ---- backdrop --------------------------------------------------------------------------------------------------
+
+    /// Puts the theme's backdrop on the window: HyperGlass (Mica until it runs, and for good if it fails), a system
+    /// material or opaque.
+    fn sync_backdrop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let theme = Theme::get(cx);
+        let (look, dark) = (theme.look, theme.look.palette.dark);
+        let want_glass = look.glass && Glass::AVAILABLE;
+        let (hg, freeze) = (theme.sources.rf.hg, theme.sources.rf.hg_freeze_behind);
+        if want_glass && self.glass_look != Some((hg, freeze)) {
+            // the glass looks as it does in rustyfiles (its Settings › HyperGlass)
+            self.glass_look = Some((hg, freeze));
+            Glass::set_look(hg, freeze);
+        }
+        let key = (want_glass, look.material);
+        if self.applied != Some(key) {
+            if self.applied.is_some_and(|(g, _)| g != want_glass) {
+                // the user chose again: an earlier failure is old news
+                self.glass.clear_failure();
+            }
+            self.applied = Some(key);
+            if self.glass.is_on() {
+                self.glass.stop();
+                Theme::set_glass_shown(false, cx);
+                // "Transparent" turns on an accent policy the Mica calls don't turn off: clear it first
+                window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+            }
+            window.set_background_appearance(look.material);
+            if want_glass && self.glass.failure().is_none() {
+                self.start_glass(dark, window, cx);
+            }
+        }
+        self.glass.set_dark(dark);
+    }
+
+    fn start_glass(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let hwnd = hwnd_of(window);
+        if !self.glass.start(hwnd, dark) {
+            log::warn!("HyperGlass did not start: {}", self.glass.failure().unwrap_or_default());
+            return;
+        }
+        // The engine reports from its own thread: ask every 50 ms until it has drawn, then every 500 ms so a glass
+        // lost later (a removed graphics device) is noticed quickly.
+        let generation = self.glass.generation();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let Ok(shown) = this.update(cx, |ws, _| ws.glass.shown()) else { break };
+                let ms = if shown { 500 } else { 50 };
+                cx.background_executor().timer(Duration::from_millis(ms)).await;
+                let Ok(go_on) = this.update_in(cx, |ws, window, cx| match ws.glass.poll(generation) {
+                    Poll::Stop => false,
+                    Poll::Starting => true,
+                    Poll::Running { first } => {
+                        if first {
+                            window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+                            Theme::set_glass_shown(true, cx);
+                        }
+                        true
+                    }
+                    Poll::Failed => {
+                        Theme::set_glass_shown(false, cx);
+                        window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+                        window.set_background_appearance(Theme::get(cx).look.material);
+                        cx.notify();
+                        false
+                    }
+                }) else {
+                    break;
+                };
+                if !go_on {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    // ---- drawing ---------------------------------------------------------------------------------------------------
+
+    fn render_title_bar(&mut self, now: f64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = Theme::get(cx);
+        let (p, animate) = (*theme.palette(), theme.animate());
+        let sidebar_open = self.state.sidebar_open;
+        // the logo's mark turns a whole turn on a bouncy spring as the tree opens, and back as it closes
+        self.logo_turn.set_target(if sidebar_open { 1. } else { 0. }, now, animate);
+        let logo_turn = self.logo_turn.value(now);
+        if self.logo_turn.running(now) {
+            window.request_animation_frame();
+        }
+
+        // gpui-kit's title bar never shrinks what it is given, so a narrow window would push the caption buttons out of
+        // sight: the bar gets exactly the room left of them, and drops what matters least as the window narrows.
+        let bar_w = (f32::from(window.viewport_size().width) - TITLE_LEFT_PAD - CAPTION_BUTTONS_W).max(0.);
+        let room = title_room(bar_w);
+        // the active pane's tabs sit next to the logo; what they leave free up to the buttons moves the window
+        let new_tab_keys = keys::hint("new_tab", cx);
+        let tabs = self.panes.update(cx, |panes, cx| panes.tab_strip(room.tabs, new_tab_keys, window, cx));
+        let (zoomed, can_zoom) = {
+            let panes = self.panes.read(cx);
+            (panes.is_zoomed(), panes.can_zoom())
+        };
+        let middle = if SHOW_BREADCRUMB {
+            let term = self.active_terminal(cx);
+            let cwd = term.as_ref().and_then(|t| t.read(cx).cwd());
+            let shell = term.as_ref().and_then(|t| t.read(cx).shell().cloned());
+            self.breadcrumb(cwd.as_deref(), shell.as_ref(), cx)
+        } else {
+            div().flex_1().into_any_element()
+        };
+
+        TitleBar::new().bg(p.titlebar_bg).border_color(Hsla { a: 0.0, ..p.divider }).child(
+            div()
+                .flex()
+                .flex_none()
+                .w(px(bar_w))
+                .min_w_0()
+                .overflow_hidden()
+                .h_full()
+                .items_center()
+                .gap(px(TITLE_GAP))
+                .pr(px(TITLE_RIGHT_PAD))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(TITLE_GAP))
+                        .child(
+                            // the logo's mark is the file tree's button; the wordmark stays part of the drag area
+                            div()
+                                .id("logo")
+                                .occlude()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(px(TITLE_BTN))
+                                .rounded(px(7.))
+                                .cursor_pointer()
+                                .when(sidebar_open, |d| d.bg(Hsla { a: 0.14, ..p.accent }))
+                                .hover(move |s| s.bg(p.hover))
+                                .active(move |s| s.bg(p.pressed))
+                                .tooltip(|window, cx| {
+                                    tyrus_ui::widgets::tooltip(
+                                        t!("Show or hide the file tree").into(),
+                                        keys::hint("file_tree", cx),
+                                        window,
+                                        cx,
+                                    )
+                                })
+                                .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx)))
+                                .child(
+                                    svg()
+                                        .path(LOGO_ICON)
+                                        .w(px(15.))
+                                        .h(px(16.5))
+                                        .flex_none()
+                                        .text_color(if sidebar_open { p.accent } else { p.text })
+                                        .with_transformation(Transformation::rotate(radians(
+                                            logo_turn * std::f32::consts::TAU,
+                                        ))),
+                                ),
+                        )
+                        // the wordmark's viewBox is 2577 x 1200 font units: 12 px from the top of the T to the line
+                        .when(room.wordmark, |d| d.child(svg().path(LOGO_WORDMARK).w(px(WORDMARK_W)).h(px(WORDMARK_H)).flex_none().text_color(p.text))),
+                )
+                .child(tabs)
+                .child(middle)
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(TITLE_BTN_GAP))
+                        .when(room.splits, |d| d.child(
+                            icon_button("split-right", names::SPLIT_RIGHT)
+                                .tooltip(t!("Split right"))
+                                .when_some(keys::hint("split_right", cx), |b, keys| b.keys(keys))
+                                .on_click(cx.listener(|this, _, window, cx| this.split(SplitDirection::Right, window, cx))),
+                        ))
+                        .when(room.splits, |d| d.child(
+                            icon_button("split-down", names::SPLIT_DOWN)
+                                .tooltip(t!("Split down"))
+                                .when_some(keys::hint("split_down", cx), |b, keys| b.keys(keys))
+                                .on_click(cx.listener(|this, _, window, cx| this.split(SplitDirection::Down, window, cx))),
+                        ))
+                        .when(room.palette, |d| d.child(
+                            icon_button("palette", names::PALETTE)
+                                .tooltip(t!("Command palette"))
+                                .when_some(keys::hint("command_palette", cx), |b, keys| b.keys(keys))
+                                .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(Mode::Commands, window, cx))),
+                        ))
+                        .child(
+                            icon_button("settings", names::SETTINGS)
+                                .tooltip(t!("Settings"))
+                                .when_some(keys::hint("settings", cx), |b, keys| b.keys(keys))
+                                .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+                        )
+                        // always there, so the buttons stay put when a split comes or goes
+                        .child(
+                            icon_button("maximize-pane", if zoomed { IconName::Minimize2 } else { IconName::Maximize2 })
+                                .active(zoomed)
+                                .disabled(!can_zoom)
+                                .tooltip(if zoomed { t!("Restore pane") } else { t!("Maximize pane") })
+                                .when_some(keys::hint("maximize_pane", cx), |b, keys| b.keys(keys))
+                                .on_click(cx.listener(|this, _, _, cx| this.panes.update(cx, |p, cx| p.toggle_zoom(cx)))),
+                        ),
+                ),
+        )
+        .into_any_element()
+    }
+
+    /// The active terminal's folder as clickable segments (the last ones, so it stays short); a click shows that folder
+    /// in the file tree.
+    fn breadcrumb(&self, cwd: Option<&Path>, shell: Option<&ShellProfile>, cx: &mut Context<Self>) -> AnyElement {
+        let p = *Theme::get(cx).palette();
+        let mut row = div().flex().flex_1().min_w_0().items_center().justify_center().gap(px(2.)).text_xs().overflow_hidden();
+        let Some(cwd) = cwd else { return row.into_any_element() };
+        if let Some(s) = shell {
+            row = row.child(div().mr(px(4.)).child(icon(shells::icon_of(s), px(12.), p.accent)));
+        }
+        let mut parts: Vec<PathBuf> = cwd.ancestors().map(Path::to_path_buf).collect();
+        parts.reverse();
+        let total = parts.len();
+        let shown = parts.iter().enumerate().skip(total.saturating_sub(4));
+        if total > 4 {
+            row = row.child(div().text_color(p.text_tertiary).child("…")).child(icon(IconName::ChevronRight, px(10.), p.text_tertiary));
+        }
+        for (i, part) in shown {
+            let last = i + 1 == total;
+            let name = part.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| part.display().to_string());
+            let target = part.clone();
+            row = row.child(
+                div()
+                    .id(("crumb", i))
+                    // (a hitbox of its own: otherwise the title bar's drag area takes the click)
+                    .occlude()
+                    .px(px(5.))
+                    .py(px(2.))
+                    .rounded(px(5.))
+                    .truncate()
+                    .cursor_pointer()
+                    .text_color(if last { p.text } else { p.text_secondary })
+                    .when(last, |d| d.font_weight(FontWeight::MEDIUM))
+                    .hover(|s| s.bg(p.hover).text_color(p.text))
+                    .child(name)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let t = target.clone();
+                        if !this.state.sidebar_open {
+                            this.state.sidebar_open = true;
+                            this.state.save();
+                        }
+                        this.tree.update(cx, |tree, cx| tree.set_root(t, cx));
+                        cx.notify();
+                    })),
+            );
+            if !last {
+                row = row.child(icon(IconName::ChevronRight, px(10.), p.text_tertiary));
+            }
+        }
+        row.into_any_element()
+    }
+
+    fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        // the title bar has the active pane's tabs: the other panes say here how they are doing
+        let chips = self.panes.update(cx, |panes, cx| panes.pane_chips(cx));
+        let theme = Theme::get(cx);
+        let p = *theme.palette();
+        let term = self.active_terminal(cx);
+        let t = term.as_ref().map(|t| t.read(cx));
+        let shell = t.and_then(|t| t.shell());
+        let shell_icon = shell.map(shells::icon_of).unwrap_or(names::TERMINAL);
+        let shell_name: SharedString = shell.map(|s| s.name.clone()).unwrap_or_else(|| t!("Terminal").to_string()).into();
+        let cwd: SharedString = t.and_then(|t| t.cwd()).map(|p| p.display().to_string()).unwrap_or_default().into();
+        let grid: Option<SharedString> = t.and_then(|t| t.grid_size()).map(|(c, r)| format!("{c}×{r}").into());
+        let exited = t.is_some_and(|t| t.exited().is_some());
+        let theme_name: SharedString = {
+            let n = tyrus_zed::applied_theme(cx);
+            if n.is_empty() { "rustyfiles".into() } else { n }
+        };
+        let backdrop: SharedString = if self.glass.shown() {
+            t!("HyperGlass").into()
+        } else if let Some(why) = self.glass.failure() {
+            format!("{} · {why}", t!("Mica")).into()
+        } else {
+            match theme.look.material {
+                WindowBackgroundAppearance::MicaBackdrop | WindowBackgroundAppearance::MicaAltBackdrop => t!("Mica").into(),
+                WindowBackgroundAppearance::Blurred => t!("Acrylic").into(),
+                _ => t!("Solid").into(),
+            }
+        };
+        let dot = || div().size(px(3.)).rounded_full().bg(p.text_tertiary).opacity(0.6);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(STATUS_HEIGHT))
+            .px(px(12.))
+            .gap(px(12.))
+            .text_size(px(11.))
+            .text_color(p.text_tertiary)
+            .child(
+                // in a narrow window the folder gives way before the chips
+                div()
+                    .flex()
+                    .flex_auto()
+                    .flex_shrink(4.)
+                    .items_center()
+                    .gap(px(8.))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(5.))
+                            .text_color(p.text_secondary)
+                            .child(icon(shell_icon, px(11.), if exited { p.danger } else { p.accent }))
+                            .child(shell_name),
+                    )
+                    .child(dot())
+                    .child(div().truncate().child(cwd)),
+            )
+            .when(!chips.is_empty(), |d| {
+                d.child(div().flex().items_center().gap(px(4.)).min_w_0().overflow_hidden().children(chips))
+                    .child(div().flex_none().w(px(1.)).h(px(12.)).bg(p.divider))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.))
+                    .when_some(grid, |d, g| d.child(g).child(dot()))
+                    .child(div().flex().items_center().gap(px(4.)).child(icon(IconName::Palette, px(11.), p.text_tertiary)).child(theme_name))
+                    .child(dot())
+                    .child(backdrop)
+                    .child(dot())
+                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+            )
+            .into_any_element()
+    }
+
+    fn render_menu(&mut self, now: f64, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.menu.as_ref()?;
+        let v = menu.appear.value(now);
+        if menu.closing && (v <= 0.02 || !menu.appear.running(now)) {
+            self.menu = None;
+            return None;
+        }
+        if menu.appear.running(now) {
+            window.request_animation_frame();
+        }
+        let (at, opened, closing) = (menu.at, menu.opened, menu.closing);
+        let theme = Theme::get(cx);
+        let (p, animate) = (*theme.palette(), theme.animate());
+        let fade = v.clamp(0., 1.);
+        let default_id = shells::default_id(cx);
+        let list: Vec<ShellProfile> = shells::list(cx).to_vec();
+        let ready = cx.try_global::<shells::Shells>().is_some_and(|s| s.ready);
+
+        let mut items = div().flex().flex_col().p(px(5.));
+        let mut settled = true;
+        for (i, s) in list.iter().enumerate() {
+            // rows follow the panel in, one after another
+            let (r, vel) = if animate && !closing { MENU_OPEN.eval(0., 0., 1., (now - opened - i as f64 * 0.022).max(0.)) } else { (1., 0.) };
+            if animate && !closing && ((1. - r).abs() > 0.002 || vel.abs() > 0.01) {
+                settled = false;
+            }
+            let r = r as f32;
+            let id = s.id.clone();
+            items = items.child(
+                div()
+                    .id(("shell", i))
+                    .relative()
+                    .left(px((1. - r) * -8.))
+                    .opacity(r.clamp(0., 1.))
+                    .h(px(32.))
+                    .px(px(9.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.hover))
+                    .active(|s| s.bg(p.pressed))
+                    .child(
+                        div()
+                            .size(px(22.))
+                            .flex_none()
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(Hsla { a: 0.14, ..p.accent })
+                            .child(icon(shells::icon_of(s), px(13.), p.accent)),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().text_sm().child(s.name.clone()))
+                    .when(s.id == default_id, |d| {
+                        d.child(div().flex_none().text_xs().text_color(p.text_tertiary).child(t!("default")))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| this.pick_from_menu(id.clone(), window, cx))),
+            );
+        }
+        if !ready {
+            items = items.child(div().h(px(30.)).px(px(10.)).flex().items_center().text_xs().text_color(p.text_tertiary).child(t!("Looking for shells…")));
+        }
+        if !settled {
+            window.request_animation_frame();
+        }
+        let footer = div()
+            .id("menu-settings")
+            .mx(px(5.))
+            .mb(px(5.))
+            .h(px(30.))
+            .px(px(9.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .rounded(px(7.))
+            .text_xs()
+            .text_color(p.text_secondary)
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover).text_color(p.text))
+            .child(icon(IconName::Settings, px(13.), p.text_tertiary))
+            .child(t!("Default shell…"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.close_menu(cx);
+                this.open_settings(window, cx);
+            }));
+
+        let viewport = window.viewport_size();
+        let x = f32::from(at.x).clamp(8., (f32::from(viewport.width) - MENU_W - 8.).max(8.));
+        let y = f32::from(at.y) - (1. - v) * 8.;
+        let shadow = BoxShadow { color: Hsla { a: 0.3 * fade, ..gpui_kit::black() }, offset: point(px(0.), px(12.)), blur_radius: px(32.), spread_radius: px(-6.), inset: false };
+        let panel = div()
+            .absolute()
+            .left(px(x + (1. - v) * MENU_W * 0.03))
+            .top(px(y))
+            .w(px(MENU_W * (0.94 + 0.06 * v.min(1.05))))
+            .opacity(fade)
+            .flex()
+            .flex_col()
+            .rounded(px(11.))
+            .bg(p.card_bg)
+            .border_1()
+            .border_color(p.border)
+            .shadow(vec![shadow])
+            .text_color(p.text)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(div().px(px(14.)).pt(px(9.)).pb(px(2.)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text_tertiary).child(t!("NEW TAB")))
+            .child(items)
+            .child(div().h(px(1.)).mx(px(10.)).bg(p.divider))
+            .child(div().pt(px(5.)).child(footer));
+        Some(
+            div()
+                .id("menu-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_menu(cx)))
+                .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.close_menu(cx)))
+                .child(panel)
+                .into_any_element(),
+        )
+    }
+}
+
+/// An item made while the pane group was being built, for the workspace to subscribe to.
+enum Made {
+    Term(Entity<TermHost>, Entity<TerminalView>),
+    Settings(Entity<SettingsPage>),
+    Extensions(Entity<ExtensionsPage>),
+}
+
+fn make_terminal(opts: SpawnOptions, window: &mut Window, cx: &mut App) -> (Box<dyn PaneItem>, Made) {
+    let term = cx.new(|cx| TerminalView::new(opts, window, cx));
+    let host = cx.new(|_| TermHost { term: term.clone() });
+    (Box::new(TerminalItem { host: host.clone() }), Made::Term(host, term))
+}
+
+fn make_settings(window: &mut Window, cx: &mut App) -> (Box<dyn PaneItem>, Made) {
+    let view = cx.new(|cx| SettingsPage::new(window, cx));
+    let item = PageItem { view: view.clone(), title: t!("Settings").into(), icon: names::SETTINGS.path(), key: "settings" };
+    (Box::new(item), Made::Settings(view))
+}
+
+fn make_extensions(window: &mut Window, cx: &mut App) -> (Box<dyn PaneItem>, Made) {
+    let view = cx.new(|cx| ExtensionsPage::new(window, cx));
+    let item = PageItem { view: view.clone(), title: t!("Extensions").into(), icon: names::EXTENSIONS.path(), key: "extensions" };
+    (Box::new(item), Made::Extensions(view))
+}
+
+/// An item from a saved layout. A terminal whose folder is gone starts in the home folder.
+fn make_saved(key: &str, made: &Rc<std::cell::RefCell<Vec<Made>>>, window: &mut Window, cx: &mut App) -> Option<Box<dyn PaneItem>> {
+    let (item, m) = match parse_key(key)? {
+        Saved::Terminal { shell, cwd } => {
+            let shell = (!shell.is_empty()).then(|| tyrus_term::pick_shell(&shell)).flatten();
+            make_terminal(SpawnOptions { shell, cwd: cwd.filter(|c| c.is_dir()), ..Default::default() }, window, cx)
+        }
+        Saved::Settings => make_settings(window, cx),
+        Saved::Extensions => make_extensions(window, cx),
+    };
+    made.borrow_mut().push(m);
+    Some(item)
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn command_rows(cx: &App) -> Vec<Row> {
+    use tyrus_term::actions as term;
+    let a = |a: Box<dyn Action>| Cmd::Action(a);
+    let key = |id: &str| keys::hint(id, cx);
+    let mut rows = vec![
+        Row::new(t!("New tab"), names::NEW_TERMINAL, a(Box::new(keys::NewTab))).keys(key("new_tab")).keywords("new terminal tab"),
+        Row::new(t!("New tab with…"), IconName::SquareTerminal, Cmd::Open(Mode::Shells)).keywords("shell profile powershell cmd bash wsl"),
+    ];
+    for s in shells::list(cx) {
+        rows.push(
+            Row::new(tyrus_ui::i18n::fill(t!("New tab: {shell}"), &[("shell", &s.name)]), shells::icon_of(s), Cmd::Shell(s.id.clone()))
+                .keywords(&format!("new tab shell {} {}", s.name, s.id)),
+        );
+    }
+    rows.extend([
+        Row::new(t!("New window"), IconName::AppWindow, a(Box::new(keys::NewWindow))).keys(key("new_window")),
+        Row::new(t!("Split right"), names::SPLIT_RIGHT, a(Box::new(keys::SplitRight))).keys(key("split_right")).keywords("split pane vertical"),
+        Row::new(t!("Split down"), names::SPLIT_DOWN, a(Box::new(keys::SplitDown))).keys(key("split_down")).keywords("split pane horizontal"),
+        Row::new(t!("Split left"), names::SPLIT_RIGHT, a(Box::new(keys::SplitLeft))).keys(key("split_left")).keywords("split pane"),
+        Row::new(t!("Split up"), names::SPLIT_DOWN, a(Box::new(keys::SplitUp))).keys(key("split_up")).keywords("split pane"),
+        Row::new(t!("Close tab"), names::CLOSE, a(Box::new(keys::ClosePane))).keys(key("close_tab")).keywords("close tab"),
+        Row::new(t!("Close pane"), names::CLOSE, a(Box::new(keys::CloseSplit))).keys(key("close_pane")).keywords("close pane split"),
+        Row::new(t!("Focus pane on the left"), IconName::ArrowLeft, a(Box::new(keys::FocusLeft))).keys(key("focus_left")),
+        Row::new(t!("Focus pane on the right"), IconName::ArrowRight, a(Box::new(keys::FocusRight))).keys(key("focus_right")),
+        Row::new(t!("Focus pane above"), IconName::ArrowUp, a(Box::new(keys::FocusUp))).keys(key("focus_up")),
+        Row::new(t!("Focus pane below"), IconName::ArrowDown, a(Box::new(keys::FocusDown))).keys(key("focus_down")),
+        Row::new(t!("Next tab"), IconName::ChevronRight, a(Box::new(keys::NextTab))).keys(key("next_tab")),
+        Row::new(t!("Previous tab"), IconName::ChevronLeft, a(Box::new(keys::PrevTab))).keys(key("previous_tab")),
+        Row::new(t!("Move tab left"), IconName::ChevronsLeft, a(Box::new(keys::MoveTabLeft))).keys(key("move_tab_left")),
+        Row::new(t!("Move tab right"), IconName::ChevronsRight, a(Box::new(keys::MoveTabRight))).keys(key("move_tab_right")),
+        Row::new(t!("Maximize pane"), IconName::Maximize2, a(Box::new(keys::ToggleZoom))).keys(key("maximize_pane")).keywords("zoom maximize restore"),
+        Row::new(t!("Even out panes"), IconName::Columns2, a(Box::new(keys::Equalize))).keys(key("even_out_panes")).keywords("equalize balance sizes"),
+        Row::new(t!("Toggle file tree"), names::SIDEBAR, a(Box::new(keys::ToggleSidebar))).keys(key("file_tree")).keywords("sidebar explorer"),
+        Row::new(t!("Focus file tree"), IconName::FolderTree, a(Box::new(keys::FocusFileTree))).keys(key("focus_file_tree")).keywords("explorer sidebar"),
+        Row::new(t!("Select theme…"), names::THEME, Cmd::Open(Mode::Themes)).keywords("color theme colour scheme zed"),
+        Row::new(t!("Select icon theme…"), IconName::FolderTree, Cmd::Open(Mode::IconThemes)).keywords("file icons zed"),
+        Row::new(t!("Extensions"), names::EXTENSIONS, a(Box::new(keys::OpenExtensions))).keys(key("extensions")).keywords("zed themes install"),
+        Row::new(t!("Settings"), names::SETTINGS, a(Box::new(keys::OpenSettings))).keys(key("settings")).keywords("preferences options"),
+        Row::new(t!("Bigger font"), IconName::Plus, a(Box::new(keys::ZoomIn))).keys(key("font_bigger")).keywords("font size zoom in increase"),
+        Row::new(t!("Smaller font"), IconName::Minus, a(Box::new(keys::ZoomOut))).keys(key("font_smaller")).keywords("font size zoom out decrease"),
+        Row::new(t!("Reset font size"), IconName::RotateCcw, a(Box::new(keys::ZoomReset))).keys(key("font_reset")).keywords("font size zoom"),
+        Row::new(t!("Find in terminal"), names::SEARCH, a(Box::new(term::Find))).keys(key("find")).keywords("search"),
+        Row::new(t!("Copy"), names::COPY, a(Box::new(term::Copy))).keys(key("copy")),
+        Row::new(t!("Paste"), names::PASTE, a(Box::new(term::Paste))).keys(key("paste")),
+        Row::new(t!("Select all"), IconName::TextCursorInput, a(Box::new(term::SelectAll))),
+        Row::new(t!("Clear terminal"), IconName::Eraser, a(Box::new(term::Clear))).keys(key("clear")).keywords("cls clear scrollback"),
+        Row::new(t!("Scroll to top"), IconName::ArrowUpToLine, a(Box::new(term::ScrollToTop))),
+        Row::new(t!("Scroll to bottom"), IconName::ArrowDownToLine, a(Box::new(term::ScrollToBottom))),
+        Row::new(t!("Restart shell"), IconName::RotateCcw, a(Box::new(term::Restart))).keywords("restart respawn"),
+        Row::new(t!("Quit"), IconName::Power, a(Box::new(keys::Quit))).keywords("exit close app"),
+    ]);
+    rows
+}
+
+fn shell_rows(cx: &App) -> Vec<Row> {
+    let default_id = shells::default_id(cx);
+    shells::list(cx)
+        .iter()
+        .map(|s| {
+            let mut r = Row::new(s.name.clone(), shells::icon_of(s), Cmd::Shell(s.id.clone())).keywords(&s.id);
+            r.note = (s.id == default_id).then(|| t!("default").into());
+            r
+        })
+        .collect()
+}
+
+/// gpui-kit's title bar: its left padding on Windows, and the minimize, maximize and close buttons (34 px each).
+const TITLE_LEFT_PAD: f32 = 12.;
+const CAPTION_BUTTONS_W: f32 = 3. * 34.;
+const TITLE_RIGHT_PAD: f32 = 8.;
+const TITLE_GAP: f32 = 6.;
+/// The title bar's icon buttons (and the logo's), and the gap between those on the right.
+const TITLE_BTN: f32 = 28.;
+const TITLE_BTN_GAP: f32 = 2.;
+const WORDMARK_W: f32 = 42.9;
+const WORDMARK_H: f32 = 20.;
+/// Left free of tabs at least, to take hold of the window by.
+const TITLE_GRAB: f32 = 48.;
+
+/// What the title bar shows at a width, and how wide the tab strip may get.
+struct TitleRoom {
+    wordmark: bool,
+    splits: bool,
+    palette: bool,
+    tabs: f32,
+}
+
+/// The title bar's parts in `bar_w` pixels (without the caption buttons): what matters least goes first.
+fn title_room(bar_w: f32) -> TitleRoom {
+    let (wordmark, splits, palette) = (bar_w >= 720., bar_w >= 440., bar_w >= 360.);
+    let left = TITLE_BTN + if wordmark { TITLE_GAP + WORDMARK_W } else { 0. };
+    // settings and maximize always stay
+    let buttons = 2. + if splits { 2. } else { 0. } + if palette { 1. } else { 0. };
+    let right = buttons * TITLE_BTN + (buttons - 1.) * TITLE_BTN_GAP + TITLE_RIGHT_PAD;
+    // logo, tabs, free part and buttons: three gaps between them
+    let tabs = (bar_w - left - right - 3. * TITLE_GAP - TITLE_GRAB).max(0.);
+    TitleRoom { wordmark, splits, palette, tabs }
+}
+
+impl Focusable for Workspace {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.clock.tick(Instant::now());
+        let now = self.clock.now();
+        let theme = Theme::get(cx);
+        let p = *theme.palette();
+        let animate = theme.animate();
+        let ui_font = theme.fonts.ui_family.clone();
+        // (over HyperGlass the palette's washes are already the thin veil: tyrus_ui::theme::glass_washes)
+        let window_bg = p.window_bg;
+
+        // the sidebar opens and closes on a spring; frames are asked for only while it moves
+        let target = if self.state.sidebar_open { self.state.sidebar_width } else { 0. };
+        self.sidebar.set_target(target, now, animate && !self.resizing_sidebar);
+        let sidebar_w = self.sidebar.value(now).max(0.);
+        if self.sidebar.running(now) {
+            window.request_animation_frame();
+        }
+        let sidebar_fade = (sidebar_w / self.state.sidebar_width.max(1.)).clamp(0., 1.);
+
+        let title_bar = self.render_title_bar(now, window, cx);
+        let status_bar = self.render_status_bar(cx);
+        let menu = self.render_menu(now, window, cx);
+        div()
+            .id("workspace")
+            .key_context(keys::CONTEXT)
+            .track_focus(&self.focus_handle)
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(window_bg)
+            .font_family(ui_font)
+            .text_color(p.text)
+            .on_action(cx.listener(|this, _: &keys::NewTab, window, cx| this.open_terminal(None, None, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::ClosePane, window, cx| this.panes.update(cx, |p, cx| p.close_active(window, cx))))
+            .on_action(cx.listener(|this, _: &keys::CloseSplit, window, cx| this.panes.update(cx, |p, cx| p.close_active_pane(window, cx))))
+            .on_action(cx.listener(|this, _: &keys::SplitRight, window, cx| this.split(SplitDirection::Right, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::SplitDown, window, cx| this.split(SplitDirection::Down, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::SplitLeft, window, cx| this.split(SplitDirection::Left, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::SplitUp, window, cx| this.split(SplitDirection::Up, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::FocusLeft, window, cx| this.panes.update(cx, |p, cx| p.focus_direction(SplitDirection::Left, window, cx))))
+            .on_action(cx.listener(|this, _: &keys::FocusRight, window, cx| this.panes.update(cx, |p, cx| p.focus_direction(SplitDirection::Right, window, cx))))
+            .on_action(cx.listener(|this, _: &keys::FocusUp, window, cx| this.panes.update(cx, |p, cx| p.focus_direction(SplitDirection::Up, window, cx))))
+            .on_action(cx.listener(|this, _: &keys::FocusDown, window, cx| this.panes.update(cx, |p, cx| p.focus_direction(SplitDirection::Down, window, cx))))
+            .on_action(cx.listener(|this, _: &keys::NextTab, window, cx| this.panes.update(cx, |p, cx| p.activate_next_tab(window, cx))))
+            .on_action(cx.listener(|this, _: &keys::PrevTab, window, cx| this.panes.update(cx, |p, cx| p.activate_prev_tab(window, cx))))
+            .on_action(cx.listener(|this, _: &keys::MoveTabLeft, _, cx| this.panes.update(cx, |p, cx| p.move_active_tab(-1, cx))))
+            .on_action(cx.listener(|this, _: &keys::MoveTabRight, _, cx| this.panes.update(cx, |p, cx| p.move_active_tab(1, cx))))
+            .on_action(cx.listener(|this, _: &keys::ToggleZoom, _, cx| this.panes.update(cx, |p, cx| p.toggle_zoom(cx))))
+            .on_action(cx.listener(|this, _: &keys::Equalize, _, cx| this.panes.update(cx, |p, cx| p.equalize(cx))))
+            .on_action(cx.listener(|this, _: &keys::ToggleSidebar, window, cx| this.toggle_sidebar(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::FocusFileTree, window, cx| this.focus_tree(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::OpenSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::OpenExtensions, window, cx| this.open_extensions(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::CommandPalette, window, cx| this.toggle_palette(Mode::Commands, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::SelectTheme, window, cx| this.toggle_palette(Mode::Themes, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::ZoomIn, _, cx| this.zoom(Some(1.), cx)))
+            .on_action(cx.listener(|this, _: &keys::ZoomOut, _, cx| this.zoom(Some(-1.), cx)))
+            .on_action(cx.listener(|this, _: &keys::ZoomReset, _, cx| this.zoom(None, cx)))
+            .on_action(cx.listener(|this, _: &keys::NewWindow, _, cx| {
+                let cwd = this.active_terminal(cx).and_then(|t| t.read(cx).cwd());
+                crate::open_main_window(Start::Folder(cwd), cx);
+            }))
+            // terminal actions from the palette while a page has the keyboard: the active terminal does them
+            .on_action(cx.listener(|this, _: &tyrus_term::actions::Find, window, cx| this.with_terminal(window, cx, |t, cx| t.toggle_find(cx))))
+            .on_action(cx.listener(|this, _: &tyrus_term::actions::Clear, window, cx| this.with_terminal(window, cx, |t, cx| t.clear(cx))))
+            .on_action(cx.listener(|this, _: &tyrus_term::actions::Restart, window, cx| this.with_terminal(window, cx, |t, cx| t.restart(cx))))
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                if this.resizing_sidebar {
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        this.resizing_sidebar = false;
+                        this.state.save();
+                    } else {
+                        this.state.sidebar_width = f32::from(e.position.x).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+                    }
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.resizing_sidebar {
+                        this.resizing_sidebar = false;
+                        this.state.save();
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(title_bar)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when(sidebar_w > 0.5, |d| {
+                        d.child(
+                            div()
+                                .w(px(sidebar_w))
+                                .h_full()
+                                .flex_none()
+                                .overflow_hidden()
+                                .bg(p.sidebar_bg)
+                                .child(
+                                    // the tree keeps its width and slides in from the left as the sidebar opens
+                                    div()
+                                        .relative()
+                                        .left(px(sidebar_w - self.state.sidebar_width))
+                                        .w(px(self.state.sidebar_width))
+                                        .h_full()
+                                        .opacity(sidebar_fade)
+                                        .child(self.tree.clone()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("sidebar-resize")
+                                .w(px(5.))
+                                .h_full()
+                                .flex_none()
+                                .flex()
+                                .justify_center()
+                                .cursor_col_resize()
+                                .group("sidebar-resize")
+                                .child(divider_v(cx).group_hover("sidebar-resize", |s| s.bg(p.accent)))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.resizing_sidebar = true;
+                                        cx.notify();
+                                    }),
+                                )
+                                .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                                    // a double-click puts the width back
+                                    if e.click_count() == 2 {
+                                        this.state.sidebar_width = state::DEFAULT_SIDEBAR;
+                                        this.state.save();
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                    })
+                    .child(div().flex_1().min_w_0().h_full().child(self.panes.clone())),
+            )
+            .child(status_bar)
+            .when_some(menu, |d, m| d.child(m))
+            .when_some(self.palette.clone(), |d, palette| d.child(palette))
+    }
+}
+
+impl Workspace {
+    /// Does a terminal action on the active terminal (the keyboard was on a page) and gives it the keyboard.
+    fn with_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>, f: impl FnOnce(&mut TerminalView, &mut Context<TerminalView>)) {
+        let Some(t) = self.active_terminal(cx) else { return };
+        let handle = t.read(cx).focus_handle(cx);
+        handle.focus(window, cx);
+        t.update(cx, f);
+    }
+}
+
+impl Workspace {
+    /// Flashes the taskbar button until the window comes to the front (rate-limited: a chatty program does not keep
+    /// it blinking anew).
+    fn flash(&mut self, window: &Window) {
+        if self.last_flash.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+            return;
+        }
+        self.last_flash = Some(Instant::now());
+        #[cfg(windows)]
+        {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::WindowsAndMessaging::{FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx};
+            let hwnd = hwnd_of(window);
+            if hwnd != 0 {
+                let info = FLASHWINFO {
+                    cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+                    hwnd: HWND(hwnd as *mut _),
+                    dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
+                    uCount: 0,
+                    dwTimeout: 0,
+                };
+                unsafe {
+                    let _ = FlashWindowEx(&info);
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = window;
+    }
+}
+
+/// The window's HWND (0 elsewhere or without one).
+pub fn hwnd_of(window: &Window) -> isize {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CAPTION_BUTTONS_W, TITLE_LEFT_PAD, state, title_room};
+
+    #[test]
+    fn title_drops_the_wordmark_first() {
+        let wide = title_room(1200.);
+        assert!(wide.wordmark && wide.splits && wide.palette);
+        let mid = title_room(600.);
+        assert!(!mid.wordmark && mid.splits && mid.palette);
+    }
+
+    #[test]
+    fn tabs_keep_room_in_the_narrowest_window() {
+        // two of the narrowest tabs with "+" and its arrow
+        let room = title_room(state::MIN_WIDTH - TITLE_LEFT_PAD - CAPTION_BUTTONS_W);
+        assert!(room.tabs >= 176., "{}", room.tabs);
+    }
+}

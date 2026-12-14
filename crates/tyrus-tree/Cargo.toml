@@ -1,0 +1,17 @@
+[package]
+name = "tyrus-tree"
+description = "tyrus's VS Code-like file tree sidebar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+tyrus-ui.workspace = true
+log.workspace = true
+futures.workspace = true
+notify.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "tyrus-zed"
+description = "Zed extension registry support for Tyrus: themes and icon themes, and the Extensions page"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+tyrus-ui.workspace = true
+log.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_json_lenient.workspace = true
+toml.workspace = true
+ureq.workspace = true
+flate2.workspace = true
+tar.workspace = true

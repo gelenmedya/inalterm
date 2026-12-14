@@ -42,12 +42,12 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - name: Release build
-        run: cargo build --release --locked -p inalterm --target ${{ matrix.target }}
+        run: cargo build --release --locked -p tyrus --target ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
-          name: inalterm-${{ matrix.arch }}
+          name: tyrus-${{ matrix.arch }}
           path: |
-            target/${{ matrix.target }}/release/inalterm.exe
+            target/${{ matrix.target }}/release/tyrus.exe
             target/${{ matrix.target }}/release/conpty.dll
             target/${{ matrix.target }}/release/OpenConsole.exe
           if-no-files-found: error
