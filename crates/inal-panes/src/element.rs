@@ -19,12 +19,6 @@ pub(crate) struct Geometry {
     pub sizes: Vec<(PaneId, Rect)>,
 }
 
-impl Geometry {
-    pub fn size_of(&self, id: PaneId) -> Option<Rect> {
-        self.sizes.iter().find(|(p, _)| *p == id).map(|(_, r)| *r)
-    }
-}
-
 pub(crate) struct PaneChild {
     pub id: PaneId,
     pub element: AnyElement,

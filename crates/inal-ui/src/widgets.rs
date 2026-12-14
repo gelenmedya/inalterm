@@ -178,12 +178,15 @@ pub fn kbd_hint(keys: &str) -> Div {
     row
 }
 
-fn key_label(part: &str) -> SharedString {
+/// What a key cap says: "Ctrl" for "ctrl", an arrow for "left".
+pub fn key_label(part: &str) -> SharedString {
     match part {
         "ctrl" => "Ctrl".into(),
         "shift" => "Shift".into(),
         "alt" => "Alt".into(),
-        "cmd" | "super" | "win" | "platform" => "Win".into(),
+        "cmd" | "win" | "platform" => "Win".into(),
+        // the modifier the user chose (Settings::super_key)
+        "super" => "Super".into(),
         "enter" => "Enter".into(),
         "escape" => "Esc".into(),
         "backspace" => "⌫".into(),
@@ -193,6 +196,8 @@ fn key_label(part: &str) -> SharedString {
         "down" => "↓".into(),
         "left" => "←".into(),
         "right" => "→".into(),
+        "pageup" => "PgUp".into(),
+        "pagedown" => "PgDn".into(),
         other if other.chars().count() == 1 => other.to_uppercase().into(),
         other => {
             let mut c = other.chars();
@@ -211,6 +216,7 @@ mod tests {
         assert_eq!(key_label("ctrl").as_ref(), "Ctrl");
         assert_eq!(key_label("t").as_ref(), "T");
         assert_eq!(key_label("f5").as_ref(), "F5");
-        assert_eq!(key_label("pageup").as_ref(), "Pageup");
+        assert_eq!(key_label("pageup").as_ref(), "PgUp");
+        assert_eq!(key_label("insert").as_ref(), "Insert");
     }
 }

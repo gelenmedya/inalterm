@@ -1589,10 +1589,6 @@ impl TerminalView {
 
         let alt_screen = self.mode().contains(TermMode::ALT_SCREEN);
         let handled = match key {
-            "c" if ctrl_shift => {
-                self.copy(cx);
-                true
-            }
             "c" if ctrl_only && self.has_selection() => {
                 self.copy(cx);
                 if let Some(engine) = &self.engine {
@@ -1605,16 +1601,8 @@ impl TerminalView {
                 self.copy(cx);
                 true
             }
-            "v" if ctrl_shift || ctrl_only => {
-                self.paste_clipboard(cx);
-                true
-            }
             "insert" if m.shift && !m.control && !m.alt => {
                 self.paste_clipboard(cx);
-                true
-            }
-            "f" if ctrl_shift || (ctrl_only && !alt_screen) => {
-                self.toggle_find(cx);
                 true
             }
             "pageup" if m.shift && !m.control && !m.alt && !alt_screen => {
@@ -1687,20 +1675,25 @@ impl TerminalView {
                 }
                 self.set_find_query(q, cx);
             }
-            "v" if m.control => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                    let mut q = self.find.as_ref().map(|f| f.query.clone()).unwrap_or_default();
-                    q.push_str(text.lines().next().unwrap_or(""));
-                    self.set_find_query(q, cx);
-                }
-            }
-            "f" if m.control => self.find_step(Direction::Left, cx),
             "up" => self.find_step(Direction::Right, cx),
             "down" => self.find_step(Direction::Left, cx),
             // plain characters come through the input handler
             _ => return m.control || m.alt,
         }
         true
+    }
+
+    /// The paste action: the clipboard's first line goes into find while it is open, else all of it to the program.
+    fn paste_action(&mut self, cx: &mut Context<Self>) {
+        if self.find.is_some() {
+            if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                let mut q = self.find.as_ref().map(|f| f.query.clone()).unwrap_or_default();
+                q.push_str(text.lines().next().unwrap_or(""));
+                self.set_find_query(q, cx);
+            }
+        } else if self.exited.is_none() {
+            self.paste_clipboard(cx);
+        }
     }
 
     fn set_find_query(&mut self, query: String, cx: &mut Context<Self>) {
@@ -2053,7 +2046,7 @@ impl Render for TerminalView {
             || self.overlay.target() > 0.0 && self.exited.is_some();
         div()
             .id("terminal")
-            .key_context("Terminal")
+            .key_context(if self.mode().contains(TermMode::ALT_SCREEN) { "Terminal AltScreen" } else { crate::KEY_CONTEXT })
             .track_focus(&self.focus_handle)
             .relative()
             .size_full()
@@ -2064,7 +2057,7 @@ impl Render for TerminalView {
             .on_action(cx.listener(|this, _: &actions::Copy, _, cx| {
                 this.copy(cx);
             }))
-            .on_action(cx.listener(|this, _: &actions::Paste, _, cx| this.paste_clipboard(cx)))
+            .on_action(cx.listener(|this, _: &actions::Paste, _, cx| this.paste_action(cx)))
             .on_action(cx.listener(|this, _: &actions::Clear, _, cx| this.clear(cx)))
             .on_action(cx.listener(|this, _: &actions::Find, _, cx| this.toggle_find(cx)))
             .on_action(cx.listener(|this, _: &actions::SelectAll, _, cx| this.select_all(cx)))

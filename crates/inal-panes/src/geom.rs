@@ -1,10 +1,16 @@
 //! Plain geometry for the tab bar and the drop zones, kept apart from GPUI so it can be tested.
 
-use crate::SplitDirection;
 use crate::tree::Rect;
+use crate::{BAR_PAD, BTN, MENU_BTN, SplitDirection, TAB_GAP};
 
 pub(crate) const TAB_MIN: f32 = 76.0;
 pub(crate) const TAB_MAX: f32 = 210.0;
+
+/// What a strip at most `max_w` wide leaves for the tabs themselves: its buttons ("+" and the menu's arrow) always
+/// stay in sight. Never less than one narrow tab.
+pub(crate) fn strip_room(max_w: f32) -> f32 {
+    (max_w - BAR_PAD - TAB_GAP - BTN - MENU_BTN).max(TAB_MIN)
+}
 
 /// Fits tab widths into `avail` pixels with `gap` between tabs: the widest give way first, so short titles keep their
 /// size, and none goes below `TAB_MIN` (the bar then scrolls).
@@ -94,7 +100,7 @@ pub(crate) fn zone_rect(rect: Rect, zone: Zone) -> Rect {
 
 #[cfg(test)]
 mod tests {
-    use super::{TAB_MIN, Zone, fit, insert_index, positions, zone, zone_rect};
+    use super::{TAB_MIN, Zone, fit, insert_index, positions, strip_room, zone, zone_rect};
     use crate::SplitDirection;
     use crate::tree::Rect;
 
@@ -110,6 +116,13 @@ mod tests {
         assert!((w[1] - 150.0).abs() < 0.01 && (w[2] - 150.0).abs() < 0.01, "{w:?}");
         let tiny = fit(&[150.0; 10], 300.0, 0.0);
         assert!(tiny.iter().all(|w| *w == TAB_MIN));
+    }
+
+    #[test]
+    fn strip_keeps_its_buttons_in_sight() {
+        // pad 6, gap 2, "+" 24, arrow 18
+        assert_eq!(strip_room(500.0), 450.0);
+        assert_eq!(strip_room(40.0), TAB_MIN);
     }
 
     #[test]

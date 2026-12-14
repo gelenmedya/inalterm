@@ -3,6 +3,8 @@
 //!
 //! The look keys ("theme", "backdrop", "animations") say "inherit" to follow rustyfiles' settings.
 
+use std::collections::BTreeMap;
+
 use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +41,7 @@ pub struct Settings {
     pub copy_on_select: bool,
     /// Lines of history each terminal keeps.
     pub scrollback: u32,
-    /// The file tree is open when a window starts (off by default: the logo or Ctrl+B opens it).
+    /// The file tree is open when a window starts (off by default: the logo or its shortcut opens it).
     pub show_file_tree: bool,
     /// The file tree follows the active terminal's folder.
     pub follow_cwd: bool,
@@ -53,6 +55,54 @@ pub struct Settings {
     pub accent: String,
     /// How much colour lies over a see-through backdrop, 0..=100 (rustyfiles' "surface wash"); -1 follows rustyfiles.
     pub tint: i32,
+    /// The modifier (or modifiers) "super-" stands for in `shortcuts`: "alt", "win", "ctrl-shift"...
+    pub super_key: String,
+    /// The shortcuts that were changed: an action's name and its keys ("super-t", "ctrl-shift-t"; none turns it off).
+    /// The rest keep their defaults. Last, since TOML wants tables after plain values.
+    #[serde(with = "key_lists", skip_serializing_if = "BTreeMap::is_empty")]
+    pub shortcuts: BTreeMap<String, Vec<String>>,
+}
+
+/// `name = "keys"` or `name = ["keys", "keys"]`. An entry that is neither is left out, so it does not take the others
+/// with it.
+mod key_lists {
+    use std::collections::BTreeMap;
+
+    use serde::de::IgnoredAny;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Keys {
+        One(String),
+        Many(Vec<String>),
+        #[serde(skip_serializing)]
+        Other(IgnoredAny),
+    }
+
+    pub fn serialize<S: Serializer>(map: &BTreeMap<String, Vec<String>>, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_map(map.iter().map(|(name, keys)| {
+            (name, if let [one] = keys.as_slice() { Keys::One(one.clone()) } else { Keys::Many(keys.clone()) })
+        }))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+        let map = BTreeMap::<String, Keys>::deserialize(d)?;
+        Ok(map
+            .into_iter()
+            .filter_map(|(name, keys)| {
+                let keys = match keys {
+                    Keys::One(k) => vec![k],
+                    Keys::Many(k) => k,
+                    Keys::Other(_) => {
+                        log::warn!("settings.toml: the shortcut `{name}` can't be read; using the default");
+                        return None;
+                    }
+                };
+                Some((name, keys.into_iter().filter(|k| !k.trim().is_empty()).collect()))
+            })
+            .collect())
+    }
 }
 
 impl Default for Settings {
@@ -79,6 +129,8 @@ impl Default for Settings {
             zed_icon_theme: String::new(),
             accent: String::new(),
             tint: -1,
+            super_key: "alt".into(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -229,6 +281,19 @@ mod tests {
     #[test]
     fn round_trip() {
         let s = Settings { backdrop: "glass".into(), font_size: 15.0, ..Settings::default() };
+        assert_eq!(Settings::parse(&s.to_toml()).unwrap(), s);
+    }
+
+    #[test]
+    fn shortcuts_round_trip() {
+        let text = "super_key = \"win\"\n[shortcuts]\nnew_tab = \"super-t\"\nfind = [\"f3\", \"ctrl-f\"]\ncopy = \"\"\npaste = 3";
+        let s = Settings::parse(text).unwrap();
+        assert_eq!(s.super_key, "win");
+        assert_eq!(s.shortcuts["new_tab"], ["super-t"]);
+        assert_eq!(s.shortcuts["find"], ["f3", "ctrl-f"]);
+        // an empty text turns a shortcut off; what can't be read is left at its default
+        assert!(s.shortcuts["copy"].is_empty() && !s.shortcuts.contains_key("paste"));
+        assert!(s.to_toml().contains("new_tab = \"super-t\""), "{}", s.to_toml());
         assert_eq!(Settings::parse(&s.to_toml()).unwrap(), s);
     }
 
