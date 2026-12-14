@@ -229,6 +229,75 @@ pub(crate) fn launch_command(profile: &ShellProfile, cwd: Option<&std::path::Pat
     (program, args, env)
 }
 
+/// A Linux path (or `~` / `~/...`) meant directly for `wsl.exe --cd`, not for Windows' `CreateProcessW`.
+pub(crate) fn is_wsl_linux_path(path: &std::path::Path) -> bool {
+    let s = path.to_string_lossy();
+    s == "~" || s.starts_with("~/") || s.starts_with('/')
+}
+
+fn strip_home_prefix(s: &str) -> Option<&str> {
+    for prefix in ["$HOME", "${HOME}", "~"] {
+        if s == prefix {
+            return Some("");
+        }
+        if let Some(rest) = s.strip_prefix(prefix)
+            && (rest.starts_with('/') || rest.starts_with('\\'))
+        {
+            return Some(rest.trim_start_matches(['/', '\\']));
+        }
+    }
+    None
+}
+
+fn expand_env_vars(raw: &str) -> PathBuf {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        if let Some(end) = after.find('%')
+            && end > 0
+            && let Ok(val) = std::env::var(&after[..end])
+        {
+            out.push_str(&val);
+            rest = &after[end + 1..];
+            continue;
+        }
+        out.push('%');
+        rest = after;
+    }
+    out.push_str(rest);
+    PathBuf::from(out)
+}
+
+/// Resolves the `default_dir` setting for a shell (`$HOME`, `${HOME}`, `~`, `~/sub`, `/linux/path`, `%VAR%`, or a
+/// Windows path). Returns `None` if empty or not usable for the target shell.
+pub(crate) fn resolve_default_dir(raw: &str, wsl: bool, home: Option<&std::path::Path>) -> Option<PathBuf> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if wsl {
+        if let Some(rest) = strip_home_prefix(s) {
+            let rest = rest.replace('\\', "/");
+            let rest = rest.trim_start_matches('/');
+            return Some(if rest.is_empty() { PathBuf::from("~") } else { PathBuf::from(format!("~/{rest}")) });
+        }
+        if s.starts_with('/') {
+            return Some(PathBuf::from(s));
+        }
+        let p = expand_env_vars(s);
+        return (tyrus_ui::wsl::is_wsl(&p) || p.is_dir()).then_some(p);
+    }
+    if let Some(rest) = strip_home_prefix(s) {
+        let h = home?;
+        let p = if rest.is_empty() { h.to_path_buf() } else { h.join(rest) };
+        return p.is_dir().then_some(p);
+    }
+    let p = expand_env_vars(s);
+    p.is_dir().then_some(p)
+}
+
 /// The folder a WSL shell starts in, as `--cd` takes it. A Linux folder is given the Linux way: if it is gone wsl.exe
 /// then starts elsewhere instead of failing. A folder of another distribution means nothing in this one.
 fn wsl_start(id: &str, dir: &std::path::Path) -> String {
@@ -292,6 +361,36 @@ mod tests {
         assert_eq!(start("wsl", r"\\wsl.localhost\Arch\home\me"), "/home/me");
         assert_eq!(start("wsl:Debian", r"\\wsl.localhost\Arch\home\me"), "~");
         assert_eq!(start("wsl:Arch", r"C:\src"), r"C:\src");
+        assert_eq!(start("wsl:Arch", "~"), "~");
+        assert_eq!(start("wsl:Arch", "~/workspace"), "~/workspace");
+        assert_eq!(start("wsl:Arch", "/home/me/work"), "/home/me/work");
+    }
+
+    #[test]
+    fn default_dir_resolves_home_and_linux_paths_for_wsl() {
+        assert_eq!(resolve_default_dir("", true, None), None);
+        assert_eq!(resolve_default_dir("$HOME", true, None), Some(PathBuf::from("~")));
+        assert_eq!(resolve_default_dir("${HOME}", true, None), Some(PathBuf::from("~")));
+        assert_eq!(resolve_default_dir("~", true, None), Some(PathBuf::from("~")));
+        assert_eq!(resolve_default_dir("$HOME/workspace", true, None), Some(PathBuf::from("~/workspace")));
+        assert_eq!(resolve_default_dir("~/workspace\\tyrus", true, None), Some(PathBuf::from("~/workspace/tyrus")));
+        assert_eq!(resolve_default_dir("/home/tutku/workspace", true, None), Some(PathBuf::from("/home/tutku/workspace")));
+        assert_eq!(
+            resolve_default_dir(r"\\wsl.localhost\archlinux\home\tutku", true, None),
+            Some(PathBuf::from(r"\\wsl.localhost\archlinux\home\tutku"))
+        );
+        assert!(is_wsl_linux_path(std::path::Path::new("~")));
+        assert!(is_wsl_linux_path(std::path::Path::new("~/workspace")));
+        assert!(is_wsl_linux_path(std::path::Path::new("/home/tutku")));
+        assert!(!is_wsl_linux_path(std::path::Path::new(r"C:\Users\tutku")));
+    }
+
+    #[test]
+    fn default_dir_resolves_home_for_native_shells() {
+        let tmp = std::env::temp_dir();
+        assert_eq!(resolve_default_dir("$HOME", false, Some(&tmp)), Some(tmp.clone()));
+        assert_eq!(resolve_default_dir("~", false, Some(&tmp)), Some(tmp));
+        assert_eq!(resolve_default_dir("/definitely/not/a/windows/dir/xyz", false, None), None);
     }
 
     #[test]

@@ -17,6 +17,11 @@ pub static TR: &[(&str, &str)] = &[
     ("Cursor", "İmleç"),
     ("Default shell", "Varsayılan kabuk"),
     ("Default shell…", "Varsayılan kabuk…"),
+    ("Starting directory", "Başlangıç klasörü"),
+    (
+        "Folder new terminals start in (e.g. $HOME, ~, /path or C:\\path)",
+        "Yeni terminallerin açıldığı klasör (örn. $HOME, ~, /yol ya da C:\\yol)",
+    ),
     ("Dimmed when shown", "Gösterilince soluk"),
     ("Editor", "Düzenleyici"),
     (

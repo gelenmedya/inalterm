@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: light)" srcset="crates/tyrus/assets/icon-light.svg">
-    <img alt="Tyrus logo" src="crates/tyrus/assets/icon.svg" width="144">
-  </picture>
+  <img alt="Tyrus logo" src="crates/tyrus/assets/tyrus-256.png" width="128">
 </p>
 
 <h1 align="center">Tyrus</h1>

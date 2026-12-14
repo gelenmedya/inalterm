@@ -196,12 +196,20 @@ impl TerminalView {
             crate::clip::clean_old_pastes();
         });
 
-        let shell = opts.shell.clone().or_else(|| pick_shell(&Settings::get(cx).default_shell));
+        let settings = Settings::get(cx);
+        let shell = opts.shell.clone().or_else(|| pick_shell(&settings.default_shell));
         let title: SharedString =
             opts.title.clone().or_else(|| shell.as_ref().map(|s| s.name.clone())).unwrap_or_else(|| t!("Terminal").to_string()).into();
+        let wsl = shell.as_ref().is_some_and(is_wsl_shell);
         // a Linux folder is not looked up: that could start WSL and wait for it, and wsl.exe copes with one that is gone
-        let linux = |p: &PathBuf| shell.as_ref().is_some_and(is_wsl_shell) && tyrus_ui::wsl::is_wsl(p);
-        let cwd = opts.cwd.clone().filter(|p| linux(p) || p.is_dir()).or_else(home_dir);
+        let linux = |p: &PathBuf| wsl && (tyrus_ui::wsl::is_wsl(p) || crate::shells::is_wsl_linux_path(p));
+        let home = home_dir();
+        let cwd = opts
+            .cwd
+            .clone()
+            .filter(|p| linux(p) || p.is_dir())
+            .or_else(|| crate::shells::resolve_default_dir(&settings.default_dir, wsl, home.as_deref()))
+            .or(home);
         let focus_handle = cx.focus_handle();
         let subs = vec![
             cx.observe_global::<Theme>(|this, cx| {
@@ -515,8 +523,12 @@ impl TerminalView {
             env.extend(crate::wsl_hook::env(bash));
         }
         env.extend(self.opts.env.iter().cloned());
-        // wsl.exe is told its folder (`--cd`); a Linux folder as its own would fail if it is gone
-        let cwd = self.cwd.clone().filter(|p| !(is_wsl_shell(shell) && tyrus_ui::wsl::is_wsl(p))).or_else(home_dir);
+        // wsl.exe is told its folder (`--cd`); a Linux folder as its own would fail if it is gone or not a Windows path
+        let cwd = self
+            .cwd
+            .clone()
+            .filter(|p| !(is_wsl_shell(shell) && (tyrus_ui::wsl::is_wsl(p) || crate::shells::is_wsl_linux_path(p))))
+            .or_else(home_dir);
         Some(Launch {
             program,
             args,

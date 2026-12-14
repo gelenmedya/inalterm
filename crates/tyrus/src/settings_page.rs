@@ -98,6 +98,7 @@ pub struct SettingsPage {
     name_input: Entity<InputState>,
     hex_input: Entity<InputState>,
     accent_input: Entity<InputState>,
+    default_dir_input: Entity<InputState>,
     file_editor_input: Entity<InputState>,
     /// Texts to put in the fields at the next frame (setting one needs the window).
     pending: Vec<(Entity<InputState>, String)>,
@@ -124,6 +125,9 @@ impl SettingsPage {
         let accent_input = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB"));
         let current_accent = Settings::get(cx).accent.clone();
         accent_input.update(cx, |i, cx| i.set_value(current_accent, window, cx));
+        let default_dir_input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Automatic")));
+        let current_dir = Settings::get(cx).default_dir.clone();
+        default_dir_input.update(cx, |i, cx| i.set_value(current_dir, window, cx));
         let file_editor_input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Automatic")));
         let current_editor = Settings::get(cx).editor.clone();
         file_editor_input.update(cx, |i, cx| i.set_value(current_editor, window, cx));
@@ -169,6 +173,12 @@ impl SettingsPage {
                     Settings::update(cx, |s| s.accent = value);
                 }
             }),
+            cx.subscribe(&default_dir_input, |_, input, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let text = input.read(cx).value().trim().to_string();
+                    Settings::update(cx, |s| s.default_dir = text);
+                }
+            }),
             cx.subscribe(&file_editor_input, |_, input, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
                     let text = input.read(cx).value().trim().to_string();
@@ -207,6 +217,7 @@ impl SettingsPage {
             name_input,
             hex_input,
             accent_input,
+            default_dir_input,
             file_editor_input,
             pending: Vec::new(),
             _subs: subs,
@@ -450,14 +461,14 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    fn chips(&self, items: Vec<Chip>, cx: &mut Context<Self>) -> AnyElement {
+    fn chips(&self, group: &'static str, items: Vec<Chip>, cx: &mut Context<Self>) -> AnyElement {
         let p = *Theme::get(cx).palette();
         let mut wrap = div().flex().flex_wrap().gap(px(6.)).max_w(px(440.));
         for (i, chip) in items.into_iter().enumerate() {
             let Chip { label, selected, font, run } = chip;
             wrap = wrap.child(
                 div()
-                    .id(("chip", i))
+                    .id((group, i))
                     .h(px(28.))
                     .px(px(10.))
                     .flex()
@@ -1087,7 +1098,7 @@ impl SettingsPage {
                 Settings::update(cx, |s| s.super_key = value)
             })
         });
-        self.chips(chips.collect(), cx)
+        self.chips("super-chip", chips.collect(), cx)
     }
 
     fn shortcut_row(&self, s: &'static Shortcut, stack: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1506,7 +1517,7 @@ impl Render for SettingsPage {
             let name = e.name.to_string();
             icon_chips.push(chip(e.name.clone(), e.applied, move |cx| tyrus_zed::apply_icon_theme(&name, cx)));
         }
-        let icon_chips = self.chips(icon_chips, cx);
+        let icon_chips = self.chips("icon-chip", icon_chips, cx);
         let anim_sel = if s.animations == "inherit" { "system" } else { s.animations.as_str() };
         let animations = self.segmented(
             "animations",
@@ -1527,7 +1538,7 @@ impl Render for SettingsPage {
             c.font = Some(f);
             font_chips.push(c);
         }
-        let font_chips = self.chips(font_chips, cx);
+        let font_chips = self.chips("font-chip", font_chips, cx);
         let font_size = self.stepper("font-size", format!("{}", s.font_size), |s| s.font_size = (s.font_size - 1.).round(), |s| s.font_size = (s.font_size + 1.).round(), cx);
         let line_height = self.stepper(
             "line-height",
@@ -1553,7 +1564,8 @@ impl Render for SettingsPage {
                 Settings::update(cx, |s| s.default_shell = id)
             }));
         }
-        let shell_chips = self.chips(shell_chips, cx);
+        let shell_chips = self.chips("shell-chip", shell_chips, cx);
+        let default_dir = self.field(&self.default_dir_input, 280., Some(Theme::get(cx).fonts.mono_family.clone()), &p);
         let scrollback = self.segmented(
             "scrollback",
             &[("1000", "1 000"), ("5000", "5 000"), ("10000", "10 000"), ("50000", "50 000"), ("100000", "100 000")],
@@ -1597,6 +1609,7 @@ impl Render for SettingsPage {
             r(self, t!("Blinking cursor"), None, blink),
             r(self, t!("Copy on select"), None, copy_on_select),
             r(self, t!("Default shell"), Some(t!("What a new tab starts")), shell_chips),
+            r(self, t!("Starting directory"), Some(t!("Folder new terminals start in (e.g. $HOME, ~, /path or C:\\path)")), default_dir),
             r(self, t!("Scrollback"), Some(t!("Lines each terminal keeps")), scrollback),
         ];
         let tree_rows = vec![

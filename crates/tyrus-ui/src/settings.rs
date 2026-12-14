@@ -35,6 +35,9 @@ pub struct Settings {
     pub terminal_opacity: f32,
     /// Id of the shell new terminals start (`tyrus_term::ShellProfile::id`); empty picks the best one found.
     pub default_shell: String,
+    /// Starting directory for new terminals (e.g. "$HOME", "~", "/home/user/code", "C:\\Projects"); empty follows the
+    /// active terminal's folder or falls back to the home directory.
+    pub default_dir: String,
     /// What opens a file from the tree, as typed in a shell ("micro", "nvim -R"); empty takes $VISUAL, $EDITOR or the
     /// first of nvim, vim, micro and nano that is there.
     pub editor: String,
@@ -122,6 +125,7 @@ impl Default for Settings {
             ui_font_family: String::new(),
             terminal_opacity: 0.72,
             default_shell: String::new(),
+            default_dir: String::new(),
             editor: String::new(),
             cursor_style: "bar".into(),
             cursor_blink: true,
@@ -294,7 +298,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let s = Settings { backdrop: "glass".into(), font_size: 15.0, ..Settings::default() };
+        let s = Settings { backdrop: "glass".into(), font_size: 15.0, default_shell: "wsl:archlinux".into(), default_dir: "$HOME".into(), ..Settings::default() };
         assert_eq!(Settings::parse(&s.to_toml()).unwrap(), s);
     }
 

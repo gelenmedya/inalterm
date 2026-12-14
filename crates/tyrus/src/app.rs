@@ -86,7 +86,6 @@ pub struct Workspace {
     /// Where the keyboard was before the palette opened.
     palette_return: Option<FocusHandle>,
     menu: Option<ShellMenu>,
-    logo_turn: Motion,
     icon_theme: Option<Arc<IconTheme>>,
     state: State,
     clock: Clock,
@@ -129,7 +128,7 @@ impl Workspace {
     pub fn new(start: Start, state: State, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let home = home();
         let (cwd, layout) = match start {
-            Start::Folder(cwd) => (cwd.filter(|p| p.is_dir()), None),
+            Start::Folder(cwd) => (cwd.filter(|p| p.is_dir() || tyrus_ui::wsl::is_wsl(p)), None),
             Start::Restore => (None, state.layout.clone()),
         };
 
@@ -137,26 +136,27 @@ impl Workspace {
         let made: Rc<std::cell::RefCell<Vec<Made>>> = Rc::default();
         let panes = {
             let made = made.clone();
-            let first_cwd = cwd.clone().unwrap_or_else(|| home.clone());
+            let first_cwd = cwd.clone();
             cx.new(|cx| {
                 let restored = layout.as_ref().and_then(|l| {
                     PaneGroup::from_layout(l, |key, window, cx| make_saved(key, &made, window, cx), window, cx)
                 });
                 restored.unwrap_or_else(|| {
-                    let (item, m) = make_terminal(SpawnOptions { cwd: Some(first_cwd), ..Default::default() }, None, window, cx);
+                    let (item, m) = make_terminal(SpawnOptions { cwd: first_cwd, ..Default::default() }, None, window, cx);
                     made.borrow_mut().push(m);
                     PaneGroup::new(item, window, cx)
                 })
             })
         };
         let root = cwd.unwrap_or_else(|| {
-            // the tree starts where the active terminal is
+            // the tree starts where the active terminal is (when Windows can read that path; WSL shorthands like "~" update on prompt)
             panes.read(cx).active_item().and_then(|i| {
                 made.borrow().iter().find_map(|m| match m {
                     Made::Term(h, t) if h.entity_id() == i.view().entity_id() => t.read(cx).cwd(),
                     _ => None,
                 })
             })
+            .filter(|p| p.is_dir() || tyrus_ui::wsl::is_wsl(p))
             .unwrap_or(home)
         });
         let tree = cx.new(|cx| FileTree::new(root, window, cx));
@@ -235,7 +235,6 @@ impl Workspace {
             palette: None,
             palette_return: None,
             menu: None,
-            logo_turn: Motion::at(springs::BOUNCY, if state.sidebar_open { 1. } else { 0. }),
             icon_theme: None,
             state,
             clock: Clock::new(),
@@ -318,7 +317,8 @@ impl Workspace {
     }
 
     fn new_terminal(&mut self, shell: Option<ShellProfile>, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Box<dyn PaneItem> {
-        let cwd = cwd.or_else(|| self.active_terminal(cx).and_then(|t| t.read(cx).cwd()));
+        let has_default_dir = !Settings::get(cx).default_dir.trim().is_empty();
+        let cwd = cwd.or_else(|| (!has_default_dir).then(|| self.active_terminal(cx).and_then(|t| t.read(cx).cwd())).flatten());
         let (item, made) = make_terminal(SpawnOptions { shell, cwd, ..Default::default() }, None, window, cx);
         self.adopt(made, window, cx);
         item
@@ -336,8 +336,10 @@ impl Workspace {
 
     fn split(&mut self, dir: SplitDirection, window: &mut Window, cx: &mut Context<Self>) {
         // a split runs the same shell as the terminal it splits, in its folder
-        let shell = self.active_terminal(cx).and_then(|t| t.read(cx).shell().cloned());
-        let item = self.new_terminal(shell, None, window, cx);
+        let active = self.active_terminal(cx);
+        let shell = active.as_ref().and_then(|t| t.read(cx).shell().cloned());
+        let cwd = active.as_ref().and_then(|t| t.read(cx).cwd());
+        let item = self.new_terminal(shell, cwd, window, cx);
         self.panes.update(cx, |p, cx| p.split(dir, item, window, cx));
     }
 
@@ -906,16 +908,10 @@ impl Workspace {
 
     // ---- drawing ---------------------------------------------------------------------------------------------------
 
-    fn render_title_bar(&mut self, now: f64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_title_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::get(cx);
-        let (p, animate) = (*theme.palette(), theme.animate());
+        let p = *theme.palette();
         let sidebar_open = self.state.sidebar_open;
-        // the logo's mark turns a whole turn on a bouncy spring as the tree opens, and back as it closes
-        self.logo_turn.set_target(if sidebar_open { 1. } else { 0. }, now, animate);
-        let logo_turn = self.logo_turn.value(now);
-        if self.logo_turn.running(now) {
-            window.request_animation_frame();
-        }
 
         // gpui-kit's title bar never shrinks what it is given, so a narrow window would push the caption buttons out of
         // sight: the bar gets exactly the room left of them, and drops what matters least as the window narrows.
@@ -937,7 +933,7 @@ impl Workspace {
             div().flex_1().into_any_element()
         };
 
-        TitleBar::new().bg(p.titlebar_bg).border_color(Hsla { a: 0.0, ..p.divider }).child(
+        TitleBar::new().pl(px(TITLE_LEFT_PAD)).bg(p.titlebar_bg).border_b_0().child(
             div()
                 .flex()
                 .flex_none()
@@ -945,6 +941,7 @@ impl Workspace {
                 .min_w_0()
                 .overflow_hidden()
                 .h_full()
+                .pt(px(1.))
                 .items_center()
                 .gap(px(TITLE_GAP))
                 .pr(px(TITLE_RIGHT_PAD))
@@ -953,7 +950,7 @@ impl Workspace {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap(px(TITLE_GAP))
+                        .gap(px(3.))
                         .child(
                             // the logo's mark is the file tree's button; the wordmark stays part of the drag area
                             div()
@@ -981,16 +978,13 @@ impl Workspace {
                                 .child(
                                     svg()
                                         .path(LOGO_ICON)
-                                        .w(px(20.))
-                                        .h(px(16.))
+                                        .w(px(22.))
+                                        .h(px(14.))
                                         .flex_none()
-                                        .text_color(if sidebar_open { p.accent } else { p.text })
-                                        .with_transformation(Transformation::rotate(radians(
-                                            logo_turn * std::f32::consts::TAU,
-                                        ))),
+                                        .text_color(if sidebar_open { p.accent } else { p.text }),
                                 ),
                         )
-                        // the wordmark's viewBox is 2577 x 1200 font units: 12 px from the top of the T to the line
+                        // the wordmark's viewBox is 2578 x 1200 font units, optically centred on lowercase x-height
                         .when(room.wordmark, |d| d.child(svg().path(LOGO_WORDMARK).w(px(WORDMARK_W)).h(px(WORDMARK_H)).flex_none().text_color(p.text))),
                 )
                 .child(tabs)
@@ -1411,15 +1405,15 @@ fn shell_rows(cx: &App) -> Vec<Row> {
         .collect()
 }
 
-/// gpui-kit's title bar: its left padding on Windows, and the minimize, maximize and close buttons (34 px each).
-const TITLE_LEFT_PAD: f32 = 12.;
+/// gpui-kit's title bar: our left padding on Windows, and the minimize, maximize and close buttons (34 px each).
+const TITLE_LEFT_PAD: f32 = 6.;
 const CAPTION_BUTTONS_W: f32 = 3. * 34.;
 const TITLE_RIGHT_PAD: f32 = 8.;
 const TITLE_GAP: f32 = 6.;
 /// The title bar's icon buttons (and the logo's), and the gap between those on the right.
 const TITLE_BTN: f32 = 28.;
 const TITLE_BTN_GAP: f32 = 2.;
-const WORDMARK_W: f32 = 42.9;
+const WORDMARK_W: f32 = 43.0;
 const WORDMARK_H: f32 = 20.;
 /// Left free of tabs at least, to take hold of the window by.
 const TITLE_GRAB: f32 = 48.;
@@ -1485,7 +1479,7 @@ impl Render for Workspace {
         }
         let sidebar_fade = (sidebar_w / self.state.sidebar_width.max(1.)).clamp(0., 1.);
 
-        let title_bar = self.render_title_bar(now, window, cx);
+        let title_bar = self.render_title_bar(window, cx);
         let status_bar = self.render_status_bar(cx);
         let menu = self.render_menu(now, window, cx);
         div()
@@ -1531,7 +1525,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &keys::ZoomOut, _, cx| this.zoom(Some(-1.), cx)))
             .on_action(cx.listener(|this, _: &keys::ZoomReset, _, cx| this.zoom(None, cx)))
             .on_action(cx.listener(|this, _: &keys::NewWindow, _, cx| {
-                let cwd = this.active_terminal(cx).and_then(|t| t.read(cx).cwd());
+                let has_default_dir = !Settings::get(cx).default_dir.trim().is_empty();
+                let cwd = (!has_default_dir).then(|| this.active_terminal(cx).and_then(|t| t.read(cx).cwd())).flatten();
                 crate::open_main_window(Start::Folder(cwd), cx);
             }))
             // terminal actions from the palette while a page has the keyboard: the active terminal does them
