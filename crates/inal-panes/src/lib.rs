@@ -264,8 +264,6 @@ const ZOOM: Spring = Spring::new(21.0, 0.9);
 
 static TURKISH: &[(&str, &str)] = &[
     ("New tab options", "Yeni sekme seçenekleri"),
-    ("Maximize pane", "Bölmeyi büyüt"),
-    ("Restore pane", "Bölmeyi geri al"),
     ("working", "çalışıyor"),
     ("waiting for you", "seni bekliyor"),
     ("finished", "bitti"),
@@ -728,6 +726,11 @@ impl PaneGroup {
 
     pub fn is_zoomed(&self) -> bool {
         self.zoomed.is_some()
+    }
+
+    /// Whether `toggle_zoom` does something: there is another pane to make room of.
+    pub fn can_zoom(&self) -> bool {
+        self.zoomed.is_some() || self.tree.leaves().len() > 1
     }
 
     /// Gives every split even shares.
@@ -1273,8 +1276,7 @@ impl PaneGroup {
         self.panes.iter().flat_map(|p| p.tabs.iter()).any(|t| matches!(t.badge, Some(TabBadge::Working(None))))
     }
 
-    /// The active pane's tabs with "+", the new-tab menu's arrow and (with several panes) the maximize button, at most
-    /// `max_w` wide and no wider than it needs: the app draws it in its title bar. It blocks the mouse for what is
+    /// The active pane's tabs with "+" and the new-tab menu's arrow, at most `max_w` wide and no wider than it needs: the app draws it in its title bar. It blocks the mouse for what is
     /// behind it, so a title bar's drag area does not take a tab's clicks and drags. `new_tab_keys` is the shortcut
     /// the "+" button's tooltip shows.
     pub fn tab_strip(&mut self, max_w: f32, new_tab_keys: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1296,8 +1298,7 @@ impl PaneGroup {
             })
             .collect();
 
-        let zoom_btn = self.zoomed.is_some() || self.tree.leaves().len() > 1;
-        let avail = strip_room(max_w, zoom_btn);
+        let avail = strip_room(max_w);
 
         let pane = &mut self.panes[idx];
         // settled layout: live tabs fitted, closing ones 0 wide
@@ -1476,7 +1477,6 @@ impl PaneGroup {
 
         let w1 = weak.clone();
         let w2 = weak.clone();
-        let zoomed = self.zoomed == Some(id);
         div()
             .id(("tab-bar", id.0))
             .occlude()
@@ -1507,17 +1507,6 @@ impl PaneGroup {
                         w2.update(cx, |_, cx| cx.emit(PaneGroupEvent::NewTabMenu { pane: id, position })).ok();
                     }),
             )
-            .when(zoom_btn, |d| {
-                d.child(
-                    icon_button(("tab-zoom", id.0), if zoomed { IconName::Minimize2 } else { IconName::Maximize2 })
-                        .size(px(BTN))
-                        .active(zoomed)
-                        .tooltip(if zoomed { t!("Restore pane") } else { t!("Maximize pane") })
-                        .on_click(move |_, _, cx| {
-                            weak.update(cx, |this, cx| this.toggle_zoom(cx)).ok();
-                        }),
-                )
-            })
             .into_any_element()
     }
 

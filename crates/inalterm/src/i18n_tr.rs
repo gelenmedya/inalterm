@@ -38,6 +38,7 @@ pub static TR: &[(&str, &str)] = &[
     ("Lines each terminal keeps", "Her terminalin tuttuğu satır"),
     ("Looking for shells…", "Kabuklar aranıyor…"),
     ("Maximize pane", "Bölmeyi büyüt"),
+    ("Restore pane", "Bölmeyi geri al"),
     ("Move tab left", "Sekmeyi sola taşı"),
     ("Move tab right", "Sekmeyi sağa taşı"),
     ("NEW TAB", "YENİ SEKME"),

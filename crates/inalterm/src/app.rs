@@ -759,6 +759,10 @@ impl Workspace {
         // the active pane's tabs sit next to the logo; what they leave free up to the buttons moves the window
         let new_tab_keys = keys::hint("new_tab", cx);
         let tabs = self.panes.update(cx, |panes, cx| panes.tab_strip(room.tabs, new_tab_keys, window, cx));
+        let (zoomed, can_zoom) = {
+            let panes = self.panes.read(cx);
+            (panes.is_zoomed(), panes.can_zoom())
+        };
         let middle = if SHOW_BREADCRUMB {
             let term = self.active_terminal(cx);
             let cwd = term.as_ref().and_then(|t| t.read(cx).cwd());
@@ -855,6 +859,15 @@ impl Workspace {
                                 .tooltip(t!("Settings"))
                                 .when_some(keys::hint("settings", cx), |b, keys| b.keys(keys))
                                 .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+                        )
+                        // always there, so the buttons stay put when a split comes or goes
+                        .child(
+                            icon_button("maximize-pane", if zoomed { IconName::Minimize2 } else { IconName::Maximize2 })
+                                .active(zoomed)
+                                .disabled(!can_zoom)
+                                .tooltip(if zoomed { t!("Restore pane") } else { t!("Maximize pane") })
+                                .when_some(keys::hint("maximize_pane", cx), |b, keys| b.keys(keys))
+                                .on_click(cx.listener(|this, _, _, cx| this.panes.update(cx, |p, cx| p.toggle_zoom(cx)))),
                         ),
                 ),
         )
@@ -1251,7 +1264,8 @@ struct TitleRoom {
 fn title_room(bar_w: f32) -> TitleRoom {
     let (wordmark, splits, palette) = (bar_w >= 720., bar_w >= 440., bar_w >= 360.);
     let left = TITLE_BTN + if wordmark { TITLE_GAP + WORDMARK_W } else { 0. };
-    let buttons = 1. + if splits { 2. } else { 0. } + if palette { 1. } else { 0. };
+    // settings and maximize always stay
+    let buttons = 2. + if splits { 2. } else { 0. } + if palette { 1. } else { 0. };
     let right = buttons * TITLE_BTN + (buttons - 1.) * TITLE_BTN_GAP + TITLE_RIGHT_PAD;
     // logo, tabs, free part and buttons: three gaps between them
     let tabs = (bar_w - left - right - 3. * TITLE_GAP - TITLE_GRAB).max(0.);
@@ -1478,8 +1492,8 @@ mod tests {
 
     #[test]
     fn tabs_keep_room_in_the_narrowest_window() {
-        // two of the narrowest tabs with "+", its arrow and the maximize button
+        // two of the narrowest tabs with "+" and its arrow
         let room = title_room(state::MIN_WIDTH - TITLE_LEFT_PAD - CAPTION_BUTTONS_W);
-        assert!(room.tabs >= 200., "{}", room.tabs);
+        assert!(room.tabs >= 176., "{}", room.tabs);
     }
 }

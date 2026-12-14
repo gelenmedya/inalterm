@@ -6,11 +6,10 @@ use crate::{BAR_PAD, BTN, MENU_BTN, SplitDirection, TAB_GAP};
 pub(crate) const TAB_MIN: f32 = 76.0;
 pub(crate) const TAB_MAX: f32 = 210.0;
 
-/// What a strip at most `max_w` wide leaves for the tabs themselves: its buttons ("+", the menu's arrow and, with
-/// several panes, maximize) always stay in sight. Never less than one narrow tab.
-pub(crate) fn strip_room(max_w: f32, zoom_btn: bool) -> f32 {
-    let buttons = BTN + MENU_BTN + if zoom_btn { BTN } else { 0.0 };
-    (max_w - BAR_PAD - TAB_GAP - buttons).max(TAB_MIN)
+/// What a strip at most `max_w` wide leaves for the tabs themselves: its buttons ("+" and the menu's arrow) always
+/// stay in sight. Never less than one narrow tab.
+pub(crate) fn strip_room(max_w: f32) -> f32 {
+    (max_w - BAR_PAD - TAB_GAP - BTN - MENU_BTN).max(TAB_MIN)
 }
 
 /// Fits tab widths into `avail` pixels with `gap` between tabs: the widest give way first, so short titles keep their
@@ -121,10 +120,9 @@ mod tests {
 
     #[test]
     fn strip_keeps_its_buttons_in_sight() {
-        // pad 6, gap 2, "+" 24, arrow 18; maximize 24 more
-        assert_eq!(strip_room(500.0, false), 450.0);
-        assert_eq!(strip_room(500.0, true), 426.0);
-        assert_eq!(strip_room(40.0, true), TAB_MIN);
+        // pad 6, gap 2, "+" 24, arrow 18
+        assert_eq!(strip_room(500.0), 450.0);
+        assert_eq!(strip_room(40.0), TAB_MIN);
     }
 
     #[test]
