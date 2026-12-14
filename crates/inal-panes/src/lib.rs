@@ -6,8 +6,9 @@
 //! - Dividers are dragged to resize (double-click evens that split). Focus moves by geometry.
 //! - The active pane wears an accent rim that glides to the next active pane; the others dim a little. A pane can be
 //!   zoomed to fill the group and back.
-//! - Each pane has a tab bar: a pill glides under the active tab, tabs grow in and fold out, drag a tab to reorder it,
-//!   onto another pane's tabs to move it, or onto a pane's edge to split there.
+//! - The active pane's tabs are drawn by the app, in its title bar (`PaneGroup::tab_strip`): a pill glides under the
+//!   active tab, tabs grow in and fold out, drag a tab to reorder it, onto another pane to move it there, or onto a
+//!   pane's edge to split there.
 //! - The layout saves to and loads from [`SerializedLayout`].
 
 mod element;
@@ -25,7 +26,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use inal_ui::Theme;
 use inal_ui::icons::{IconName, icon};
-use inal_ui::look::Palette;
 use inal_ui::motion::{Clock, Motion, Spring, springs};
 use inal_ui::t;
 use inal_ui::widgets::icon_button;
@@ -35,7 +35,7 @@ pub use serial::{SerializedLayout, SerializedNode};
 pub use tree::{Axis, PaneId};
 
 use element::{Chrome, Geometry, PaneChild, PaneLayoutElement};
-use geom::{TAB_MAX, TAB_MIN, fit, insert_index, zone, zone_rect};
+use geom::{TAB_MAX, TAB_MIN, fit, insert_index, strip_room, zone, zone_rect};
 use tree::{DividerKey, Rect, Tree, neighbor};
 
 /// Something a pane shows in a tab (a terminal, the settings page). The app wraps its views into this.
@@ -190,7 +190,7 @@ pub enum PaneGroupEvent {
     ActiveItemChanged,
     /// The last item was closed.
     Empty,
-    /// A double-click on a tab bar's empty part or its "+": the app makes a new tab (`add_tab` puts it in that pane,
+    /// The tab strip's "+": the app makes a new tab (`add_tab` puts it in that pane,
     /// which is now the active one).
     NewTabRequested { pane: PaneId },
     /// The "+" button's dropdown arrow: the app shows its new-tab menu (shells) at `position` (window coordinates).
@@ -214,12 +214,12 @@ pub struct DraggedTab {
 }
 
 // sizes, in pixels
-const BAR_H: f32 = 34.0;
 const TAB_H: f32 = 26.0;
 const TAB_TOP: f32 = 4.0;
 const TAB_GAP: f32 = 2.0;
 const BAR_PAD: f32 = 6.0;
 const BTN: f32 = 24.0;
+const MENU_BTN: f32 = 18.0;
 const GAP: f32 = 4.0;
 const MIN_PANE: f32 = 96.0;
 const LABEL: f32 = 12.0;
@@ -387,7 +387,6 @@ pub struct PaneGroup {
     hover_divider: Option<DividerKey>,
     glow_key: Option<DividerKey>,
     glow: Motion,
-    hide_single_tab_bar: bool,
     widths: HashMap<SharedString, f32>,
     _subs: Vec<Subscription>,
 }
@@ -422,7 +421,6 @@ impl PaneGroup {
             hover_divider: None,
             glow_key: None,
             glow: m(springs::SNAPPY),
-            hide_single_tab_bar: false,
             badge_tick: None,
             widths: HashMap::new(),
             _subs: subs,
@@ -702,14 +700,6 @@ impl PaneGroup {
         cx.notify();
     }
 
-    /// Hides the tab bar of panes that have a single tab (the app's setting; shown by default).
-    pub fn set_hide_single_tab_bar(&mut self, hide: bool, cx: &mut Context<Self>) {
-        if self.hide_single_tab_bar != hide {
-            self.hide_single_tab_bar = hide;
-            cx.notify();
-        }
-    }
-
     pub fn active_item(&self) -> Option<&dyn PaneItem> {
         self.pane(self.active)?.active_tab()?.item.as_deref()
     }
@@ -927,7 +917,9 @@ impl PaneGroup {
         }
         let pos = e.event.position;
         let mine = |t: &Option<DropTarget>| matches!(t, Some(DropTarget { pane: p, kind: DropKind::Tabs(_) }) if *p == pane);
-        if !e.bounds.contains(&pos) {
+        // the strip ends with its tabs: a drag within it goes on beyond either end, so a tab still gets to the last place
+        let level = pos.y >= e.bounds.top() && pos.y < e.bounds.bottom();
+        if !(e.bounds.contains(&pos) || d.pane == pane && level) {
             if mine(&self.drop) {
                 self.set_drop(None, None);
                 cx.notify();
@@ -1141,77 +1133,44 @@ impl PaneGroup {
 
     // ---- render ----
 
-    /// Follows the keyboard focus: an item focused some other way (a click inside it) makes its pane active.
-    fn sync_focus(&mut self, now: f64, animate: bool, window: &Window, cx: &mut Context<Self>) {
-        let mut found = None;
-        for p in self.panes.iter().filter(|p| !p.closing && p.id != self.active) {
-            if let Some(item) = p.active_tab().and_then(|t| t.item.as_ref())
-                && item.focus_handle(cx).contains_focused(window, cx)
-            {
-                found = Some(p.id);
-                break;
+    /// Brings the state up to date before drawing. The tab strip and the panes both call it: the app draws the strip
+    /// first, and both must show the same active pane in a frame.
+    fn settle(&mut self, now: f64, animate: bool, window: &Window, cx: &mut Context<Self>) {
+        // closed panes and tabs that finished folding
+        let gone = self.tree.cleanup(now);
+        if !gone.is_empty() {
+            self.panes.retain(|p| !gone.contains(&p.id));
+        }
+        for p in self.panes.iter_mut() {
+            p.tabs.retain(|t| t.live() || t.grow.running(now));
+        }
+        if !cx.has_active_drag() {
+            self.dragging = None;
+            if self.drop.is_some() {
+                self.drop = None;
+                self.overlay_alpha.set_target(0.0, now, animate);
             }
         }
-        if let Some(id) = found {
-            self.set_active_pane(id, now, animate);
-            cx.emit(PaneGroupEvent::ActiveItemChanged);
+        self.sync_focus(now, animate, window, cx);
+
+        if !self.live_pane(self.active)
+            && let Some(first) = self.tree.leaves().first()
+        {
+            self.active = *first;
         }
+        self.read_tabs(window, cx);
     }
 
-    fn render_pane(&mut self, idx: usize, f: &Frame, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let id = self.panes[idx].id;
-        let is_active = id == self.active;
-        let show_bar = !(self.hide_single_tab_bar && self.panes[idx].live_count() <= 1);
-        let bar = if show_bar { Some(self.render_tab_bar(idx, f, is_active, window, cx)) } else { None };
-        let p = &self.panes[idx];
-        let view = p.active_tab().and_then(|t| t.item.as_ref()).map(|i| i.view());
-        let opacity = if self.zoom_pane.is_some_and(|z| z != id) { f.unzoomed_opacity } else { 1.0 };
-        let content = div()
-            .id(("pane-content", id.0))
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .when_some(view, |d, v| d.child(v.cached(StyleRefinement::default().size_full())))
-            .on_drag_move::<DraggedTab>(cx.listener(move |this, e: &DragMoveEvent<DraggedTab>, _, cx| {
-                this.drag_over_content(id, e, cx)
-            }))
-            .on_drop::<DraggedTab>(cx.listener(|this, d: &DraggedTab, window, cx| this.drop_tab(d, window, cx)));
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .when(opacity < 1.0, |d| d.opacity(opacity))
-            .children(bar)
-            .child(content)
-            .into_any_element()
-    }
-
-    fn any_spinner(&self) -> bool {
-        self.panes.iter().flat_map(|p| p.tabs.iter()).any(|t| matches!(t.badge, Some(TabBadge::Working(None))))
-    }
-
-    fn render_tab_bar(
-        &mut self,
-        idx: usize,
-        f: &Frame,
-        is_active: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let now = f.now;
-        let p = f.palette;
-        let id = self.panes[idx].id;
-
-        // titles and natural widths
-        for t in self.panes[idx].tabs.iter_mut() {
+    /// Reads every tab's title, icon and mark again and keeps the marks that move moving.
+    fn read_tabs(&mut self, window: &Window, cx: &mut Context<Self>) {
+        for t in self.panes.iter_mut().flat_map(|p| p.tabs.iter_mut()) {
             if let Some(item) = &t.item {
                 t.title = item.title(cx);
                 t.icon = item.icon(cx);
                 t.badge = item.badge(cx);
             }
         }
-        if self.panes[idx].tabs.iter().any(|t| t.badge.is_some_and(|b| b.animating())) {
+        if self.panes.iter().flat_map(|p| p.tabs.iter()).any(|t| t.badge.is_some_and(|b| b.animating())) {
             window.request_animation_frame();
         }
         if self.badge_tick.is_none() && self.any_spinner() {
@@ -1234,6 +1193,59 @@ impl PaneGroup {
                 }
             }));
         }
+    }
+
+    /// Follows the keyboard focus: an item focused some other way (a click inside it) makes its pane active.
+    fn sync_focus(&mut self, now: f64, animate: bool, window: &Window, cx: &mut Context<Self>) {
+        let mut found = None;
+        for p in self.panes.iter().filter(|p| !p.closing && p.id != self.active) {
+            if let Some(item) = p.active_tab().and_then(|t| t.item.as_ref())
+                && item.focus_handle(cx).contains_focused(window, cx)
+            {
+                found = Some(p.id);
+                break;
+            }
+        }
+        if let Some(id) = found {
+            self.set_active_pane(id, now, animate);
+            cx.emit(PaneGroupEvent::ActiveItemChanged);
+        }
+    }
+
+    fn render_pane(&mut self, idx: usize, unzoomed_opacity: f32, cx: &mut Context<Self>) -> AnyElement {
+        let p = &self.panes[idx];
+        let id = p.id;
+        let view = p.active_tab().and_then(|t| t.item.as_ref()).map(|i| i.view());
+        let opacity = if self.zoom_pane.is_some_and(|z| z != id) { unzoomed_opacity } else { 1.0 };
+        div()
+            .id(("pane-content", id.0))
+            .relative()
+            .size_full()
+            .when(opacity < 1.0, |d| d.opacity(opacity))
+            .when_some(view, |d, v| d.child(v.cached(StyleRefinement::default().size_full())))
+            .on_drag_move::<DraggedTab>(cx.listener(move |this, e: &DragMoveEvent<DraggedTab>, _, cx| {
+                this.drag_over_content(id, e, cx)
+            }))
+            .on_drop::<DraggedTab>(cx.listener(|this, d: &DraggedTab, window, cx| this.drop_tab(d, window, cx)))
+            .into_any_element()
+    }
+
+    fn any_spinner(&self) -> bool {
+        self.panes.iter().flat_map(|p| p.tabs.iter()).any(|t| matches!(t.badge, Some(TabBadge::Working(None))))
+    }
+
+    /// The active pane's tabs with "+", the new-tab menu's arrow and (with several panes) the maximize button, at most
+    /// `max_w` wide and no wider than it needs: the app draws it in its title bar. It blocks the mouse for what is
+    /// behind it, so a title bar's drag area does not take a tab's clicks and drags.
+    pub fn tab_strip(&mut self, max_w: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let now = self.now();
+        let theme = Theme::get(cx);
+        let animate = theme.animate();
+        let p = *theme.palette();
+        self.settle(now, animate, window, cx);
+        let id = self.active;
+        let Some(idx) = self.panes.iter().position(|p| p.id == id) else { return div().into_any_element() };
+
         let natural: Vec<f32> = self.panes[idx]
             .tabs
             .iter()
@@ -1244,17 +1256,13 @@ impl PaneGroup {
             })
             .collect();
 
-        let bar_w = {
-            let g = self.geom.borrow();
-            g.size_of(id).map(|r| r.w).or(g.bounds.map(|b| b.w)).unwrap_or(800.0)
-        };
-        let zoom_btn = f.multi || self.zoomed.is_some();
-        let avail = bar_w - 2.0 * BAR_PAD - (2.0 * BTN + 6.0) - if zoom_btn { BTN + 6.0 } else { 0.0 };
+        let zoom_btn = self.zoomed.is_some() || self.tree.leaves().len() > 1;
+        let avail = strip_room(max_w, zoom_btn);
 
         let pane = &mut self.panes[idx];
         // settled layout: live tabs fitted, closing ones 0 wide
         let live_w: Vec<f32> = pane.tabs.iter().zip(&natural).filter(|(t, _)| t.live()).map(|(_, w)| *w).collect();
-        let mut fitted = fit(&live_w, avail.max(TAB_MIN), TAB_GAP).into_iter();
+        let mut fitted = fit(&live_w, avail, TAB_GAP).into_iter();
         let mut xs = Vec::with_capacity(pane.tabs.len());
         let mut ws = Vec::with_capacity(pane.tabs.len());
         let mut x = 0.0;
@@ -1285,9 +1293,9 @@ impl PaneGroup {
             }
             scroll_to = scroll_to.clamp(0.0, total - avail);
         }
-        pane.scroll.set_target(scroll_to, now, f.animate);
+        pane.scroll.set_target(scroll_to, now, animate);
         if let Some(a) = active_pos {
-            let animate = f.animate && pane.pill_set;
+            let animate = animate && pane.pill_set;
             pane.pill_x.set_target(xs[a], now, animate);
             pane.pill_w.set_target(ws[a], now, animate);
             pane.pill_set = true;
@@ -1295,19 +1303,6 @@ impl PaneGroup {
         pane.xs = xs;
         pane.ws = ws;
         let scroll = pane.scroll.value(now);
-
-        let mut bar = div()
-            .id(("tab-bar", id.0))
-            .relative()
-            .flex_none()
-            .h(px(BAR_H))
-            .w_full()
-            .overflow_hidden()
-            .bg(f.bar_bg)
-            .on_drag_move::<DraggedTab>(cx.listener(move |this, e: &DragMoveEvent<DraggedTab>, _, cx| {
-                this.drag_over_bar(id, e, cx)
-            }))
-            .on_drop::<DraggedTab>(cx.listener(|this, d: &DraggedTab, window, cx| this.drop_tab(d, window, cx)));
 
         // where the tabs are drawn now: growing and folding widths, reorder slides
         let mut x = BAR_PAD - scroll;
@@ -1320,30 +1315,18 @@ impl PaneGroup {
         }
         let tabs_end = x;
 
-        // empty part: a double-click asks for a new tab
-        bar = bar.child(
-            div()
-                .id(("tab-fill", id.0))
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(px(tabs_end.max(0.0)))
-                .right_0()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                        if e.click_count == 2 {
-                            this.request_new_tab(id, window, cx);
-                        }
-                    }),
-                ),
-        );
+        // the tabs, clipped to their room; "+" follows them as they grow and fold
+        let mut bar = div()
+            .relative()
+            .flex_none()
+            .h_full()
+            .w(px((tabs_end + scroll).clamp(0.0, BAR_PAD + avail + TAB_GAP)))
+            .overflow_hidden();
 
         // the pill
         if active_pos.is_some() {
             let px_ = BAR_PAD - scroll + pane.pill_x.value(now);
             let pw = pane.pill_w.value(now).max(0.0);
-            let fill = if is_active { p.tab_active } else { Hsla { a: p.tab_active.a * 0.6, ..p.tab_active } };
             bar = bar.child(
                 div()
                     .absolute()
@@ -1352,20 +1335,10 @@ impl PaneGroup {
                     .w(px(pw))
                     .h(px(TAB_H))
                     .rounded(px(7.))
-                    .bg(fill)
+                    .bg(p.tab_active)
                     .border_1()
-                    .border_color(Hsla { a: p.border.a * if is_active { 1.0 } else { 0.5 }, ..p.border })
-                    .when(is_active, |d| d.shadow_sm())
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(px(-1.))
-                            .left(px((pw - 16.0).max(0.0) / 2.0))
-                            .w(px(16.))
-                            .h(px(2.))
-                            .rounded(px(1.))
-                            .bg(Hsla { a: f.accent_alpha * if is_active { 1.0 } else { 0.35 }, ..p.accent }),
-                    ),
+                    .border_color(p.border)
+                    .shadow_sm(),
             );
         }
 
@@ -1379,7 +1352,7 @@ impl PaneGroup {
             }
             let selected = pane.active == Some(t.id);
             let fg = if selected { p.text } else { p.text_secondary };
-            let icon_color = if selected && is_active { p.accent } else { p.text_secondary };
+            let icon_color = if selected { p.accent } else { p.text_secondary };
             let ghost = !t.live() || dragging == Some(t.id);
             let item = t.id;
             let mut tab = div()
@@ -1461,61 +1434,51 @@ impl PaneGroup {
             bar = bar.child(tab);
         }
 
-        // "+" and its menu arrow, right after the tabs
-        let plus_x = (tabs_end + 2.0).min(bar_w - BAR_PAD - 2.0 * BTN - if zoom_btn { BTN + 6.0 } else { 0.0 });
         let w1 = weak.clone();
         let w2 = weak.clone();
-        bar = bar.child(
-            div()
-                .absolute()
-                .top(px((BAR_H - BTN) / 2.0))
-                .left(px(plus_x.max(BAR_PAD)))
-                .flex()
-                .items_center()
-                .child(
-                    icon_button(("tab-new", id.0), IconName::Plus)
-                        .size(px(BTN))
-                        .tooltip(t!("New tab"))
-                        .keys("ctrl-shift-t")
-                        .on_click(move |_, window, cx| {
-                            w1.update(cx, |this, cx| this.request_new_tab(id, window, cx)).ok();
-                        }),
-                )
-                .child(
-                    icon_button(("tab-menu", id.0), IconName::ChevronDown)
-                        .size(px(BTN - 6.0))
-                        .tooltip(t!("New tab options"))
-                        .on_click(move |e, window, cx| {
-                            let position = e.position();
-                            w2.update(cx, |this, cx| {
-                                this.activate_pane(id, window, cx);
-                                cx.emit(PaneGroupEvent::NewTabMenu { pane: id, position });
-                            })
-                            .ok();
-                        }),
-                ),
-        );
-
-        if zoom_btn {
-            let zoomed = self.zoomed == Some(id);
-            let w3 = weak.clone();
-            bar = bar.child(
-                div().absolute().top(px((BAR_H - BTN) / 2.0)).right(px(BAR_PAD)).child(
+        let zoomed = self.zoomed == Some(id);
+        div()
+            .id(("tab-bar", id.0))
+            .occlude()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h_full()
+            .on_drag_move::<DraggedTab>(cx.listener(move |this, e: &DragMoveEvent<DraggedTab>, _, cx| {
+                this.drag_over_bar(id, e, cx)
+            }))
+            .on_drop::<DraggedTab>(cx.listener(|this, d: &DraggedTab, window, cx| this.drop_tab(d, window, cx)))
+            .child(bar)
+            .child(
+                icon_button(("tab-new", id.0), IconName::Plus)
+                    .size(px(BTN))
+                    .tooltip(t!("New tab"))
+                    .keys("ctrl-shift-t")
+                    .on_click(move |_, window, cx| {
+                        w1.update(cx, |this, cx| this.request_new_tab(id, window, cx)).ok();
+                    }),
+            )
+            .child(
+                icon_button(("tab-menu", id.0), IconName::ChevronDown)
+                    .size(px(MENU_BTN))
+                    .tooltip(t!("New tab options"))
+                    .on_click(move |e, _, cx| {
+                        let position = e.position();
+                        w2.update(cx, |_, cx| cx.emit(PaneGroupEvent::NewTabMenu { pane: id, position })).ok();
+                    }),
+            )
+            .when(zoom_btn, |d| {
+                d.child(
                     icon_button(("tab-zoom", id.0), if zoomed { IconName::Minimize2 } else { IconName::Maximize2 })
                         .size(px(BTN))
                         .active(zoomed)
                         .tooltip(if zoomed { t!("Restore pane") } else { t!("Maximize pane") })
-                        .on_click(move |_, window, cx| {
-                            w3.update(cx, |this, cx| {
-                                this.activate_pane(id, window, cx);
-                                this.toggle_zoom(cx);
-                            })
-                            .ok();
+                        .on_click(move |_, _, cx| {
+                            weak.update(cx, |this, cx| this.toggle_zoom(cx)).ok();
                         }),
-                ),
-            );
-        }
-        bar.into_any_element()
+                )
+            })
+            .into_any_element()
     }
 
     fn request_new_tab(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
@@ -1524,24 +1487,12 @@ impl PaneGroup {
     }
 }
 
-/// Per-render values shared by the panes.
-struct Frame {
-    now: f64,
-    animate: bool,
-    multi: bool,
-    palette: Palette,
-    bar_bg: Hsla,
-    unzoomed_opacity: f32,
-    accent_alpha: f32,
-}
-
 impl Render for PaneGroup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = self.now();
         let theme = Theme::get(cx);
         let animate = theme.animate();
         let palette = *theme.palette();
-        let bar_bg = theme.terminal_background();
         let chrome = Chrome {
             bg: theme.terminal_background(),
             divider: palette.divider,
@@ -1549,30 +1500,8 @@ impl Render for PaneGroup {
             dim: if palette.dark { hsla(0., 0., 0., 0.20) } else { hsla(0., 0., 1., 0.32) },
         };
 
-        // closed panes and tabs that finished folding
-        let gone = self.tree.cleanup(now);
-        if !gone.is_empty() {
-            self.panes.retain(|p| !gone.contains(&p.id));
-        }
-        for p in self.panes.iter_mut() {
-            p.tabs.retain(|t| t.live() || t.grow.running(now));
-        }
-        if !cx.has_active_drag() {
-            self.dragging = None;
-            if self.drop.is_some() {
-                self.drop = None;
-                self.overlay_alpha.set_target(0.0, now, animate);
-            }
-        }
-        self.sync_focus(now, animate, window, cx);
-
-        let live = self.tree.leaves();
-        let multi = live.len() > 1;
-        if !self.live_pane(self.active)
-            && let Some(first) = live.first()
-        {
-            self.active = *first;
-        }
+        self.settle(now, animate, window, cx);
+        let multi = self.tree.leaves().len() > 1;
 
         // zoom
         if self.zoomed.is_none() && !self.zoom.running(now) {
@@ -1589,15 +1518,7 @@ impl Render for PaneGroup {
             p.dim.set_target(if dim { 1.0 } else { 0.0 }, now, animate);
         }
 
-        let frame = Frame {
-            now,
-            animate,
-            multi,
-            palette,
-            bar_bg,
-            unzoomed_opacity: (1.0 - z).clamp(0.0, 1.0),
-            accent_alpha: if multi { 0.9 } else { 0.0 },
-        };
+        let unzoomed_opacity = (1.0 - z).clamp(0.0, 1.0);
 
         // panes, the zoomed one last so it draws on top
         let mut order = self.tree.all_leaves();
@@ -1610,10 +1531,10 @@ impl Render for PaneGroup {
         let mut children = Vec::with_capacity(order.len());
         for pid in order {
             let Some(idx) = self.panes.iter().position(|p| p.id == pid) else { continue };
-            if self.zoom_pane.is_some_and(|zp| zp != pid) && frame.unzoomed_opacity <= 0.001 {
+            if self.zoom_pane.is_some_and(|zp| zp != pid) && unzoomed_opacity <= 0.001 {
                 continue;
             }
-            let element = self.render_pane(idx, &frame, window, cx);
+            let element = self.render_pane(idx, unzoomed_opacity, cx);
             let dim = self.panes[idx].dim.value(now).clamp(0.0, 1.0);
             children.push(PaneChild { id: pid, element, dim });
         }

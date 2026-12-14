@@ -46,7 +46,6 @@ pub static TR: &[(&str, &str)] = &[
     ("Next tab", "Sonraki sekme"),
     ("Nothing matches \"{q}\"", "\"{q}\" ile eşleşen yok"),
     ("Open a new tab with", "Yeni sekmeyi şununla aç"),
-    ("Open a shell", "Kabuk aç"),
     ("Previous tab", "Önceki sekme"),
     ("Reset font size", "Yazı boyutunu sıfırla"),
     ("Restart shell", "Kabuğu yeniden başlat"),

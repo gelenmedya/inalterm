@@ -61,9 +61,18 @@ struct Root {
 }
 
 impl Render for Root {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *inal_ui::Theme::get(cx).palette();
-        div().size_full().bg(p.window_bg).p(px(8.)).child(self.panes.clone())
+        let width = f32::from(window.viewport_size().width) - 16.;
+        let tabs = self.panes.update(cx, |panes, cx| panes.tab_strip(width, window, cx));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(p.window_bg)
+            .p(px(8.))
+            .child(div().h(px(34.)).flex_none().flex().child(tabs))
+            .child(div().flex_1().min_h_0().child(self.panes.clone()))
     }
 }
 

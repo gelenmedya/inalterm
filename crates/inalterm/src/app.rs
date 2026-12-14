@@ -1,7 +1,6 @@
 //! The main window's view: title bar, file tree sidebar, the pane group of terminals and pages, status bar, the
 //! command palette and the new-tab menu; the window's material (HyperGlass, Mica, opaque) and the app's actions.
 
-use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -31,6 +30,10 @@ const SIDEBAR_MIN: f32 = 160.;
 const SIDEBAR_MAX: f32 = 560.;
 const STATUS_HEIGHT: f32 = 24.;
 const MENU_W: f32 = 268.;
+/// Where the new-tab menu opens: just below the title bar.
+const MENU_TOP: f32 = 40.;
+/// The active terminal's folder in the title bar: off for now (the status bar shows the folder).
+const SHOW_BREADCRUMB: bool = false;
 const MENU_OPEN: Spring = Spring::new(28.0, 0.78);
 
 /// A terminal of this window: the host the pane shows and the terminal inside it.
@@ -39,7 +42,7 @@ struct Term {
     term: WeakEntity<TerminalView>,
 }
 
-/// The new-tab menu (the shells), open below the title bar's "+" or where a tab bar's arrow was clicked.
+/// The new-tab menu (the shells), open below the arrow next to the title bar's "+".
 struct ShellMenu {
     at: Point<Pixels>,
     opened: f64,
@@ -59,9 +62,6 @@ pub struct Workspace {
     /// Where the keyboard was before the palette opened.
     palette_return: Option<FocusHandle>,
     menu: Option<ShellMenu>,
-    /// The title bar's chevron, for placing the menu under it.
-    chevron_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    chevron_turn: Motion,
     logo_turn: Motion,
     icon_theme: Option<Arc<IconTheme>>,
     state: State,
@@ -187,8 +187,6 @@ impl Workspace {
             palette: None,
             palette_return: None,
             menu: None,
-            chevron_bounds: Rc::default(),
-            chevron_turn: Motion::at(springs::LIVELY, 0.),
             logo_turn: Motion::at(springs::BOUNCY, if state.sidebar_open { 1. } else { 0. }),
             icon_theme: None,
             state,
@@ -367,7 +365,7 @@ impl Workspace {
                 cx.notify();
             }
             PaneGroupEvent::NewTabRequested { .. } => self.open_terminal(None, None, window, cx),
-            PaneGroupEvent::NewTabMenu { position, .. } => self.open_menu(*position, cx),
+            PaneGroupEvent::NewTabMenu { position, .. } => self.open_menu(point(position.x, px(MENU_TOP)), cx),
             PaneGroupEvent::CloseRequested { pane, item } => {
                 let (pane, item) = (*pane, *item);
                 self.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
@@ -746,9 +744,6 @@ impl Workspace {
     fn render_title_bar(&mut self, now: f64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::get(cx);
         let (p, animate) = (*theme.palette(), theme.animate());
-        let term = self.active_terminal(cx);
-        let cwd = term.as_ref().and_then(|t| t.read(cx).cwd());
-        let shell = term.as_ref().and_then(|t| t.read(cx).shell().cloned());
         let sidebar_open = self.state.sidebar_open;
         // the logo's mark turns a whole turn on a bouncy spring as the tree opens, and back as it closes
         self.logo_turn.set_target(if sidebar_open { 1. } else { 0. }, now, animate);
@@ -757,80 +752,20 @@ impl Workspace {
             window.request_animation_frame();
         }
 
-        // the chevron turns half a turn while the menu is open
-        let open = self.menu.as_ref().is_some_and(|m| !m.closing);
-        self.chevron_turn.set_target(if open { 1. } else { 0. }, now, animate);
-        let turn = self.chevron_turn.value(now);
-        if self.chevron_turn.running(now) {
-            window.request_animation_frame();
-        }
-
-        let default_name: SharedString = {
-            let id = shells::default_id(cx);
-            shells::list(cx).iter().find(|s| s.id == id).map(|s| s.name.clone()).unwrap_or_else(|| t!("Terminal").to_string()).into()
-        };
         // gpui-kit's title bar never shrinks what it is given, so a narrow window would push the caption buttons out of
         // sight: the bar gets exactly the room left of them, and drops what matters least as the window narrows.
         let bar_w = (f32::from(window.viewport_size().width) - TITLE_LEFT_PAD - CAPTION_BUTTONS_W).max(0.);
-        let bounds_slot = self.chevron_bounds.clone();
-        let split_button = div()
-            .flex()
-            .items_center()
-            .h(px(26.))
-            .rounded(px(7.))
-            .border_1()
-            .border_color(p.divider)
-            .bg(p.tile_bg)
-            .child(
-                div()
-                    .id("new-tab")
-                    // (a hitbox of its own: otherwise the title bar's drag area takes the click)
-                    .occlude()
-                    .h_full()
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .rounded_l(px(7.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.hover))
-                    .active(|s| s.bg(p.pressed))
-                    .child(icon(names::NEW_TERMINAL, px(14.), p.text))
-                    .when(bar_w >= 760., |d| d.child(div().text_xs().text_color(p.text_secondary).child(default_name.clone())))
-                    .tooltip(move |window, cx| {
-                        inal_ui::widgets::tooltip(format!("{} · {}", t!("New tab"), default_name).into(), Some(hints::NEW_TAB.into()), window, cx)
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| this.open_terminal(None, None, window, cx))),
-            )
-            .child(div().w(px(1.)).h(px(14.)).bg(p.divider))
-            .child(
-                div()
-                    .id("new-tab-menu")
-                    // (a hitbox of its own: otherwise the title bar's drag area takes the click)
-                    .occlude()
-                    .h_full()
-                    .w(px(22.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_r(px(7.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.hover))
-                    .active(|s| s.bg(p.pressed))
-                    .child(canvas(move |b, _, _| bounds_slot.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
-                    .child(
-                        svg()
-                            .path(IconName::ChevronDown.path())
-                            .size(px(12.))
-                            .text_color(if open { p.accent } else { p.text_secondary })
-                            .with_transformation(Transformation::rotate(radians(std::f32::consts::PI * turn))),
-                    )
-                    .tooltip(|window, cx| inal_ui::widgets::tooltip(t!("Open a shell").into(), None, window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let at = this.chevron_bounds.get().map(|b| b.bottom_right() - point(px(MENU_W), px(-6.))).unwrap_or(point(px(200.), px(40.)));
-                        this.open_menu(at, cx);
-                    })),
-            );
+        let room = title_room(bar_w);
+        // the active pane's tabs sit next to the logo; what they leave free up to the buttons moves the window
+        let tabs = self.panes.update(cx, |panes, cx| panes.tab_strip(room.tabs, window, cx));
+        let middle = if SHOW_BREADCRUMB {
+            let term = self.active_terminal(cx);
+            let cwd = term.as_ref().and_then(|t| t.read(cx).cwd());
+            let shell = term.as_ref().and_then(|t| t.read(cx).shell().cloned());
+            self.breadcrumb(cwd.as_deref(), shell.as_ref(), cx)
+        } else {
+            div().flex_1().into_any_element()
+        };
 
         TitleBar::new().bg(p.titlebar_bg).border_color(Hsla { a: 0.0, ..p.divider }).child(
             div()
@@ -841,15 +776,14 @@ impl Workspace {
                 .overflow_hidden()
                 .h_full()
                 .items_center()
-                .justify_between()
-                .gap(px(if bar_w < 520. { 6. } else { 12. }))
-                .pr(px(8.))
+                .gap(px(TITLE_GAP))
+                .pr(px(TITLE_RIGHT_PAD))
                 .child(
                     div()
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(px(TITLE_GAP))
                         .child(
                             // the logo's mark is the file tree's button (Ctrl+B); the wordmark stays part of the drag area
                             div()
@@ -859,7 +793,7 @@ impl Workspace {
                                 .flex_none()
                                 .items_center()
                                 .justify_center()
-                                .size(px(28.))
+                                .size(px(TITLE_BTN))
                                 .rounded(px(7.))
                                 .cursor_pointer()
                                 .when(sidebar_open, |d| d.bg(Hsla { a: 0.14, ..p.accent }))
@@ -887,30 +821,29 @@ impl Workspace {
                                 ),
                         )
                         // the wordmark's viewBox is 4010 x 780 font units: 12 px high
-                        .when(bar_w >= 560., |d| d.child(svg().path(LOGO_WORDMARK).w(px(61.7)).h(px(12.)).flex_none().text_color(p.text))),
+                        .when(room.wordmark, |d| d.child(svg().path(LOGO_WORDMARK).w(px(WORDMARK_W)).h(px(12.)).flex_none().text_color(p.text))),
                 )
-                .child(self.breadcrumb(cwd.as_deref(), shell.as_ref(), cx))
+                .child(tabs)
+                .child(middle)
                 .child(
                     div()
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap(px(2.))
-                        .child(split_button)
-                        .child(div().w(px(6.)))
-                        .when(bar_w >= 440., |d| d.child(
+                        .gap(px(TITLE_BTN_GAP))
+                        .when(room.splits, |d| d.child(
                             icon_button("split-right", names::SPLIT_RIGHT)
                                 .tooltip(t!("Split right"))
                                 .keys(hints::SPLIT_RIGHT)
                                 .on_click(cx.listener(|this, _, window, cx| this.split(SplitDirection::Right, window, cx))),
                         ))
-                        .when(bar_w >= 440., |d| d.child(
+                        .when(room.splits, |d| d.child(
                             icon_button("split-down", names::SPLIT_DOWN)
                                 .tooltip(t!("Split down"))
                                 .keys(hints::SPLIT_DOWN)
                                 .on_click(cx.listener(|this, _, window, cx| this.split(SplitDirection::Down, window, cx))),
                         ))
-                        .when(bar_w >= 360., |d| d.child(
+                        .when(room.palette, |d| d.child(
                             icon_button("palette", names::PALETTE)
                                 .tooltip(t!("Command palette"))
                                 .keys(hints::PALETTE)
@@ -1286,6 +1219,33 @@ fn shell_rows(cx: &App) -> Vec<Row> {
 /// gpui-kit's title bar: its left padding on Windows, and the minimize, maximize and close buttons (34 px each).
 const TITLE_LEFT_PAD: f32 = 12.;
 const CAPTION_BUTTONS_W: f32 = 3. * 34.;
+const TITLE_RIGHT_PAD: f32 = 8.;
+const TITLE_GAP: f32 = 6.;
+/// The title bar's icon buttons (and the logo's), and the gap between those on the right.
+const TITLE_BTN: f32 = 28.;
+const TITLE_BTN_GAP: f32 = 2.;
+const WORDMARK_W: f32 = 61.7;
+/// Left free of tabs at least, to take hold of the window by.
+const TITLE_GRAB: f32 = 48.;
+
+/// What the title bar shows at a width, and how wide the tab strip may get.
+struct TitleRoom {
+    wordmark: bool,
+    splits: bool,
+    palette: bool,
+    tabs: f32,
+}
+
+/// The title bar's parts in `bar_w` pixels (without the caption buttons): what matters least goes first.
+fn title_room(bar_w: f32) -> TitleRoom {
+    let (wordmark, splits, palette) = (bar_w >= 720., bar_w >= 440., bar_w >= 360.);
+    let left = TITLE_BTN + if wordmark { TITLE_GAP + WORDMARK_W } else { 0. };
+    let buttons = 1. + if splits { 2. } else { 0. } + if palette { 1. } else { 0. };
+    let right = buttons * TITLE_BTN + (buttons - 1.) * TITLE_BTN_GAP + TITLE_RIGHT_PAD;
+    // logo, tabs, free part and buttons: three gaps between them
+    let tabs = (bar_w - left - right - 3. * TITLE_GAP - TITLE_GRAB).max(0.);
+    TitleRoom { wordmark, splits, palette, tabs }
+}
 
 impl Focusable for Workspace {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -1490,5 +1450,25 @@ pub fn hwnd_of(window: &Window) -> isize {
     match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
         Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CAPTION_BUTTONS_W, TITLE_LEFT_PAD, state, title_room};
+
+    #[test]
+    fn title_drops_the_wordmark_first() {
+        let wide = title_room(1200.);
+        assert!(wide.wordmark && wide.splits && wide.palette);
+        let mid = title_room(600.);
+        assert!(!mid.wordmark && mid.splits && mid.palette);
+    }
+
+    #[test]
+    fn tabs_keep_room_in_the_narrowest_window() {
+        // two of the narrowest tabs with "+", its arrow and the maximize button
+        let room = title_room(state::MIN_WIDTH - TITLE_LEFT_PAD - CAPTION_BUTTONS_W);
+        assert!(room.tabs >= 200., "{}", room.tabs);
     }
 }

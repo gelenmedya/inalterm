@@ -172,7 +172,7 @@ touching your settings.
 | Crate | What it is |
 |---|---|
 | `inal-term` | the terminal: alacritty_terminal's grid and parser on ConPTY, the GPUI view, keys, mouse, links, find |
-| `inal-panes` | the split tree and tab bars, with drag and drop and a saved layout |
+| `inal-panes` | the split tree and the tab strip, with drag and drop and a saved layout |
 | `inal-tree` | the file tree |
 | `inal-zed` | Zed themes and icon themes, and the extension registry client |
 | `inal-ui` | look, motion, translations and shared widgets |
