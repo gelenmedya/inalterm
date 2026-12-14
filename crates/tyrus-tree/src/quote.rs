@@ -31,7 +31,7 @@ impl ShellKind {
 /// - Pwsh: single quotes, a `'` doubled.
 /// - Cmd: double quotes (a Windows path cannot hold `"`).
 /// - Posix: backslashes become `/` (Git Bash and MSYS read `C:/x`), single quotes, a `'` written `'\''`. WSL wants
-///   `/mnt/c/...`: see [`wsl_path`].
+///   `/mnt/c/...`: see `tyrus_ui::wsl::linux_path`.
 pub fn quote_path(path: &Path, kind: ShellKind) -> String {
     let s = path.to_string_lossy();
     match kind {
@@ -60,20 +60,9 @@ pub fn quote_path(path: &Path, kind: ShellKind) -> String {
     }
 }
 
-/// A Windows path as WSL sees it (`C:\Users\x` is `/mnt/c/Users/x`); other paths only get forward slashes.
-pub fn wsl_path(path: &Path) -> String {
-    let s = path.to_string_lossy().replace('\\', "/");
-    let b = s.as_bytes();
-    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
-        format!("/mnt/{}{}", (b[0] as char).to_ascii_lowercase(), &s[2..])
-    } else {
-        s
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{ShellKind, quote_path, wsl_path};
+    use super::{ShellKind, quote_path};
     use std::path::Path;
 
     fn q(p: &str, k: ShellKind) -> String {
@@ -113,11 +102,5 @@ mod tests {
         assert_eq!(ShellKind::from_program("CMD.EXE"), ShellKind::Cmd);
         assert_eq!(ShellKind::from_program(r"C:\Program Files\Git\bin\bash.exe"), ShellKind::Posix);
         assert_eq!(ShellKind::from_program("wsl.exe"), ShellKind::Posix);
-    }
-
-    #[test]
-    fn wsl() {
-        assert_eq!(wsl_path(Path::new(r"C:\Users\x y")), "/mnt/c/Users/x y");
-        assert_eq!(wsl_path(Path::new("/tmp/a")), "/tmp/a");
     }
 }

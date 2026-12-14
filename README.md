@@ -75,8 +75,12 @@ text, never one element per cell, so a full screen of output costs about 0.07 ms
 - **Tabs** drag between panes and onto a pane's edge to make a new split.
 - **The file tree** follows the active terminal's folder, watches the disk, and renames, creates, deletes to the
   Recycle Bin and copies paths. Drag a file onto a terminal, or in from File Explorer, to type its quoted path.
+- **A click opens a file**: text in a terminal editor, in a tab of its own (your `$EDITOR`, else nvim, vim, micro or
+  nano; Settings › File tree names another), pictures (PNG, JPEG, GIF, WebP, SVG) in a panel on the right with zoom and
+  pan. Other files open with Windows' program on a double click.
 - **Shells**: PowerShell 7, Windows PowerShell, cmd, Git Bash, Nushell and every WSL distribution, found on their own.
-  New tabs and splits open in the folder the shell reports (OSC 7, OSC 9;9).
+  New tabs and splits open in the folder the shell reports (OSC 7, OSC 9;9), and so does the file tree: inside WSL too
+  (bash and zsh), also when you type `wsl` in PowerShell.
 - **What you had comes back**: the window's place, the sidebar, and the split layout with each terminal's shell and
   folder.
 

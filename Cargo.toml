@@ -6,6 +6,7 @@ members = [
     "crates/tyrus-panes",
     "crates/tyrus-tree",
     "crates/tyrus-zed",
+    "crates/tyrus-preview",
     "crates/tyrus",
 ]
 default-members = ["crates/tyrus"]
@@ -22,6 +23,7 @@ tyrus-term = { path = "crates/tyrus-term" }
 tyrus-panes = { path = "crates/tyrus-panes" }
 tyrus-tree = { path = "crates/tyrus-tree" }
 tyrus-zed = { path = "crates/tyrus-zed" }
+tyrus-preview = { path = "crates/tyrus-preview" }
 
 # Exactly this version: rustyfiles' GPUI Windows fork (patch below) is built for it. A newer gpui-kit asks for a newer
 # gpui-pre-windows, which the patch would then no longer replace.

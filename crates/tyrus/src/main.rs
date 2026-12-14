@@ -4,6 +4,7 @@
 
 mod app;
 mod args;
+mod files;
 mod glass;
 mod i18n_tr;
 mod items;
@@ -74,6 +75,7 @@ fn main() {
         gpui_kit::init(cx);
         tyrus_ui::theme::init(&first, look::is_dark(cx.window_appearance()), cx);
         tyrus_zed::init(cx);
+        tyrus_preview::init(cx);
         shells::init(cx);
         palette::bind_keys(cx);
         keys::init(cx);

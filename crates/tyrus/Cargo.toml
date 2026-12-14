@@ -23,6 +23,7 @@ tyrus-term.workspace = true
 tyrus-panes.workspace = true
 tyrus-tree.workspace = true
 tyrus-zed.workspace = true
+tyrus-preview.workspace = true
 serde.workspace = true
 toml.workspace = true
 anyhow.workspace = true

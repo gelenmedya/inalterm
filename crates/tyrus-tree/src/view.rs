@@ -27,6 +27,8 @@ const INDENT: f32 = 12.;
 const PAD_L: f32 = 6.;
 const CHEVRON_W: f32 = 16.;
 const ICON: f32 = 15.;
+/// How often the open folders of a WSL file system are read again.
+const POLL: Duration = Duration::from_secs(3);
 /// How long one row takes to fade in, and the delay between neighbours (capped), seconds.
 const APPEAR: f64 = 0.065;
 const STAGGER: f64 = 0.007;
@@ -98,6 +100,8 @@ pub fn init(cx: &mut App) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cmd {
     Open,
+    Edit,
+    OpenWithSystem,
     OpenTerminalHere,
     InsertPath,
     CopyPath,
@@ -162,7 +166,10 @@ pub struct FileTree {
 
     watcher: Option<notify::RecommendedWatcher>,
     watched: HashSet<PathBuf>,
+    /// The sidebar is open (see `set_shown`).
+    shown: bool,
     _watch_task: Task<()>,
+    _poll_task: Task<()>,
     _subs: Vec<Subscription>,
 }
 
@@ -225,6 +232,21 @@ impl FileTree {
             }
         });
 
+        // Windows reports no changes for WSL's file systems: their open folders are read again now and then
+        let poll_task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL).await;
+                let Ok(dirs) = this.update(cx, |this, _| this.dirs_to_poll()) else { break };
+                for dir in dirs {
+                    let d = dir.clone();
+                    let Ok(entries) = cx.background_spawn(async move { fsops::read_dir_entries(&d) }).await else { continue };
+                    if this.update(cx, |this, cx| this.polled(dir, entries, cx)).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+
         let mut this = Self {
             model: TreeModel::new(root),
             generation: 0,
@@ -253,7 +275,9 @@ impl FileTree {
             pending_reveal: None,
             watcher,
             watched: HashSet::new(),
+            shown: true,
             _watch_task: watch_task,
+            _poll_task: poll_task,
             _subs: subs,
         };
         if this.model.show_hidden() != show_hidden {
@@ -377,7 +401,34 @@ impl FileTree {
         self.after_change(cx);
     }
 
+    /// Whether the tree can be seen: a hidden one does not look for changes inside WSL.
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if shown && !self.shown && tyrus_ui::wsl::is_wsl(self.model.root()) {
+            self.refresh(cx);
+        }
+        self.shown = shown;
+    }
+
     // ---- loading and watching ----
+
+    fn dirs_to_poll(&self) -> Vec<PathBuf> {
+        if !self.shown || self.editing.is_some() || !tyrus_ui::wsl::is_wsl(self.model.root()) {
+            return Vec::new();
+        }
+        self.model.visible_dirs().iter().filter(|d| self.model.is_loaded(d)).cloned().collect()
+    }
+
+    /// What a folder holds now; nothing is redrawn when it is what is shown.
+    fn polled(&mut self, dir: PathBuf, entries: Vec<Entry>, cx: &mut Context<Self>) {
+        let Some(old) = self.model.children(&dir) else { return };
+        let same = old.len() == entries.len() && {
+            let known: HashMap<&Path, bool> = old.iter().map(|e| (e.path.as_path(), e.is_dir)).collect();
+            entries.iter().all(|e| known.get(e.path.as_path()) == Some(&e.is_dir))
+        };
+        if !same {
+            self.loaded(self.generation, dir, Ok(entries), cx);
+        }
+    }
 
     fn tick(&mut self) -> f64 {
         self.clock.tick(Instant::now());
@@ -460,7 +511,7 @@ impl FileTree {
     fn sync_watches(&mut self) {
         let Some(w) = self.watcher.as_mut() else { return };
         let want: HashSet<PathBuf> =
-            self.model.visible_dirs().iter().filter(|d| self.model.is_loaded(d)).cloned().collect();
+            self.model.visible_dirs().iter().filter(|d| self.model.is_loaded(d) && !tyrus_ui::wsl::is_wsl(d)).cloned().collect();
         let add: Vec<PathBuf> = want.difference(&self.watched).cloned().collect();
         let drop: Vec<PathBuf> = self.watched.difference(&want).cloned().collect();
         for d in drop {

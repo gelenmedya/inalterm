@@ -236,8 +236,12 @@ impl FileTree {
                     if ev.click_count() == 1 {
                         this.toggle(&path, cx);
                     }
-                } else if ev.click_count() >= 2 {
-                    cx.emit(FileTreeEvent::OpenFile(path.clone()));
+                } else {
+                    match ev.click_count() {
+                        0 | 1 => cx.emit(FileTreeEvent::ShowFile(path.clone())),
+                        2 => cx.emit(FileTreeEvent::OpenFile(path.clone())),
+                        _ => {}
+                    }
                 }
             }))
             .on_drag(DraggedPath(e.path.clone()), move |_, _, _, cx| {

@@ -197,8 +197,11 @@ impl TerminalView {
         });
 
         let shell = opts.shell.clone().or_else(|| pick_shell(&Settings::get(cx).default_shell));
-        let title: SharedString = shell.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| t!("Terminal").to_string()).into();
-        let cwd = opts.cwd.clone().filter(|p| p.is_dir()).or_else(home_dir);
+        let title: SharedString =
+            opts.title.clone().or_else(|| shell.as_ref().map(|s| s.name.clone())).unwrap_or_else(|| t!("Terminal").to_string()).into();
+        // a Linux folder is not looked up: that could start WSL and wait for it, and wsl.exe copes with one that is gone
+        let linux = |p: &PathBuf| shell.as_ref().is_some_and(is_wsl_shell) && tyrus_ui::wsl::is_wsl(p);
+        let cwd = opts.cwd.clone().filter(|p| linux(p) || p.is_dir()).or_else(home_dir);
         let focus_handle = cx.focus_handle();
         let subs = vec![
             cx.observe_global::<Theme>(|this, cx| {
@@ -503,12 +506,21 @@ impl TerminalView {
     fn launch(&self, cx: &App) -> Option<Launch> {
         let shell = self.shell.as_ref()?;
         let settings = Settings::get(cx);
-        let (program, args, mut env) = launch_command(shell, self.cwd.as_deref());
+        let (mut program, mut args, mut env) = launch_command(shell, self.cwd.as_deref());
+        if let Some(c) = &self.opts.command {
+            (program, args) = (c.program.clone(), c.args.clone());
+        }
+        if cfg!(windows) {
+            let bash = env.iter().any(|(k, _)| k == "PROMPT_COMMAND");
+            env.extend(crate::wsl_hook::env(bash));
+        }
         env.extend(self.opts.env.iter().cloned());
+        // wsl.exe is told its folder (`--cd`); a Linux folder as its own would fail if it is gone
+        let cwd = self.cwd.clone().filter(|p| !(is_wsl_shell(shell) && tyrus_ui::wsl::is_wsl(p))).or_else(home_dir);
         Some(Launch {
             program,
             args,
-            cwd: self.cwd.clone(),
+            cwd,
             env,
             scrollback: settings.scrollback as usize,
             cursor: settings_cursor(settings),
@@ -571,6 +583,12 @@ impl TerminalView {
     fn handle_event(&mut self, event: EngineEvent, cx: &mut Context<Self>) {
         match event {
             EngineEvent::Cwd(path) => {
+                // an editor reports no folder: none was found, and a shell runs in its place from now on
+                if self.opts.command.take().is_some() {
+                    self.opts.title = None;
+                    self.title = self.shell.as_ref().map(|s| s.name.clone()).unwrap_or_default().into();
+                    cx.emit(TerminalEvent::BecameShell);
+                }
                 if self.cwd.as_ref() != Some(&path) {
                     self.cwd = Some(path.clone());
                     cx.emit(TerminalEvent::CwdChanged(path));
@@ -588,6 +606,8 @@ impl TerminalView {
                     cx.emit(TerminalEvent::StatusChanged);
                 }
             }
+            // the tab keeps the name it was given
+            EngineEvent::Term(Event::Title(_) | Event::ResetTitle) if self.opts.title.is_some() => {}
             EngineEvent::Term(event) => match event {
                 Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange => self.content_gen += 1,
                 Event::Title(title) => {
@@ -1903,6 +1923,10 @@ fn settings_cursor(s: &Settings) -> TermCursorStyle {
         _ => CursorShape::Beam,
     };
     TermCursorStyle { shape, blinking: s.cursor_blink }
+}
+
+fn is_wsl_shell(shell: &ShellProfile) -> bool {
+    shell.id == "wsl" || shell.id.starts_with("wsl:")
 }
 
 fn home_dir() -> Option<PathBuf> {

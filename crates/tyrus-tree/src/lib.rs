@@ -16,13 +16,19 @@ mod view;
 use std::path::PathBuf;
 
 pub use icons::{DefaultIcons, IconProvider};
-pub use quote::{ShellKind, quote_path, wsl_path};
+pub use quote::{ShellKind, quote_path};
 pub use view::{FileTree, init};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum FileTreeEvent {
-    /// Open the file (with the system's program, or in the app).
+    /// The file was clicked once: show it, if that is harmless (a click must not start a program).
+    ShowFile(PathBuf),
+    /// Open the file: a double click, enter, "Open".
     OpenFile(PathBuf),
+    /// Open the file in the terminal editor, whatever it is.
+    EditFile(PathBuf),
+    /// Open the file with the program Windows has for it.
+    OpenWithSystem(PathBuf),
     /// Type the path into the active terminal.
     InsertPath(PathBuf),
     /// Start a terminal in this folder.

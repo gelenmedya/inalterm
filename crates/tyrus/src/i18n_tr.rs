@@ -18,6 +18,15 @@ pub static TR: &[(&str, &str)] = &[
     ("Default shell", "Varsayılan kabuk"),
     ("Default shell…", "Varsayılan kabuk…"),
     ("Dimmed when shown", "Gösterilince soluk"),
+    ("Editor", "Düzenleyici"),
+    (
+        "Opens text files in a tab: nvim, vim, micro, nano or any command",
+        "Metin dosyalarını sekmede açar: nvim, vim, micro, nano ya da istediğin komut",
+    ),
+    (
+        "No editor was found here. Install nvim, vim, micro or nano, or name yours in Settings.",
+        "Burada bir düzenleyici bulunamadı. nvim, vim, micro ya da nano kur, ya da Ayarlar'da kendininkini yaz.",
+    ),
     ("Even out panes", "Bölmeleri eşitle"),
     ("File tree icons", "Dosya ağacı simgeleri"),
     ("File tree", "Dosya ağacı"),

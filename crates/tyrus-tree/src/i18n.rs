@@ -2,6 +2,8 @@
 
 pub static TR: &[(&str, &str)] = &[
     ("Open", "Aç"),
+    ("Open in editor", "Düzenleyicide aç"),
+    ("Open with default program", "Varsayılan programla aç"),
     ("Open terminal here", "Burada terminal aç"),
     ("Insert path in terminal", "Yolu terminale yaz"),
     ("Copy path", "Yolu kopyala"),

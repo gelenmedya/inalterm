@@ -7027,6 +7027,7 @@ dependencies = [
  "serde",
  "toml 0.8.23",
  "tyrus-panes",
+ "tyrus-preview",
  "tyrus-term",
  "tyrus-tree",
  "tyrus-ui",
@@ -7043,6 +7044,17 @@ dependencies = [
  "log",
  "serde",
  "toml 0.8.23",
+ "tyrus-ui",
+]
+
+[[package]]
+name = "tyrus-preview"
+version = "0.1.2"
+dependencies = [
+ "anyhow",
+ "gpui-kit",
+ "image",
+ "log",
  "tyrus-ui",
 ]
 

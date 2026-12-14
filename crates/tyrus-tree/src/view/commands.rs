@@ -170,6 +170,8 @@ impl FileTree {
                     self.toggle(&path, cx);
                 }
             }
+            Cmd::Edit => cx.emit(FileTreeEvent::EditFile(path)),
+            Cmd::OpenWithSystem => cx.emit(FileTreeEvent::OpenWithSystem(path)),
             Cmd::OpenTerminalHere => cx.emit(FileTreeEvent::OpenTerminalHere(folder)),
             Cmd::InsertPath => cx.emit(FileTreeEvent::InsertPath(path)),
             Cmd::CopyPath => cx.write_to_clipboard(ClipboardItem::new_string(path.to_string_lossy().into_owned())),
@@ -380,7 +382,10 @@ impl FileTree {
         match target {
             Some(e) => {
                 if !e.is_dir {
-                    v.push(Some((Cmd::Open, IconName::ExternalLink, t!("Open"), Some("enter"))));
+                    v.push(Some((Cmd::Open, names::FILE, t!("Open"), Some("enter"))));
+                    v.push(Some((Cmd::Edit, IconName::SquarePen, t!("Open in editor"), None)));
+                    v.push(Some((Cmd::OpenWithSystem, IconName::ExternalLink, t!("Open with default program"), None)));
+                    v.push(None);
                 }
                 v.push(Some((Cmd::OpenTerminalHere, names::TERMINAL, t!("Open terminal here"), Some("ctrl-enter"))));
                 v.push(Some((Cmd::InsertPath, IconName::FileInput, t!("Insert path in terminal"), Some("alt-enter"))));

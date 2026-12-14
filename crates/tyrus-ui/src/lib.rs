@@ -7,6 +7,7 @@
 //! - [`i18n`]: English and Turkish, `t!("text")`
 //! - [`widgets`], [`icons`]: small shared pieces
 //! - [`paths`]: Tyrus's data folder
+//! - [`wsl`]: WSL's folders seen from Windows and from Linux
 
 pub mod i18n;
 mod i18n_tr;
@@ -17,6 +18,7 @@ pub mod paths;
 pub mod settings;
 pub mod theme;
 pub mod widgets;
+pub mod wsl;
 
 pub use settings::Settings;
 pub use theme::{Fonts, TerminalColors, Theme, ThemeOverride};

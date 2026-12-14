@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use gpui_kit::*;
 use tyrus_panes::{PaneItem, TabBadge};
 use tyrus_term::{Activity, TerminalView};
-use tyrus_tree::{DraggedPath, ShellKind, quote_path, wsl_path};
+use tyrus_tree::{DraggedPath, ShellKind, quote_path};
 use tyrus_ui::Theme;
+use tyrus_ui::wsl::linux_path;
 
 use crate::shells;
 
@@ -14,6 +15,8 @@ use crate::shells;
 /// File Explorer) and types them, quoted for the terminal's shell.
 pub struct TermHost {
     pub term: Entity<TerminalView>,
+    /// The file an editor was started with (`None`: a shell).
+    pub file: Option<PathBuf>,
 }
 
 impl TermHost {
@@ -32,7 +35,7 @@ pub fn typed_paths(term: &Entity<TerminalView>, paths: &[PathBuf], cx: &App) -> 
     let kind = shell.map(|s| ShellKind::from_program(&s.program.to_string_lossy())).unwrap_or(ShellKind::Pwsh);
     let mut out = String::new();
     for p in paths {
-        let q = if wsl { quote_path(Path::new(&wsl_path(p)), ShellKind::Posix) } else { quote_path(p, kind) };
+        let q = if wsl { quote_path(Path::new(&linux_path(p)), ShellKind::Posix) } else { quote_path(p, kind) };
         out.push_str(&q);
         out.push(' ');
     }
@@ -91,6 +94,9 @@ impl PaneItem for TerminalItem {
     }
 
     fn icon(&self, cx: &App) -> Option<SharedString> {
+        if self.host.read(cx).file.is_some() {
+            return Some(tyrus_ui::icons::IconName::SquarePen.path());
+        }
         let icon = self.term(cx).read(cx).shell().map(shells::icon_of).unwrap_or(tyrus_ui::icons::names::TERMINAL);
         Some(icon.path())
     }
@@ -100,6 +106,10 @@ impl PaneItem for TerminalItem {
     }
 
     fn persist_id(&self, cx: &App) -> Option<String> {
+        // an editor is not started again with the window
+        if self.host.read(cx).file.is_some() {
+            return None;
+        }
         let t = self.term(cx).read(cx);
         Some(terminal_key(t.shell().map(|s| s.id.as_str()).unwrap_or(""), t.cwd().as_deref()))
     }

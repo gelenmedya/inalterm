@@ -98,6 +98,7 @@ pub struct SettingsPage {
     name_input: Entity<InputState>,
     hex_input: Entity<InputState>,
     accent_input: Entity<InputState>,
+    file_editor_input: Entity<InputState>,
     /// Texts to put in the fields at the next frame (setting one needs the window).
     pending: Vec<(Entity<InputState>, String)>,
     _subs: Vec<Subscription>,
@@ -123,6 +124,9 @@ impl SettingsPage {
         let accent_input = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB"));
         let current_accent = Settings::get(cx).accent.clone();
         accent_input.update(cx, |i, cx| i.set_value(current_accent, window, cx));
+        let file_editor_input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Automatic")));
+        let current_editor = Settings::get(cx).editor.clone();
+        file_editor_input.update(cx, |i, cx| i.set_value(current_editor, window, cx));
         let focus_handle = cx.focus_handle();
         let subs = vec![
             cx.on_focus_out(&focus_handle, window, |this, _, _, cx| this.stop_recording(cx)),
@@ -165,6 +169,12 @@ impl SettingsPage {
                     Settings::update(cx, |s| s.accent = value);
                 }
             }),
+            cx.subscribe(&file_editor_input, |_, input, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let text = input.read(cx).value().trim().to_string();
+                    Settings::update(cx, |s| s.editor = text);
+                }
+            }),
         ];
         // a theme shown for the pointer, or a draft being edited, goes when the page does
         cx.on_release(|this, cx| {
@@ -197,6 +207,7 @@ impl SettingsPage {
             name_input,
             hex_input,
             accent_input,
+            file_editor_input,
             pending: Vec::new(),
             _subs: subs,
         }
@@ -1552,6 +1563,7 @@ impl Render for SettingsPage {
         let follow = self.switch("follow", s.follow_cwd, |s| s.follow_cwd = !s.follow_cwd, cx);
         let tree_at_start = self.switch("tree-at-start", s.show_file_tree, |s| s.show_file_tree = !s.show_file_tree, cx);
         let hidden = self.switch("hidden", s.show_hidden, |s| s.show_hidden = !s.show_hidden, cx);
+        let file_editor = self.field(&self.file_editor_input, 200., Some(Theme::get(cx).fonts.mono_family.clone()), &p);
         let language = self.segmented(
             "language",
             &[("inherit", t!("Automatic")), ("en", "English"), ("tr", "Türkçe")],
@@ -1588,6 +1600,7 @@ impl Render for SettingsPage {
             r(self, t!("Open at start"), Some(t!("Otherwise the logo or its shortcut opens it")), tree_at_start),
             r(self, t!("Follow the terminal's folder"), None, follow),
             r(self, t!("Show hidden files"), Some(t!("Dimmed when shown")), hidden),
+            r(self, t!("Editor"), Some(t!("Opens text files in a tab: nvim, vim, micro, nano or any command")), file_editor),
         ];
         let shortcut_rows = self.shortcut_rows(stack, cx);
         let language_rows = vec![r(self, t!("Language"), None, language)];

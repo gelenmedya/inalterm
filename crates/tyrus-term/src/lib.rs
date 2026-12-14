@@ -10,13 +10,14 @@
 //!
 //! Working-folder tracking: the shell reports its folder with OSC 7 or OSC 9;9 (read off the PTY output before the
 //! parser, see `osc`). Tyrus sets that up where it can be done cleanly (see `shells::launch_command`): a prompt
-//! wrapper for PowerShell, `PROMPT` for cmd, `PROMPT_COMMAND` for Git Bash.
+//! wrapper for PowerShell, `PROMPT` for cmd, `PROMPT_COMMAND` for Git Bash; `wsl_hook` for the shells inside WSL.
 
 mod boxdraw;
 mod clip;
 mod colors;
 #[cfg(windows)]
 mod conpty;
+mod editor;
 mod element;
 mod engine;
 mod env;
@@ -30,9 +31,11 @@ mod status;
 mod view;
 #[cfg(test)]
 mod vt_tests;
+mod wsl_hook;
 
 use std::path::PathBuf;
 
+pub use editor::{Command, editor_command};
 pub use shells::{ShellProfile, detect_shells, pick_shell};
 pub use view::TerminalView;
 pub use clip::paste_dir;
@@ -73,6 +76,10 @@ pub struct SpawnOptions {
     pub cwd: Option<PathBuf>,
     /// Extra environment variables.
     pub env: Vec<(String, String)>,
+    /// Run this instead of the shell (an editor: see [`editor_command`]).
+    pub command: Option<Command>,
+    /// The tab's name, whatever the program calls itself.
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +88,8 @@ pub enum TerminalEvent {
     TitleChanged,
     /// The shell reported a new working folder (OSC 7 / OSC 9;9).
     CwdChanged(PathBuf),
+    /// The command it was started with (`SpawnOptions::command`) gave way to a shell.
+    BecameShell,
     /// The shell ended, with its exit code when known.
     Exited(Option<i32>),
     Bell,

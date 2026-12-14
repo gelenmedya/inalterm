@@ -123,6 +123,9 @@ fn looks_like_path(s: &str) -> bool {
 
 /// The file or folder a path candidate names, if it exists: relative paths are taken from `cwd`.
 pub fn resolve_path(text: &str, cwd: Option<&Path>) -> Option<PathBuf> {
+    if let Some((distro, dir)) = cwd.and_then(tyrus_ui::wsl::split) {
+        return in_wsl(text, &distro, &dir).filter(|p| p.exists());
+    }
     let expanded = if let Some(rest) = text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\")) {
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
         PathBuf::from(home).join(rest)
@@ -138,9 +141,23 @@ pub fn resolve_path(text: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     full.exists().then_some(full)
 }
 
+/// A path printed by a program inside WSL, as Windows opens it. `dir`: the Linux folder the program is in.
+fn in_wsl(text: &str, distro: &str, dir: &str) -> Option<PathBuf> {
+    if let Some(rest) = text.strip_prefix("~/") {
+        // the home folder is known only while the terminal is under it
+        let user = dir.strip_prefix("/home/")?.split('/').next()?;
+        return Some(tyrus_ui::wsl::windows_path(distro, &format!("/home/{user}/{rest}")));
+    }
+    if Path::new(text).is_absolute() && !text.starts_with('/') {
+        return Some(PathBuf::from(text));
+    }
+    let full = if text.starts_with('/') { text.to_string() } else { format!("{}/{text}", dir.trim_end_matches('/')) };
+    crate::osc::normalize(&full).filter(|_| full.starts_with("/mnt/")).or_else(|| Some(tyrus_ui::wsl::windows_path(distro, &full)))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Candidate, find, resolve_path};
+    use super::{Candidate, find, in_wsl, resolve_path};
 
     fn at(line: &str, needle: &str) -> Option<(Candidate, String)> {
         let chars: Vec<char> = line.chars().collect();
@@ -168,6 +185,17 @@ mod tests {
         assert_eq!(c, Candidate::Path("C:\\x\\y.cs".into()));
         let (c, _) = at("edit Cargo.toml please", "Cargo").unwrap();
         assert_eq!(c, Candidate::Path("Cargo.toml".into()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn linux_paths_open_from_windows() {
+        let p = |text: &str| in_wsl(text, "Arch", "/home/me/src").unwrap().to_string_lossy().into_owned();
+        assert_eq!(p("a/b.rs"), r"\\wsl.localhost\Arch\home\me\src\a\b.rs");
+        assert_eq!(p("~/x"), r"\\wsl.localhost\Arch\home\me\x");
+        assert_eq!(p("/etc/hosts"), r"\\wsl.localhost\Arch\etc\hosts");
+        assert_eq!(p("/mnt/c/x"), r"C:\x");
+        assert_eq!(p(r"C:\x"), r"C:\x");
     }
 
     #[test]

@@ -35,6 +35,9 @@ pub struct Settings {
     pub terminal_opacity: f32,
     /// Id of the shell new terminals start (`tyrus_term::ShellProfile::id`); empty picks the best one found.
     pub default_shell: String,
+    /// What opens a file from the tree, as typed in a shell ("micro", "nvim -R"); empty takes $VISUAL, $EDITOR or the
+    /// first of nvim, vim, micro and nano that is there.
+    pub editor: String,
     /// "block", "bar" or "underline".
     pub cursor_style: String,
     pub cursor_blink: bool,
@@ -119,6 +122,7 @@ impl Default for Settings {
             ui_font_family: String::new(),
             terminal_opacity: 0.72,
             default_shell: String::new(),
+            editor: String::new(),
             cursor_style: "bar".into(),
             cursor_blink: true,
             copy_on_select: true,

@@ -10,6 +10,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tyrus_panes::{PaneGroup, PaneGroupEvent, PaneItem, SplitDirection};
+use tyrus_preview::{PreviewEvent, PreviewPanel};
 use tyrus_term::{ShellProfile, SpawnOptions, TerminalEvent, TerminalView};
 use tyrus_tree::{FileTree, FileTreeEvent, IconProvider};
 use tyrus_ui::icons::{IconName, icon, names};
@@ -18,6 +19,7 @@ use tyrus_ui::widgets::{divider_v, icon_button};
 use tyrus_ui::{Settings, Theme, t};
 use tyrus_zed::{ExtensionsPage, IconTheme, ZedStore};
 
+use crate::files::{self, Kind};
 use crate::glass::{Glass, Poll};
 use crate::items::{PageItem, Saved, TermHost, TerminalItem, parse_key, typed_paths};
 use crate::keys;
@@ -28,6 +30,9 @@ use crate::state::{self, State};
 
 const SIDEBAR_MIN: f32 = 160.;
 const SIDEBAR_MAX: f32 = 560.;
+const PREVIEW_MIN: f32 = 240.;
+/// What the panes keep beside the preview.
+const PANES_MIN: f32 = 240.;
 const STATUS_HEIGHT: f32 = 24.;
 const MENU_W: f32 = 268.;
 /// Where the new-tab menu opens: just below the title bar.
@@ -50,9 +55,28 @@ struct ShellMenu {
     closing: bool,
 }
 
+/// How a file was asked for.
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    /// A single click: only shown when that is harmless.
+    Show,
+    Open,
+}
+
+/// A side panel whose edge is being dragged.
+#[derive(Clone, Copy, PartialEq)]
+enum Edge {
+    Sidebar,
+    Preview,
+}
+
 pub struct Workspace {
     panes: Entity<PaneGroup>,
     tree: Entity<FileTree>,
+    /// The panel right of the panes.
+    preview: Entity<PreviewPanel>,
+    preview_open: bool,
+    preview_w: Motion,
     terms: Vec<Term>,
     /// The terminal last active (what the title bar, status bar and file tree follow while a page is active).
     current: Option<WeakEntity<TerminalView>>,
@@ -67,7 +91,7 @@ pub struct Workspace {
     state: State,
     clock: Clock,
     sidebar: Motion,
-    resizing_sidebar: bool,
+    resizing: Option<Edge>,
     glass: Glass,
     /// The backdrop last put on the window: (HyperGlass wanted, material).
     applied: Option<(bool, WindowBackgroundAppearance)>,
@@ -119,7 +143,7 @@ impl Workspace {
                     PaneGroup::from_layout(l, |key, window, cx| make_saved(key, &made, window, cx), window, cx)
                 });
                 restored.unwrap_or_else(|| {
-                    let (item, m) = make_terminal(SpawnOptions { cwd: Some(first_cwd), ..Default::default() }, window, cx);
+                    let (item, m) = make_terminal(SpawnOptions { cwd: Some(first_cwd), ..Default::default() }, None, window, cx);
                     made.borrow_mut().push(m);
                     PaneGroup::new(item, window, cx)
                 })
@@ -136,10 +160,14 @@ impl Workspace {
             .unwrap_or(home)
         });
         let tree = cx.new(|cx| FileTree::new(root, window, cx));
+        let preview = cx.new(PreviewPanel::new);
 
         let mut subs = Vec::new();
         subs.push(cx.subscribe_in(&panes, window, Self::on_panes));
         subs.push(cx.subscribe_in(&tree, window, Self::on_tree));
+        subs.push(cx.subscribe_in(&preview, window, |this, _, e: &PreviewEvent, window, cx| match e {
+            PreviewEvent::Close => this.close_preview(window, cx),
+        }));
         // coming back to the window is looking at its active terminal
         subs.push(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active()
@@ -177,9 +205,14 @@ impl Workspace {
         let mut state = state;
         state.sidebar_open = Settings::get(cx).show_file_tree;
         let open = if state.sidebar_open { state.sidebar_width } else { 0. };
+        let shown = state.sidebar_open;
+        tree.update(cx, |tree, cx| tree.set_shown(shown, cx));
         let mut this = Self {
             panes,
             tree,
+            preview,
+            preview_open: false,
+            preview_w: Motion::at(springs::LIVELY, 0.),
             terms: Vec::new(),
             current: None,
             settings_page: WeakEntity::new_invalid(),
@@ -192,7 +225,7 @@ impl Workspace {
             state,
             clock: Clock::new(),
             sidebar: Motion::at(springs::LIVELY, open),
-            resizing_sidebar: false,
+            resizing: None,
             glass: Glass::default(),
             applied: None,
             glass_look: None,
@@ -213,6 +246,8 @@ impl Workspace {
 
     /// `TYRUS_OPEN=palette|themes|shells|menu|settings|extensions` opens that at start: a development aid for
     /// looking at a surface without clicking to it.
+    ///
+    /// `TYRUS_OPEN=file:<path>` opens a file as the tree does.
     ///
     /// `TYRUS_TYPE=<text>` types the text (`\r` for Enter) into the first terminal: for measuring a flood of output.
     fn dev_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -238,7 +273,11 @@ impl Workspace {
                 "menu" => this.open_menu(point(px(700.), px(40.)), cx),
                 "settings" => this.open_settings(window, cx),
                 "extensions" => this.open_extensions(window, cx),
-                _ => {}
+                other => {
+                    if let Some(path) = other.strip_prefix("file:") {
+                        this.open_file(PathBuf::from(path), Ask::Open, window, cx);
+                    }
+                }
             });
         });
     }
@@ -265,7 +304,7 @@ impl Workspace {
 
     fn new_terminal(&mut self, shell: Option<ShellProfile>, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Box<dyn PaneItem> {
         let cwd = cwd.or_else(|| self.active_terminal(cx).and_then(|t| t.read(cx).cwd()));
-        let (item, made) = make_terminal(SpawnOptions { shell, cwd, ..Default::default() }, window, cx);
+        let (item, made) = make_terminal(SpawnOptions { shell, cwd, ..Default::default() }, None, window, cx);
         self.adopt(made, window, cx);
         item
     }
@@ -346,7 +385,8 @@ impl Workspace {
         let Some(term) = self.active_terminal(cx) else { return };
         let changed = self.current.as_ref().and_then(|w| w.upgrade()).is_none_or(|c| c != term);
         self.current = Some(term.downgrade());
-        if changed && let Some(cwd) = term.read(cx).cwd() {
+        // an editor has no folder of its own to go to: the tree stays on the file that was opened from it
+        if changed && !self.is_editor(&term, cx) && let Some(cwd) = term.read(cx).cwd() {
             self.tree.update(cx, |tree, cx| tree.follow_cwd(cwd, cx));
         }
         let title = term.read(cx).title();
@@ -376,7 +416,10 @@ impl Workspace {
 
     fn on_tree(&mut self, _: &Entity<FileTree>, e: &FileTreeEvent, window: &mut Window, cx: &mut Context<Self>) {
         match e {
-            FileTreeEvent::OpenFile(p) => self.open_file(p, cx),
+            FileTreeEvent::ShowFile(p) => self.open_file(p.clone(), Ask::Show, window, cx),
+            FileTreeEvent::OpenFile(p) => self.open_file(p.clone(), Ask::Open, window, cx),
+            FileTreeEvent::EditFile(p) => self.edit_file(p.clone(), window, cx),
+            FileTreeEvent::OpenWithSystem(p) => cx.open_with_system(p),
             FileTreeEvent::OpenTerminalHere(p) => self.open_terminal(None, Some(p.clone()), window, cx),
             FileTreeEvent::InsertPath(p) => {
                 if let Some(t) = self.active_terminal(cx) {
@@ -408,7 +451,20 @@ impl Workspace {
                 }
                 cx.notify();
             }
-            TerminalEvent::Exited(_) => cx.notify(),
+            TerminalEvent::BecameShell => {
+                if let Some((host, _)) = self.live_terms().find(|(_, t)| t == term) {
+                    host.update(cx, |h, _| h.file = None);
+                }
+                self.save_soon(cx);
+                cx.notify();
+            }
+            TerminalEvent::Exited(code) => {
+                // an editor that ended well takes its tab with it
+                if *code == Some(0) && self.is_editor(term, cx) {
+                    self.close_editor(term.clone(), window, cx);
+                }
+                cx.notify();
+            }
             TerminalEvent::Bell | TerminalEvent::Notify { .. } => {
                 let window_active = window.is_window_active();
                 if !(is_active && window_active) {
@@ -428,26 +484,93 @@ impl Workspace {
                 }
                 cx.notify();
             }
-            TerminalEvent::OpenPath(p) => self.open_file(p, cx),
+            TerminalEvent::OpenPath(p) => self.open_file(p.clone(), Ask::Open, window, cx),
         }
     }
 
-    /// A file from the tree or a ctrl-click: in `$EDITOR` (typed into the active terminal) when that is set, else
-    /// with the program Windows has for it. A folder becomes the tree's root.
-    fn open_file(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if path.is_dir() {
-            let p = path.to_path_buf();
-            self.tree.update(cx, |tree, cx| tree.set_root(p, cx));
+    /// A file from the tree or a ctrl-click goes where it belongs: pictures to the preview, text to an editor, the rest
+    /// to the program Windows has for it. A folder becomes the tree's root.
+    fn open_file(&mut self, path: PathBuf, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
+        let p = path.clone();
+        let kind = cx.background_spawn(async move { files::kind(&p) });
+        cx.spawn_in(window, async move |this, cx| {
+            let kind = kind.await;
+            let _ = this.update_in(cx, |this, window, cx| match kind {
+                Kind::Folder => this.tree.update(cx, |tree, cx| tree.set_root(path, cx)),
+                Kind::Preview => this.show_preview(path, window, cx),
+                Kind::Text => this.edit_file(path, window, cx),
+                Kind::Other if ask == Ask::Open => cx.open_with_system(&path),
+                Kind::Other => {}
+            });
+        })
+        .detach();
+    }
+
+    fn is_editor(&self, term: &Entity<TerminalView>, cx: &App) -> bool {
+        self.live_terms().any(|(h, t)| &t == term && h.read(cx).file.is_some())
+    }
+
+    /// The file in a terminal editor, in a tab of its own (the one it already has, if it is open).
+    fn edit_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.live_terms().find(|(h, t)| h.read(cx).file.as_ref() == Some(&path) && t.read(cx).exited().is_none());
+        if let Some((host, _)) = open
+            && self.activate_view(host.entity_id(), window, cx)
+        {
             return;
         }
-        let editor = std::env::var("VISUAL").ok().or_else(|| std::env::var("EDITOR").ok()).filter(|e| !e.trim().is_empty());
-        if let (Some(editor), Some(t)) = (editor, self.active_terminal(cx)) {
-            let quoted = typed_paths(&t, &[path.to_path_buf()], cx);
-            let line = format!("{} {}\r", editor.trim(), quoted.trim_end());
-            t.update(cx, |t, cx| t.send_text(&line, cx));
-        } else {
-            cx.open_with_system(path);
+        let active = self.active_terminal(cx);
+        let shell = active.as_ref().and_then(|t| t.read(cx).shell().cloned());
+        // the editor starts in the project the terminal is in, else next to the file
+        let cwd = active
+            .and_then(|t| t.read(cx).cwd())
+            .filter(|c| path.starts_with(c))
+            .or_else(|| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(home);
+        let none = t!("No editor was found here. Install nvim, vim, micro or nano, or name yours in Settings.");
+        let setting = Settings::get(cx).editor.clone();
+        let Some((shell, command)) = tyrus_term::editor_command(&path, &cwd, shell.as_ref(), &setting, none) else {
+            cx.open_with_system(&path);
+            return;
+        };
+        let title = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let opts = SpawnOptions { shell: Some(shell), cwd: Some(cwd), command: Some(command), title, ..Default::default() };
+        let (item, made) = make_terminal(opts, Some(path), window, cx);
+        self.adopt(made, window, cx);
+        self.panes.update(cx, |p, cx| p.add_tab(item, window, cx));
+    }
+
+    /// Closes an editor's tab. The window's last tab gives way to a terminal: leaving an editor is not leaving Tyrus.
+    fn close_editor(&mut self, term: Entity<TerminalView>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((host, _)) = self.live_terms().find(|(_, t)| t == &term) else { return };
+        let (found, tabs) = {
+            let panes = self.panes.read(cx);
+            let all: Vec<_> = panes.panes().into_iter().flat_map(|pane| panes.pane_items(pane).into_iter().map(move |(id, i)| (pane, id, i.view().entity_id()))).collect();
+            (all.iter().find(|(_, _, v)| *v == host.entity_id()).map(|(p, i, _)| (*p, *i)), all.len())
+        };
+        let Some((pane, item)) = found else { return };
+        if tabs == 1 {
+            let shell = term.read(cx).shell().cloned();
+            self.open_terminal(shell, None, window, cx);
         }
+        self.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
+    }
+
+    fn show_preview(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview.update(cx, |p, cx| p.open(path, cx));
+        self.preview_open = true;
+        // escape closes it right away
+        let handle = self.preview.read(cx).focus_handle(cx);
+        handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn close_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview_open = false;
+        let had_keys = self.preview.read(cx).focus_handle(cx).contains_focused(window, cx);
+        if had_keys {
+            self.focus_terminal(window, cx);
+        }
+        cx.notify();
     }
 
     fn sync_icon_theme(&mut self, cx: &mut Context<Self>) {
@@ -470,18 +593,22 @@ impl Workspace {
     // ---- sidebar, zoom, state --------------------------------------------------------------------------------------
 
     fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.sidebar_open = !self.state.sidebar_open;
+        self.set_sidebar(!self.state.sidebar_open, cx);
         if !self.state.sidebar_open && self.tree.read(cx).focus_handle(cx).contains_focused(window, cx) {
             self.focus_terminal(window, cx);
         }
+    }
+
+    fn set_sidebar(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.state.sidebar_open = open;
         self.state.save();
+        self.tree.update(cx, |tree, cx| tree.set_shown(open, cx));
         cx.notify();
     }
 
     fn focus_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.state.sidebar_open {
-            self.state.sidebar_open = true;
-            self.state.save();
+            self.set_sidebar(true, cx);
         }
         let handle = self.tree.read(cx).focus_handle(cx);
         handle.focus(window, cx);
@@ -911,8 +1038,7 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let t = target.clone();
                         if !this.state.sidebar_open {
-                            this.state.sidebar_open = true;
-                            this.state.save();
+                            this.set_sidebar(true, cx);
                         }
                         this.tree.update(cx, |tree, cx| tree.set_root(t, cx));
                         cx.notify();
@@ -935,7 +1061,12 @@ impl Workspace {
         let shell = t.and_then(|t| t.shell());
         let shell_icon = shell.map(shells::icon_of).unwrap_or(names::TERMINAL);
         let shell_name: SharedString = shell.map(|s| s.name.clone()).unwrap_or_else(|| t!("Terminal").to_string()).into();
-        let cwd: SharedString = t.and_then(|t| t.cwd()).map(|p| p.display().to_string()).unwrap_or_default().into();
+        let cwd: SharedString = t
+            .and_then(|t| t.cwd())
+            // a folder inside WSL as Linux writes it
+            .map(|p| tyrus_ui::wsl::split(&p).map(|(_, linux)| linux).unwrap_or_else(|| p.display().to_string()))
+            .unwrap_or_default()
+            .into();
         let grid: Option<SharedString> = t.and_then(|t| t.grid_size()).map(|(c, r)| format!("{c}×{r}").into());
         let exited = t.is_some_and(|t| t.exited().is_some());
         let theme_name: SharedString = {
@@ -1138,9 +1269,10 @@ enum Made {
     Extensions(Entity<ExtensionsPage>),
 }
 
-fn make_terminal(opts: SpawnOptions, window: &mut Window, cx: &mut App) -> (Box<dyn PaneItem>, Made) {
+/// `file`: what is being edited, when `opts` runs an editor.
+fn make_terminal(opts: SpawnOptions, file: Option<PathBuf>, window: &mut Window, cx: &mut App) -> (Box<dyn PaneItem>, Made) {
     let term = cx.new(|cx| TerminalView::new(opts, window, cx));
-    let host = cx.new(|_| TermHost { term: term.clone() });
+    let host = cx.new(|_| TermHost { term: term.clone(), file });
     (Box::new(TerminalItem { host: host.clone() }), Made::Term(host, term))
 }
 
@@ -1161,7 +1293,8 @@ fn make_saved(key: &str, made: &Rc<std::cell::RefCell<Vec<Made>>>, window: &mut 
     let (item, m) = match parse_key(key)? {
         Saved::Terminal { shell, cwd } => {
             let shell = (!shell.is_empty()).then(|| tyrus_term::pick_shell(&shell)).flatten();
-            make_terminal(SpawnOptions { shell, cwd: cwd.filter(|c| c.is_dir()), ..Default::default() }, window, cx)
+            // (the terminal checks the folder itself)
+            make_terminal(SpawnOptions { shell, cwd, ..Default::default() }, None, window, cx)
         }
         Saved::Settings => make_settings(window, cx),
         Saved::Extensions => make_extensions(window, cx),
@@ -1292,10 +1425,21 @@ impl Render for Workspace {
 
         // the sidebar opens and closes on a spring; frames are asked for only while it moves
         let target = if self.state.sidebar_open { self.state.sidebar_width } else { 0. };
-        self.sidebar.set_target(target, now, animate && !self.resizing_sidebar);
+        self.sidebar.set_target(target, now, animate && self.resizing != Some(Edge::Sidebar));
         let sidebar_w = self.sidebar.value(now).max(0.);
         if self.sidebar.running(now) {
             window.request_animation_frame();
+        }
+        // the preview does the same on the right; a narrow window takes from it before it takes from the panes
+        let room = (f32::from(window.viewport_size().width) - sidebar_w - PANES_MIN).max(PREVIEW_MIN);
+        let preview_full = self.state.preview_width.clamp(PREVIEW_MIN, room);
+        let target = if self.preview_open { preview_full } else { 0. };
+        self.preview_w.set_target(target, now, animate && self.resizing != Some(Edge::Preview));
+        let preview_w = self.preview_w.value(now).max(0.);
+        if self.preview_w.running(now) {
+            window.request_animation_frame();
+        } else if !self.preview_open && self.preview.read(cx).path().is_some() {
+            self.preview.update(cx, |p, cx| p.clear(cx));
         }
         let sidebar_fade = (sidebar_w / self.state.sidebar_width.max(1.)).clamp(0., 1.);
 
@@ -1347,22 +1491,23 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &tyrus_term::actions::Find, window, cx| this.with_terminal(window, cx, |t, cx| t.toggle_find(cx))))
             .on_action(cx.listener(|this, _: &tyrus_term::actions::Clear, window, cx| this.with_terminal(window, cx, |t, cx| t.clear(cx))))
             .on_action(cx.listener(|this, _: &tyrus_term::actions::Restart, window, cx| this.with_terminal(window, cx, |t, cx| t.restart(cx))))
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                if this.resizing_sidebar {
-                    if e.pressed_button != Some(MouseButton::Left) {
-                        this.resizing_sidebar = false;
-                        this.state.save();
-                    } else {
-                        this.state.sidebar_width = f32::from(e.position.x).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
-                    }
-                    cx.notify();
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                let Some(edge) = this.resizing else { return };
+                if e.pressed_button != Some(MouseButton::Left) {
+                    this.resizing = None;
+                    this.state.save();
+                } else if edge == Edge::Sidebar {
+                    this.state.sidebar_width = f32::from(e.position.x).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+                } else {
+                    let w = f32::from(window.viewport_size().width);
+                    this.state.preview_width = (w - f32::from(e.position.x)).clamp(PREVIEW_MIN, (w - PANES_MIN).max(PREVIEW_MIN));
                 }
+                cx.notify();
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if this.resizing_sidebar {
-                        this.resizing_sidebar = false;
+                    if this.resizing.take().is_some() {
                         this.state.save();
                         cx.notify();
                     }
@@ -1407,7 +1552,7 @@ impl Render for Workspace {
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _, cx| {
-                                        this.resizing_sidebar = true;
+                                        this.resizing = Some(Edge::Sidebar);
                                         cx.notify();
                                     }),
                                 )
@@ -1421,7 +1566,45 @@ impl Render for Workspace {
                                 })),
                         )
                     })
-                    .child(div().flex_1().min_w_0().h_full().child(self.panes.clone())),
+                    .child(div().flex_1().min_w_0().h_full().child(self.panes.clone()))
+                    .when(preview_w > 0.5, |d| {
+                        d.child(
+                            div()
+                                .id("preview-resize")
+                                .w(px(5.))
+                                .h_full()
+                                .flex_none()
+                                .flex()
+                                .justify_center()
+                                .cursor_col_resize()
+                                .group("preview-resize")
+                                .child(divider_v(cx).group_hover("preview-resize", |s| s.bg(p.accent)))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.resizing = Some(Edge::Preview);
+                                        cx.notify();
+                                    }),
+                                )
+                                .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                                    if e.click_count() == 2 {
+                                        this.state.preview_width = state::DEFAULT_PREVIEW;
+                                        this.state.save();
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                        .child(
+                            // it keeps its width and slides in from the right
+                            div()
+                                .w(px(preview_w))
+                                .h_full()
+                                .flex_none()
+                                .overflow_hidden()
+                                .bg(p.sidebar_bg)
+                                .child(div().w(px(preview_full)).h_full().opacity((preview_w / preview_full).clamp(0., 1.)).child(self.preview.clone())),
+                        )
+                    }),
             )
             .child(status_bar)
             .when_some(menu, |d, m| d.child(m))

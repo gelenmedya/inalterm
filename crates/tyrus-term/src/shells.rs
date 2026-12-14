@@ -185,8 +185,8 @@ pub fn pick_shell(id: &str) -> Option<ShellProfile> {
 ///   so it wraps whatever prompt the user has (oh-my-posh, starship): the wrapper prints OSC 9;9 with the folder before
 ///   the original prompt. Not done when the profile's own arguments already run a command.
 /// - cmd: `PROMPT` gets `$e]9;9;$P$e\` in front (the user's own `PROMPT` is kept after it).
-/// - Git Bash: `PROMPT_COMMAND` prints OSC 7; `CHERE_INVOKING=1` keeps the login shell in the start folder.
-/// - WSL: `--cd <folder>` starts it in the folder; the environment does not reach Linux, so no hook.
+/// - Git Bash: `PROMPT_COMMAND` prints OSC 9;9; `CHERE_INVOKING=1` keeps the login shell in the start folder.
+/// - WSL: `--cd <folder>` starts it in the folder; its hook comes with `wsl_hook::env`, set for every shell.
 /// - Nushell reports by itself (its `shell_integration` setting).
 pub(crate) fn launch_command(profile: &ShellProfile, cwd: Option<&std::path::Path>) -> (String, Vec<String>, Vec<(String, String)>) {
     let program = profile.program.to_string_lossy().into_owned();
@@ -215,7 +215,7 @@ pub(crate) fn launch_command(profile: &ShellProfile, cwd: Option<&std::path::Pat
         }
     } else if id == "git-bash" {
         env.push(("CHERE_INVOKING".into(), "1".into()));
-        let hook = r#"printf '\033]7;file://localhost%s\033\\' "$PWD""#;
+        let hook = crate::wsl_hook::REPORT;
         let joined = match std::env::var("PROMPT_COMMAND") {
             Ok(user) if !user.trim().is_empty() => format!("{hook}; {user}"),
             _ => hook.to_string(),
@@ -224,9 +224,19 @@ pub(crate) fn launch_command(profile: &ShellProfile, cwd: Option<&std::path::Pat
     } else if (id == "wsl" || id.starts_with("wsl:")) && !args.iter().any(|a| a == "--cd")
         && let Some(dir) = cwd {
             args.push("--cd".into());
-            args.push(dir.to_string_lossy().into_owned());
+            args.push(wsl_start(id, dir));
         }
     (program, args, env)
+}
+
+/// The folder a WSL shell starts in, as `--cd` takes it. A Linux folder is given the Linux way: if it is gone wsl.exe
+/// then starts elsewhere instead of failing. A folder of another distribution means nothing in this one.
+fn wsl_start(id: &str, dir: &std::path::Path) -> String {
+    match tyrus_ui::wsl::split(dir) {
+        Some((distro, linux)) if id == "wsl" || id.strip_prefix("wsl:").is_some_and(|d| d.eq_ignore_ascii_case(&distro)) => linux,
+        Some(_) => "~".into(),
+        None => dir.to_string_lossy().into_owned(),
+    }
 }
 
 /// Wraps the prompt so it reports the folder (OSC 9;9) when it is a file-system folder. `[char]27` rather than "`e"
@@ -273,6 +283,15 @@ mod tests {
         assert_eq!(base64(b"fo"), "Zm8=");
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn wsl_starts_in_its_own_folders() {
+        let start = |id: &str, dir: &str| wsl_start(id, std::path::Path::new(dir));
+        assert_eq!(start("wsl:Arch", r"\\wsl.localhost\arch\home\me"), "/home/me");
+        assert_eq!(start("wsl", r"\\wsl.localhost\Arch\home\me"), "/home/me");
+        assert_eq!(start("wsl:Debian", r"\\wsl.localhost\Arch\home\me"), "~");
+        assert_eq!(start("wsl:Arch", r"C:\src"), r"C:\src");
     }
 
     #[test]
