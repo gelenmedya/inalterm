@@ -25,12 +25,18 @@ pub enum EngineEvent {
     Term(Event),
     /// The shell reported its working folder (OSC 7 / OSC 9;9).
     Cwd(PathBuf),
+    /// The shell reported a Unix working folder that does not map to a Windows drive (e.g. `/home/kali` in WSL).
+    LinuxCwd(String),
     /// OSC 9 / OSC 777 notification.
     Notify { title: String, body: String },
+    /// OSC 9;4 progress bar state.
+    Progress(crate::osc::ProgressState),
     /// OSC 7501 program status report.
     Status(crate::status::Report),
-    /// OSC 133;A: a prompt started (ends `working` and `blocked` status records).
-    Prompt,
+    /// OSC 133;A/B/C/D semantic prompt mark with the cursor's `(abs_line, col)` at that point.
+    Shell { mark: crate::osc::ShellMark, abs_line: usize, col: usize },
+    /// CSI 2 J or CSI 3 J cleared the screen.
+    ClearScreen,
 }
 
 /// What the view and the PTY reader share.
@@ -167,6 +173,11 @@ impl Engine {
         self.io.session()
     }
 
+    /// PID of the shell process (0 if unknown).
+    pub fn shell_pid(&self) -> u32 {
+        self.io.shell_pid()
+    }
+
     /// Leaves the session running in the host for `keep_secs` for another window to take over; dropping the engine
     /// then no longer ends it. False when there is nothing to detach (the shell runs in this process).
     pub fn detach(&self, keep_secs: u32) -> bool {
@@ -243,7 +254,7 @@ mod win {
 
     /// Where the shell runs: a pseudoconsole of this process, or a session of the session host.
     pub enum Io {
-        Local { console: Console, input: Sender<Cow<'static, [u8]>> },
+        Local { console: Console, input: Sender<Cow<'static, [u8]>>, pid: u32 },
         Remote { remote: Arc<Remote>, out: Sender<ToHost>, detached: AtomicBool },
     }
 
@@ -483,7 +494,7 @@ mod win {
                 .name("inalterm-pty-read".into())
                 .spawn(move || read_loop(source, None, term, listener, tx, shared, write))?;
 
-            Ok(Io::Local { console: spawned.console, input: in_tx })
+            Ok(Io::Local { console: spawned.console, input: in_tx, pid: spawned.pid })
         }
 
         pub fn write(&self, bytes: Cow<'static, [u8]>) {
@@ -510,6 +521,13 @@ mod win {
             match self {
                 Io::Local { .. } => None,
                 Io::Remote { remote, .. } => Some(remote.session_ref()),
+            }
+        }
+
+        pub fn shell_pid(&self) -> u32 {
+            match self {
+                Io::Local { pid, .. } => *pid,
+                Io::Remote { remote, .. } => remote.pid,
             }
         }
 
@@ -597,20 +615,30 @@ mod win {
         let mut raw_log = std::env::var_os("INALTERM_PTY_LOG")
             .and_then(|p| std::fs::OpenOptions::new().append(true).create(true).open(p).ok());
 
-        let found = |found: Found, quiet: bool| match found {
+        let mut shell_marks: Vec<(usize, crate::osc::ShellMark)> = Vec::new();
+        let found = |found: Found, offset: usize, quiet: bool, marks: &mut Vec<(usize, crate::osc::ShellMark)>| match found {
             Found::Cwd(path) => {
                 let _ = tx.unbounded_send(EngineEvent::Cwd(path));
+            }
+            Found::LinuxCwd(path) => {
+                let _ = tx.unbounded_send(EngineEvent::LinuxCwd(path));
             }
             Found::Notify { title, body } => {
                 if !quiet {
                     let _ = tx.unbounded_send(EngineEvent::Notify { title, body });
                 }
             }
+            Found::Progress(state) => {
+                let _ = tx.unbounded_send(EngineEvent::Progress(state));
+            }
             Found::Status(r) => {
                 let _ = tx.unbounded_send(EngineEvent::Status(r));
             }
-            Found::Prompt => {
-                let _ = tx.unbounded_send(EngineEvent::Prompt);
+            Found::Shell(mark) => {
+                marks.push((offset, mark));
+            }
+            Found::ClearScreen => {
+                let _ = tx.unbounded_send(EngineEvent::ClearScreen);
             }
             Found::Win32Input(on) => shared.win32_input.store(on, Ordering::Relaxed),
             // answered before the parser's replies of this chunk: a program sends these before its DA1
@@ -626,11 +654,33 @@ mod win {
             }
         };
 
+        let advance_with_marks = |parser: &mut Processor, t: &mut Term<Listener>, data: &[u8], marks: &mut Vec<(usize, crate::osc::ShellMark)>| {
+            if marks.is_empty() {
+                parser.advance(t, data);
+                return;
+            }
+            let mut prev = 0usize;
+            for (end_idx, mark) in marks.drain(..) {
+                let end = (end_idx + 1).min(data.len());
+                if end > prev {
+                    parser.advance(t, &data[prev..end]);
+                    prev = end;
+                }
+                let grid = t.grid();
+                let abs_line = (grid.history_size() as i32 + grid.cursor.point.line.0).max(0) as usize;
+                let col = grid.cursor.point.column.0;
+                let _ = tx.unbounded_send(EngineEvent::Shell { mark, abs_line, col });
+            }
+            if prev < data.len() {
+                parser.advance(t, &data[prev..]);
+            }
+        };
+
         if let Some(replay) = replay {
             shared.replaying.store(true, Ordering::Relaxed);
-            scanner.feed(&replay, |f| found(f, true));
+            scanner.feed_with_offset(&replay, |f, off| found(f, off, true, &mut shell_marks));
             let mut t = term.lock();
-            parser.advance(&mut *t, &replay);
+            advance_with_marks(&mut parser, &mut t, &replay, &mut shell_marks);
             if parser.sync_bytes_count() > 0 {
                 parser.stop_sync(&mut *t);
             }
@@ -654,12 +704,12 @@ mod win {
                     if let Some(f) = &mut raw_log {
                         let _ = std::io::Write::write_all(f, &chunk);
                     }
-                    scanner.feed(&chunk, |f| found(f, false));
+                    scanner.feed_with_offset(&chunk, |f, off| found(f, off, false, &mut shell_marks));
                     let held_before = parser.sync_bytes_count();
                     let asked = Instant::now();
                     let mut t = term.lock();
                     let got = Instant::now();
-                    parser.advance(&mut *t, &chunk);
+                    advance_with_marks(&mut parser, &mut t, &chunk, &mut shell_marks);
                     send_replies(&t, &shared, &write);
                     drop(t);
                     let held = parser.sync_bytes_count();
@@ -768,6 +818,10 @@ mod unix {
 
         pub fn session(&self) -> Option<String> {
             None
+        }
+
+        pub fn shell_pid(&self) -> u32 {
+            0
         }
 
         pub fn detach(&self, _keep_secs: u32) -> bool {

@@ -23,12 +23,19 @@ const EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 /// Velopack's install, update and uninstall hooks (they return quickly and exit), and a downloaded update applied when
 /// this is the only inalterm running. The first thing `main` does.
 pub fn startup() {
+    if std::env::var_os("INALTERM_AUTO_UPDATE").is_none() {
+        return;
+    }
     let alone = only_inalterm_running();
     VelopackApp::build().set_auto_apply_on_startup(alone).run();
 }
 
-/// Looks for a newer version now and then, and downloads it for the next start. Does nothing outside a Velopack install.
+/// Looks for a newer version now and then, and downloads it for the next start. Disabled in this fork by default
+/// (set `INALTERM_AUTO_UPDATE=1` to re-enable).
 pub fn check_in_background() {
+    if std::env::var_os("INALTERM_AUTO_UPDATE").is_none() {
+        return;
+    }
     std::thread::Builder::new()
         .name("updates".into())
         .spawn(|| {

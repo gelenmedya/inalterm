@@ -13,7 +13,9 @@ mod keys;
 mod palette;
 mod settings_page;
 mod shells;
+mod sound;
 mod state;
+mod taskbar;
 mod update;
 
 use std::sync::OnceLock;
@@ -59,7 +61,7 @@ fn main() {
     }
     // Velopack's install hooks, and a downloaded update applied before anything opens (see update.rs)
     update::startup();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,gpui::text_system=error")).init();
     let args = args::parse(std::env::args().skip(1));
     let theme_arg = args.theme.as_deref().map(ThemePref::from_setting);
     // rustyfiles' and inalterm's settings, the theme folder and the accent: small files read once before the window
@@ -87,6 +89,7 @@ fn main() {
         shells::init(cx);
         keys::bind_keys(cx);
         palette::bind_keys(cx);
+        cx.observe_global::<inal_ui::Settings>(|cx| keys::apply_keybindings(cx)).detach();
         cx.on_action(|_: &keys::Quit, cx| cx.quit());
 
         let mut updates = look::watch::watch(theme_arg, first.clone());
