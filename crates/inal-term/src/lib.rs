@@ -37,7 +37,7 @@ mod vt_tests;
 use std::path::PathBuf;
 
 pub use osc::{ProgressState, ShellMark};
-pub use shells::{ShellProfile, detect_shells, pick_shell};
+pub use shells::{ShellProfile, detect_shells, install_wsl_integration, pick_shell};
 pub use view::TerminalView;
 pub use clip::paste_dir;
 
@@ -129,6 +129,8 @@ pub enum TerminalEvent {
     OpenPath(PathBuf),
     /// Right-click in the terminal when `Settings::right_click_menu` is enabled (window coordinates).
     ContextMenu(gpui_kit::Point<gpui_kit::Pixels>),
+    /// A new shell prompt started (OSC 133;A).
+    Prompt,
 }
 
 /// What a terminal's tab shows about the program in it.

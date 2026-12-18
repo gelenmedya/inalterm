@@ -199,4 +199,8 @@ pub static TR: &[(&str, &str)] = &[
     ("Off copies selection or pastes directly", "Kapalıyken seçimi kopyalar veya doğrudan yapıştırır"),
     ("Confirm closing busy tabs", "Meşgul sekmeleri kapatırken onayla"),
     ("Ask before closing a tab with a running program or agent", "Çalışan bir program veya ajan varken kapatmadan önce sor"),
+    ("Install WSL shell integration", "WSL kabuk entegrasyonunu kur"),
+    ("WSL shell integration", "WSL kabuk entegrasyonu"),
+    ("Adds OSC 7 folder tracking & OSC 133 prompt marks to zsh/bash", "zsh/bash için OSC 7 klasör takibi ve OSC 133 komut işaretlerini kurar"),
+    ("Install for {distro}", "{distro} için kur"),
 ];

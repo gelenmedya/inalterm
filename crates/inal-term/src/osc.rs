@@ -49,6 +49,8 @@ pub enum ShellMark {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Found {
     Cwd(PathBuf),
+    /// A Unix path reported by OSC 7 / 1337 that does not map to a Windows drive (e.g. `/home/kali/ctf` in WSL).
+    LinuxCwd(String),
     Notify { title: String, body: String },
     /// OSC 9;4 progress report.
     Progress(ProgressState),
@@ -189,6 +191,8 @@ impl OscScanner {
         let Ok(text) = std::str::from_utf8(&self.buf) else { return };
         if let Some(path) = parse_cwd_osc(text) {
             found(Found::Cwd(path));
+        } else if let Some(linux) = parse_linux_cwd_osc(text) {
+            found(Found::LinuxCwd(linux));
         } else if let Some(prog) = parse_progress(text) {
             found(Found::Progress(prog));
         } else if let Some(rest) = text.strip_prefix("99;") {
@@ -296,6 +300,25 @@ pub fn parse_shell_mark(body: &str) -> Option<ShellMark> {
             Some(ShellMark::CommandEnd(code))
         }
         _ => None,
+    }
+}
+
+/// Extracts a raw Unix absolute path from OSC 7 or OSC 1337 when it is not a Windows drive or `/mnt/<drive>` path
+/// (used to track WSL Linux directories like `/home/kali/ctf` as `\\wsl.localhost\<distro>\...`).
+pub fn parse_linux_cwd_osc(body: &str) -> Option<String> {
+    let raw = if let Some(rest) = body.strip_prefix("7;") {
+        let rest = rest.strip_prefix("file://")?;
+        let slash = rest.find('/')?;
+        percent_decode(&rest[slash..])
+    } else if let Some(rest) = body.strip_prefix("1337;CurrentDir=") {
+        rest.trim().to_string()
+    } else {
+        return None;
+    };
+    if raw.starts_with('/') && normalize(&raw).is_none() {
+        Some(raw)
+    } else {
+        None
     }
 }
 
@@ -419,7 +442,7 @@ pub fn normalize(path: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, OscScanner, ProgressState, ShellMark, parse_cwd_osc, parse_progress, parse_shell_mark};
+    use super::{Found, OscScanner, ProgressState, ShellMark, parse_cwd_osc, parse_linux_cwd_osc, parse_progress, parse_shell_mark};
     use std::path::PathBuf;
 
     fn found(chunks: &[&[u8]]) -> Vec<Found> {
@@ -494,6 +517,8 @@ mod tests {
         assert_eq!(parse_cwd_osc("7;file:///C:/Users/x"), Some(PathBuf::from("C:\\Users\\x")));
         assert_eq!(parse_cwd_osc("7;file://pc/mnt/d/src"), Some(PathBuf::from("D:\\src")));
         assert_eq!(parse_cwd_osc("7;file://pc/home/me"), None);
+        assert_eq!(parse_linux_cwd_osc("7;file://kali/home/kali/ctf"), Some("/home/kali/ctf".into()));
+        assert_eq!(parse_linux_cwd_osc("7;file://pc/mnt/d/src"), None);
         assert_eq!(parse_cwd_osc("1337;CurrentDir=C:\\x"), Some(PathBuf::from("C:\\x")));
         assert_eq!(parse_cwd_osc("9;9;C:\\"), Some(PathBuf::from("C:\\")));
     }
