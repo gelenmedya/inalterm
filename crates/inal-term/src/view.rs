@@ -26,7 +26,7 @@ use crate::engine::{Engine, EngineEvent, GridSize, Launch};
 use crate::layout::{self, GridLayout};
 use crate::links::{self, Candidate};
 use crate::shells::{ShellProfile, launch_command, pick_shell};
-use crate::{Activity, SpawnOptions, TerminalEvent, actions, keys, mouse};
+use crate::{Activity, ShellMark, SpawnOptions, TerminalEvent, actions, keys, mouse};
 
 /// Space between the view's edge and the grid.
 pub(crate) const PAD_X: f32 = 12.0;
@@ -84,13 +84,28 @@ struct Drag {
 
 struct FindState {
     query: String,
+    case_sensitive: bool,
+    use_regex: bool,
+    regex_invalid: bool,
     regex: Option<RegexSearch>,
     current: Option<Match>,
+    /// Total matches in scrollback + screen (capped at 1000 for speed) and 1-based index of `current`.
+    total_matches: usize,
+    current_index: Option<usize>,
     /// The query matched nothing.
     missing: bool,
     generation: u64,
     /// Matches in the viewport, cached for (content generation, offset, query generation).
     visible: (u64, usize, u64, Vec<Match>),
+}
+
+/// A shell command block tracked via OSC 133;A/B/C/D, storing absolute line indices (`history_size + line`).
+#[derive(Clone, Debug)]
+struct CommandBlock {
+    prompt_abs: usize,
+    output_start_abs: Option<usize>,
+    output_end_abs: Option<usize>,
+    exit_code: Option<i32>,
 }
 
 pub struct TerminalView {
@@ -160,6 +175,12 @@ pub struct TerminalView {
     status_seen: Option<Instant>,
     /// A bell or notification not looked at yet.
     attention: Option<Instant>,
+    /// OSC 133 command blocks for prompt navigation and copying command output.
+    commands: Vec<CommandBlock>,
+    /// Exit code reported by the last OSC 133;D mark.
+    last_exit_code: Option<i32>,
+    /// Recently copied command block `(prompt_abs, when)` to briefly show a check mark.
+    copied_block: Option<(usize, Instant)>,
     find: Option<FindState>,
     find_gen: u64,
 
@@ -190,6 +211,10 @@ static TURKISH: &[(&str, &str)] = &[
     ("Paste", "Yapıştır"),
     ("Clear", "Temizle"),
     ("Select all", "Tümünü seç"),
+    ("Copy output", "Çıktıyı kopyala"),
+    ("Match case", "Büyük/küçük harf duyarlı"),
+    ("Use regex", "Regex kullan"),
+    ("Invalid regex", "Geçersiz regex"),
 ];
 
 impl TerminalView {
@@ -285,6 +310,9 @@ impl TerminalView {
             status: Default::default(),
             status_seen: None,
             attention: None,
+            commands: Vec::new(),
+            last_exit_code: None,
+            copied_block: None,
             find: None,
             find_gen: 0,
             _subs: subs,
@@ -350,6 +378,8 @@ impl TerminalView {
             term.selection = None;
             term.mode().contains(TermMode::ALT_SCREEN)
         };
+        self.commands.clear();
+        self.copied_block = None;
         if !alt && self.exited.is_none() {
             // the shell clears its own screen, so ConPTY's copy of it stays in step
             let id = self.shell.as_ref().map(|s| s.id.as_str()).unwrap_or("");
@@ -446,6 +476,123 @@ impl TerminalView {
         from_status.or(self.attention.map(|since| Activity::Attention { since }))
     }
 
+    /// Exit code of the last finished shell command (from OSC 133;D), if any.
+    pub fn last_exit_code(&self) -> Option<i32> {
+        self.last_exit_code
+    }
+
+    /// Jumps to the previous (`prev == true`) or next (`prev == false`) shell prompt recorded via OSC 133;A.
+    pub fn jump_prompt(&mut self, prev: bool, cx: &mut Context<Self>) {
+        let Some(engine) = &self.engine else { return };
+        let term = engine.term.lock();
+        let history = term.grid().history_size();
+        let cur_offset = term.grid().display_offset();
+        drop(term);
+        if self.commands.is_empty() {
+            return;
+        }
+        let top_abs = history.saturating_sub(cur_offset);
+        let target = if prev {
+            self.commands.iter().rev().find(|c| c.prompt_abs < top_abs).map(|c| c.prompt_abs)
+        } else {
+            self.commands.iter().find(|c| c.prompt_abs > top_abs).map(|c| c.prompt_abs)
+        };
+        if let Some(abs) = target {
+            let want_offset = history.saturating_sub(abs) as f32;
+            self.scroll_to(want_offset, cx);
+        } else if !prev {
+            self.scroll_to(0.0, cx);
+        }
+    }
+
+    /// Copies the output of the last completed shell command (between OSC 133;C and OSC 133;D) to the clipboard.
+    pub fn copy_last_output(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(prompt_abs) = self
+            .commands
+            .iter()
+            .rev()
+            .find(|c| c.output_start_abs.is_some() && c.output_end_abs.is_some())
+            .map(|c| c.prompt_abs)
+        else {
+            return false;
+        };
+        self.copy_block_output(prompt_abs, cx)
+    }
+
+    /// Copies the output of the command block identified by `prompt_abs` to the clipboard.
+    pub fn copy_block_output(&mut self, prompt_abs: usize, cx: &mut Context<Self>) -> bool {
+        let Some(engine) = &self.engine else { return false };
+        let Some(block) = self.commands.iter().rev().find(|c| c.prompt_abs == prompt_abs).cloned() else {
+            return false;
+        };
+        let (Some(start_abs), Some(end_abs)) = (block.output_start_abs, block.output_end_abs) else {
+            return false;
+        };
+        let term = engine.term.lock();
+        let grid = term.grid();
+        let history = grid.history_size() as i32;
+        let top = grid.topmost_line().0;
+        let bottom = grid.bottommost_line().0;
+        let start_line = (start_abs as i32 - history).clamp(top, bottom);
+        let end_line = (end_abs as i32 - history).clamp(top, bottom);
+        let text = extract_lines(grid, start_line, end_line);
+        drop(term);
+        let text = text.trim_end_matches('\n').to_string();
+        if text.is_empty() {
+            return false;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.copied_block = Some((prompt_abs, Instant::now()));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(1400)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.copied_block.is_some_and(|(p, t)| p == prompt_abs && t.elapsed() >= Duration::from_millis(1300)) {
+                    this.copied_block = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        true
+    }
+
+    /// Exports the entire scrollback and visible screen to a timestamped `.log` file and emits `TerminalEvent::Exported`.
+    pub fn export_scrollback(&mut self, cx: &mut Context<Self>) -> Option<PathBuf> {
+        let engine = self.engine.as_ref()?;
+        let term = engine.term.lock();
+        let grid = term.grid();
+        let text = extract_lines(grid, grid.topmost_line().0, grid.bottommost_line().0);
+        drop(term);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let name = format!("inalterm-{stamp}.log");
+        let dir = self
+            .cwd
+            .clone()
+            .filter(|p| p.is_dir())
+            .or_else(|| home_dir().map(|h| h.join("Desktop")).filter(|p| p.is_dir()))
+            .or_else(home_dir)
+            .unwrap_or_else(std::env::temp_dir);
+        let path = dir.join(&name);
+        let written = match std::fs::write(&path, text.as_bytes()) {
+            Ok(()) => path,
+            Err(_) => {
+                let fallback = home_dir()
+                    .map(|h| h.join("Desktop"))
+                    .filter(|p| p.is_dir())
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join(&name);
+                std::fs::write(&fallback, text.as_bytes()).ok()?;
+                fallback
+            }
+        };
+        cx.emit(TerminalEvent::Exported(written.clone()));
+        Some(written)
+    }
+
     /// Whether the program reporting its status is Claude Code (its OSC 7501 `app`, else the title it set).
     pub fn is_claude(&self) -> bool {
         let app = self.status.summary().and_then(|r| r.app.as_deref()).unwrap_or("");
@@ -490,6 +637,9 @@ impl TerminalView {
         let size = self.engine.as_ref().map(|e| e.size());
         self.engine = None;
         self._events = None;
+        self.commands.clear();
+        self.copied_block = None;
+        self.last_exit_code = None;
         self.exited = None;
         self.exit_reported = false;
         self.spawn_error = None;
@@ -519,8 +669,13 @@ impl TerminalView {
             .unwrap_or_default();
         self.find = Some(FindState {
             query: String::new(),
+            case_sensitive: false,
+            use_regex: false,
+            regex_invalid: false,
             regex: None,
             current: None,
+            total_matches: 0,
+            current_index: None,
             missing: false,
             generation: 0,
             visible: (0, 0, 0, Vec::new()),
@@ -638,11 +793,56 @@ impl TerminalView {
                 self.status_seen = None;
                 cx.emit(TerminalEvent::StatusChanged);
             }
-            EngineEvent::Prompt => {
-                if self.status.summary().is_some_and(|r| matches!(r.state, crate::status::State::Working | crate::status::State::Blocked)) {
-                    self.status.expire();
-                    cx.emit(TerminalEvent::StatusChanged);
+            EngineEvent::Shell { mark, abs_line, col } => match mark {
+                ShellMark::PromptStart => {
+                    if self.status.summary().is_some_and(|r| matches!(r.state, crate::status::State::Working | crate::status::State::Blocked)) {
+                        self.status.expire();
+                        cx.emit(TerminalEvent::StatusChanged);
+                    }
+                    self.commands.push(CommandBlock {
+                        prompt_abs: abs_line,
+                        output_start_abs: None,
+                        output_end_abs: None,
+                        exit_code: None,
+                    });
+                    if self.commands.len() > 200 {
+                        self.commands.remove(0);
+                    }
                 }
+                ShellMark::PromptEnd => {
+                    if let Some(last) = self.commands.last_mut() && last.output_start_abs.is_none() {
+                        last.output_start_abs = Some(abs_line.saturating_add(1));
+                    }
+                }
+                ShellMark::CommandStart => {
+                    if let Some(last) = self.commands.last_mut() {
+                        let start = if abs_line <= last.prompt_abs { last.prompt_abs.saturating_add(1) } else { abs_line };
+                        last.output_start_abs = Some(start);
+                    }
+                }
+                ShellMark::CommandEnd(code) => {
+                    if let Some(last) = self.commands.last_mut() {
+                        let start = last.output_start_abs.unwrap_or_else(|| last.prompt_abs.saturating_add(1));
+                        let end_opt = if col == 0 {
+                            abs_line.checked_sub(1)
+                        } else {
+                            Some(abs_line)
+                        };
+                        if let Some(end) = end_opt && end >= start {
+                            last.output_start_abs = Some(start);
+                            last.output_end_abs = Some(end);
+                        }
+                        last.exit_code = code;
+                    }
+                    self.last_exit_code = code;
+                    cx.emit(TerminalEvent::CommandFinished(code));
+                    cx.notify();
+                }
+            },
+            EngineEvent::ClearScreen => {
+                self.commands.clear();
+                self.copied_block = None;
+                cx.notify();
             }
             EngineEvent::Term(event) => match event {
                 Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange => self.content_gen += 1,
@@ -1793,14 +1993,56 @@ impl TerminalView {
     }
 
     fn set_find_query(&mut self, query: String, cx: &mut Context<Self>) {
+        if let Some(find) = &mut self.find {
+            find.query = query;
+        }
+        self.rebuild_find(cx);
+    }
+
+    fn toggle_find_case(&mut self, cx: &mut Context<Self>) {
+        if let Some(find) = &mut self.find {
+            find.case_sensitive = !find.case_sensitive;
+        }
+        self.rebuild_find(cx);
+    }
+
+    fn toggle_find_regex(&mut self, cx: &mut Context<Self>) {
+        if let Some(find) = &mut self.find {
+            find.use_regex = !find.use_regex;
+        }
+        self.rebuild_find(cx);
+    }
+
+    fn rebuild_find(&mut self, cx: &mut Context<Self>) {
         self.find_gen += 1;
         let generation = self.find_gen;
         let Some(find) = &mut self.find else { return };
-        find.query = query;
         find.generation = generation;
         find.current = None;
-        find.regex = if find.query.is_empty() { None } else { RegexSearch::new(&escape_regex(&find.query)).ok() };
-        find.missing = false;
+        find.total_matches = 0;
+        find.current_index = None;
+        find.regex_invalid = false;
+        if find.query.is_empty() {
+            find.regex = None;
+            find.missing = false;
+            cx.notify();
+            return;
+        }
+        let pattern = if find.use_regex { find.query.clone() } else { escape_regex(&find.query) };
+        let full = if find.case_sensitive { pattern } else { format!("(?i){pattern}") };
+        match RegexSearch::new(&full) {
+            Ok(re) => {
+                find.regex = Some(re);
+                find.missing = false;
+            }
+            Err(_) => {
+                find.regex = None;
+                find.regex_invalid = true;
+                find.missing = true;
+                cx.notify();
+                return;
+            }
+        }
         // search from the bottom up: the newest output first
         self.find_from_bottom(cx);
         cx.notify();
@@ -1816,6 +2058,7 @@ impl TerminalView {
         drop(term);
         find.missing = found.is_none();
         find.current = found;
+        self.recount_find_matches();
         self.reveal_match(cx);
     }
 
@@ -1842,8 +2085,57 @@ impl TerminalView {
         if found.is_some() {
             find.current = found;
         }
+        self.recount_find_matches();
         self.reveal_match(cx);
         cx.notify();
+    }
+
+    /// Counts matches across the grid (capped at 1000) and locates the 1-based index of `find.current`.
+    fn recount_find_matches(&mut self) {
+        const MAX_COUNT: usize = 1000;
+        let Some(engine) = &self.engine else { return };
+        let Some(find) = &mut self.find else { return };
+        let Some(regex) = &mut find.regex else {
+            find.total_matches = 0;
+            find.current_index = None;
+            return;
+        };
+        let term = engine.term.lock();
+        let grid = term.grid();
+        let start = GridPoint::new(grid.topmost_line(), Column(0));
+        let end = GridPoint::new(grid.bottommost_line(), grid.last_column());
+        let mut cursor = start;
+        let mut total = 0usize;
+        let mut current_idx = None;
+        let mut first_seen: Option<Match> = None;
+        while total < MAX_COUNT {
+            let Some(m) = term.search_next(regex, cursor, Direction::Right, Side::Left, None) else {
+                break;
+            };
+            if first_seen.as_ref() == Some(&m) {
+                break;
+            }
+            if first_seen.is_none() {
+                first_seen = Some(m.clone());
+            } else if *m.start() < cursor {
+                break;
+            }
+            total += 1;
+            if find.current.as_ref() == Some(&m) {
+                current_idx = Some(total);
+            }
+            if *m.end() >= end {
+                break;
+            }
+            let next = m.end().add(&*term, alacritty_terminal::index::Boundary::None, 1);
+            if next <= cursor {
+                break;
+            }
+            cursor = next;
+        }
+        drop(term);
+        find.total_matches = total;
+        find.current_index = current_idx;
     }
 
     /// Scrolls so the current match is on screen (centred when it was not).
@@ -1861,6 +2153,101 @@ impl TerminalView {
     }
 
     // ---- rendering helpers -----------------------------------------------------------------------------------------
+
+    /// Renders a small copy button on the right edge of each visible completed command block.
+    fn render_command_copy_buttons(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.commands.is_empty() || self.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        let g = self.geometry?;
+        let engine = self.engine.as_ref()?;
+        let term = engine.term.lock();
+        let grid = term.grid();
+        let history = grid.history_size() as i32;
+        let top_line = grid.topmost_line().0;
+        let bottom_line = grid.bottommost_line().0;
+        let cols = grid.columns();
+        let cell_h = f32::from(g.cell.height);
+        if cell_h <= 1.0 {
+            return None;
+        }
+        let origin_y = f32::from(g.origin.y) - f32::from(g.bounds.origin.y);
+        let p = *Theme::get(cx).palette();
+        let hover_abs: Option<usize> = self.last_mouse.and_then(|pos| {
+            let rel_y = f32::from(pos.y) - f32::from(g.origin.y);
+            if rel_y < 0.0 {
+                return None;
+            }
+            let row = (rel_y / cell_h).floor() as i32;
+            let line = row - g.display_offset as i32;
+            (history + line).try_into().ok()
+        });
+        let mut buttons = Vec::new();
+        for (idx, block) in self.commands.iter().enumerate() {
+            let (Some(start_abs), Some(end_abs)) = (block.output_start_abs, block.output_end_abs) else {
+                continue;
+            };
+            if end_abs < start_abs {
+                continue;
+            }
+            let g_start = (start_abs as i32 - history).clamp(top_line, bottom_line);
+            let g_end = (end_abs as i32 - history).clamp(top_line, bottom_line);
+            if g_end < g_start {
+                continue;
+            }
+            let Some(last_content_line) = (g_start..=g_end).rev().find(|&ln| {
+                let row_cells = &grid[Line(ln)];
+                (0..cols).any(|c| row_cells[Column(c)].c != ' ')
+            }) else {
+                continue;
+            };
+            let screen_row = last_content_line + g.display_offset as i32;
+            if screen_row < 0 || screen_row >= g.rows as i32 {
+                continue;
+            }
+            let y = origin_y + screen_row as f32 * cell_h + ((cell_h - 20.0) * 0.5).max(0.0);
+            let prompt_abs = block.prompt_abs;
+            let copied = self.copied_block.is_some_and(|(p_abs, _)| p_abs == prompt_abs);
+            let hovered_block = hover_abs.is_some_and(|h| h >= block.prompt_abs && h <= end_abs);
+            let ic = if copied { gpui_kit::assets::IconName::Check } else { inal_ui::icons::names::COPY };
+            let ic_col = if copied {
+                Hsla { h: 145.0 / 360.0, s: 0.55, l: 0.52, a: 1.0 }
+            } else if hovered_block {
+                p.text
+            } else {
+                p.text_secondary
+            };
+            buttons.push(
+                div()
+                    .id(("cmd-copy", idx))
+                    .occlude()
+                    .absolute()
+                    .right(px(14.0))
+                    .top(px(y))
+                    .size(px(22.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(Hsla { a: if hovered_block || copied { 0.88 } else { 0.45 }, ..p.card_bg })
+                    .border_1()
+                    .border_color(if copied { ic_col } else { p.border })
+                    .opacity(if hovered_block || copied { 1.0 } else { 0.35 })
+                    .cursor_pointer()
+                    .hover(move |s| s.opacity(1.0).bg(p.hover).border_color(p.accent))
+                    .tooltip(|window, cx| inal_ui::widgets::tooltip(t!("Copy output").into(), None, window, cx))
+                    .child(inal_ui::icons::icon(ic, px(12.0), ic_col))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.copy_block_output(prompt_abs, cx);
+                    })),
+            );
+        }
+        if buttons.is_empty() {
+            return None;
+        }
+        Some(div().absolute().inset_0().children(buttons).into_any_element())
+    }
 
     fn render_exit_overlay(&self, v: f32, cx: &App) -> AnyElement {
         let theme = Theme::get(cx);
@@ -1930,8 +2317,41 @@ impl TerminalView {
         let p = *theme.palette();
         let ui_font = theme.fonts.ui_family.clone();
         let mono = theme.fonts.mono(FontWeight::NORMAL, FontStyle::Normal);
-        let (query, missing) = self.find.as_ref().map(|f| (f.query.clone(), f.missing)).unwrap_or_default();
+        let (query, missing, case_sensitive, use_regex, regex_invalid, total, cur_idx) = self
+            .find
+            .as_ref()
+            .map(|f| (f.query.clone(), f.missing, f.case_sensitive, f.use_regex, f.regex_invalid, f.total_matches, f.current_index))
+            .unwrap_or_default();
         let empty = query.is_empty();
+        let status_text: Option<(String, Hsla)> = if empty {
+            None
+        } else if regex_invalid {
+            Some((t!("Invalid regex").to_string(), p.danger))
+        } else if missing || total == 0 {
+            Some((t!("No results").to_string(), p.danger))
+        } else {
+            let total_s = if total >= 1000 { "999+".to_string() } else { total.to_string() };
+            let cur_s = cur_idx.map(|i| i.to_string()).unwrap_or_else(|| "?".to_string());
+            Some((format!("{cur_s} / {total_s}"), p.text_tertiary))
+        };
+        let toggle_btn = |id: &'static str, text: &'static str, on: bool, tip: &'static str| {
+            div()
+                .id(id)
+                .h(px(22.0))
+                .px(px(6.0))
+                .rounded(px(5.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .bg(if on { Hsla { a: 0.2, ..p.accent } } else { Hsla::transparent_black() })
+                .text_color(if on { p.accent } else { p.text_tertiary })
+                .hover(move |s| s.bg(p.hover).text_color(if on { p.accent } else { p.text }))
+                .tooltip(move |window, cx| inal_ui::widgets::tooltip(tip.into(), None, window, cx))
+                .child(text)
+        };
         div()
             .absolute()
             .top(px(10.0 * v - 10.0 + 8.0))
@@ -1947,7 +2367,7 @@ impl TerminalView {
                     .pl_3()
                     .pr_1()
                     .py_1()
-                    .min_w(px(260.0))
+                    .min_w(px(310.0))
                     .rounded_lg()
                     .bg(p.card_bg)
                     .border_1()
@@ -1968,7 +2388,9 @@ impl TerminalView {
                             .when(!empty, |d| d.child(query.clone()))
                             .child(div().w(px(1.5)).h(px(14.0)).ml(px(1.0)).bg(p.accent)),
                     )
-                    .when(missing && !empty, |d| d.child(div().text_color(p.danger).px_1().child(t!("No results"))))
+                    .when_some(status_text, |d, (txt, col)| d.child(div().text_xs().text_color(col).px_1().child(txt)))
+                    .child(toggle_btn("find-case", "Aa", case_sensitive, t!("Match case")).on_click(cx.listener(|this, _, _, cx| this.toggle_find_case(cx))))
+                    .child(toggle_btn("find-regex", ".*", use_regex, t!("Use regex")).on_click(cx.listener(|this, _, _, cx| this.toggle_find_regex(cx))))
                     .child(
                         inal_ui::widgets::icon_button("find-prev", gpui_kit::assets::IconName::ChevronUp)
                             .tooltip(t!("Previous match"))
@@ -1999,6 +2421,52 @@ fn settings_cursor(s: &Settings) -> TermCursorStyle {
         _ => CursorShape::Beam,
     };
     TermCursorStyle { shape, blinking: s.cursor_blink }
+}
+
+/// Extracts clean UTF-8 text from grid rows `start..=end`, joining wrapped lines and trimming trailing spaces.
+fn extract_lines(grid: &alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell>, start: i32, end: i32) -> String {
+    if end < start {
+        return String::new();
+    }
+    let cols = grid.columns();
+    let mut out = String::new();
+    let mut current = String::new();
+    for line in start..=end {
+        let row = &grid[Line(line)];
+        let mut wrapped = false;
+        let mut row_text = String::new();
+        for col in 0..cols {
+            let cell = &row[Column(col)];
+            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                continue;
+            }
+            if col + 1 == cols && cell.flags.contains(Flags::WRAPLINE) {
+                wrapped = true;
+            }
+            row_text.push(cell.c);
+            if let Some(extra) = cell.zerowidth() {
+                for &z in extra {
+                    row_text.push(z);
+                }
+            }
+        }
+        if wrapped {
+            current.push_str(&row_text);
+        } else {
+            current.push_str(row_text.trim_end());
+            out.push_str(&current);
+            out.push('\n');
+            current.clear();
+        }
+    }
+    if !current.is_empty() {
+        out.push_str(current.trim_end());
+        out.push('\n');
+    }
+    while out.ends_with("\n\n") {
+        out.pop();
+    }
+    out
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -2162,8 +2630,17 @@ impl Render for TerminalView {
                 this.scroll_to(max, cx)
             }))
             .on_action(cx.listener(|this, _: &actions::ScrollToBottom, _, cx| this.scroll_to(0.0, cx)))
+            .on_action(cx.listener(|this, _: &actions::PrevPrompt, _, cx| this.jump_prompt(true, cx)))
+            .on_action(cx.listener(|this, _: &actions::NextPrompt, _, cx| this.jump_prompt(false, cx)))
+            .on_action(cx.listener(|this, _: &actions::CopyLastOutput, _, cx| {
+                this.copy_last_output(cx);
+            }))
+            .on_action(cx.listener(|this, _: &actions::ExportOutput, _, cx| {
+                this.export_scrollback(cx);
+            }))
             .on_action(cx.listener(|this, _: &actions::Restart, _, cx| this.restart(cx)))
             .child(TerminalElement::new(view, self.focus_handle.clone()))
+            .when_some(self.render_command_copy_buttons(cx), |d, el| d.child(el))
             .when(show_overlay, |d| d.child(self.render_exit_overlay(overlay_v, cx)))
             .when(find_v > 0.01 || self.find.is_some(), |d| d.child(self.render_find_bar(find_v, cx)))
     }

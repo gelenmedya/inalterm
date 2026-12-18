@@ -92,6 +92,10 @@ pub fn bind_keys(cx: &mut App) {
     // modes (gpui-kit's root moves the focus with them); ctrl-c interrupts (the root copies a UI selection with it);
     // ctrl-b backgrounds a command in Claude Code (ctrl-shift-b still toggles the file tree); f1 is a program's help.
     let t = Some(inal_term::KEY_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-shift-up", inal_term::actions::PrevPrompt, t),
+        KeyBinding::new("ctrl-shift-down", inal_term::actions::NextPrompt, t),
+    ]);
     cx.bind_keys(["ctrl-w", "tab", "shift-tab", "ctrl-c", "ctrl-b", "f1"].map(|k| KeyBinding::new(k, NoAction, t)));
 }
 
@@ -120,4 +124,6 @@ pub mod hints {
     pub const FIND: &str = "ctrl-shift-f";
     pub const COPY: &str = "ctrl-shift-c";
     pub const PASTE: &str = "ctrl-v";
+    pub const PREV_PROMPT: &str = "ctrl-shift-up";
+    pub const NEXT_PROMPT: &str = "ctrl-shift-down";
 }

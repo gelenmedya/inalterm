@@ -156,4 +156,13 @@ pub static TR: &[(&str, &str)] = &[
     ("Paste", "Yapıştır"),
     ("Select all", "Tümünü seç"),
     ("Quit", "Çık"),
+    ("Previous command", "Önceki komut"),
+    ("Next command", "Sonraki komut"),
+    ("Copy last command output", "Son komut çıktısını kopyala"),
+    ("Export terminal output", "Terminal çıktısını dışa aktar"),
+    ("Last command succeeded (exit code 0)", "Son komut başarılı oldu (çıkış kodu 0)"),
+    ("Last command exit code: 127 (command not found)", "Son komut çıkış kodu: 127 (komut bulunamadı)"),
+    ("Last command exit code: 126 (permission denied / not executable)", "Son komut çıkış kodu: 126 (izin yok / çalıştırılamaz)"),
+    ("Last command exit code: 130 (interrupted with Ctrl+C)", "Son komut çıkış kodu: 130 (Ctrl+C ile kesildi)"),
+    ("Last command exit code: {code}", "Son komut çıkış kodu: {code}"),
 ];

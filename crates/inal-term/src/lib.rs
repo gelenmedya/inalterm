@@ -36,6 +36,7 @@ mod vt_tests;
 
 use std::path::PathBuf;
 
+pub use osc::ShellMark;
 pub use shells::{ShellProfile, detect_shells, pick_shell};
 pub use view::TerminalView;
 pub use clip::paste_dir;
@@ -57,6 +58,14 @@ pub mod actions {
             SelectAll,
             ScrollToTop,
             ScrollToBottom,
+            /// Jumps to the previous shell prompt (OSC 133).
+            PrevPrompt,
+            /// Jumps to the next shell prompt (OSC 133).
+            NextPrompt,
+            /// Copies the output of the last shell command (OSC 133).
+            CopyLastOutput,
+            /// Exports the terminal scrollback to a log file.
+            ExportOutput,
             /// Starts the shell again.
             Restart,
         ]
@@ -110,6 +119,10 @@ pub enum TerminalEvent {
     Notify { title: String, body: String },
     /// The program's status (OSC 7501) changed: see `TerminalView::activity`.
     StatusChanged,
+    /// A shell command finished (OSC 133;D) with an optional exit code.
+    CommandFinished(Option<i32>),
+    /// Scrollback was exported to this log file path.
+    Exported(PathBuf),
     /// The user ctrl-clicked a path in the output.
     OpenPath(PathBuf),
 }

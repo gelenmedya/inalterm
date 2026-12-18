@@ -29,8 +29,10 @@ pub enum EngineEvent {
     Notify { title: String, body: String },
     /// OSC 7501 program status report.
     Status(crate::status::Report),
-    /// OSC 133;A: a prompt started (ends `working` and `blocked` status records).
-    Prompt,
+    /// OSC 133;A/B/C/D semantic prompt mark with the cursor's `(abs_line, col)` at that point.
+    Shell { mark: crate::osc::ShellMark, abs_line: usize, col: usize },
+    /// CSI 2 J or CSI 3 J cleared the screen.
+    ClearScreen,
 }
 
 /// What the view and the PTY reader share.
@@ -597,7 +599,8 @@ mod win {
         let mut raw_log = std::env::var_os("INALTERM_PTY_LOG")
             .and_then(|p| std::fs::OpenOptions::new().append(true).create(true).open(p).ok());
 
-        let found = |found: Found, quiet: bool| match found {
+        let mut shell_marks: Vec<(usize, crate::osc::ShellMark)> = Vec::new();
+        let found = |found: Found, offset: usize, quiet: bool, marks: &mut Vec<(usize, crate::osc::ShellMark)>| match found {
             Found::Cwd(path) => {
                 let _ = tx.unbounded_send(EngineEvent::Cwd(path));
             }
@@ -609,8 +612,11 @@ mod win {
             Found::Status(r) => {
                 let _ = tx.unbounded_send(EngineEvent::Status(r));
             }
-            Found::Prompt => {
-                let _ = tx.unbounded_send(EngineEvent::Prompt);
+            Found::Shell(mark) => {
+                marks.push((offset, mark));
+            }
+            Found::ClearScreen => {
+                let _ = tx.unbounded_send(EngineEvent::ClearScreen);
             }
             Found::Win32Input(on) => shared.win32_input.store(on, Ordering::Relaxed),
             // answered before the parser's replies of this chunk: a program sends these before its DA1
@@ -626,11 +632,33 @@ mod win {
             }
         };
 
+        let advance_with_marks = |parser: &mut Processor, t: &mut Term<Listener>, data: &[u8], marks: &mut Vec<(usize, crate::osc::ShellMark)>| {
+            if marks.is_empty() {
+                parser.advance(t, data);
+                return;
+            }
+            let mut prev = 0usize;
+            for (end_idx, mark) in marks.drain(..) {
+                let end = (end_idx + 1).min(data.len());
+                if end > prev {
+                    parser.advance(t, &data[prev..end]);
+                    prev = end;
+                }
+                let grid = t.grid();
+                let abs_line = (grid.history_size() as i32 + grid.cursor.point.line.0).max(0) as usize;
+                let col = grid.cursor.point.column.0;
+                let _ = tx.unbounded_send(EngineEvent::Shell { mark, abs_line, col });
+            }
+            if prev < data.len() {
+                parser.advance(t, &data[prev..]);
+            }
+        };
+
         if let Some(replay) = replay {
             shared.replaying.store(true, Ordering::Relaxed);
-            scanner.feed(&replay, |f| found(f, true));
+            scanner.feed_with_offset(&replay, |f, off| found(f, off, true, &mut shell_marks));
             let mut t = term.lock();
-            parser.advance(&mut *t, &replay);
+            advance_with_marks(&mut parser, &mut t, &replay, &mut shell_marks);
             if parser.sync_bytes_count() > 0 {
                 parser.stop_sync(&mut *t);
             }
@@ -654,12 +682,12 @@ mod win {
                     if let Some(f) = &mut raw_log {
                         let _ = std::io::Write::write_all(f, &chunk);
                     }
-                    scanner.feed(&chunk, |f| found(f, false));
+                    scanner.feed_with_offset(&chunk, |f, off| found(f, off, false, &mut shell_marks));
                     let held_before = parser.sync_bytes_count();
                     let asked = Instant::now();
                     let mut t = term.lock();
                     let got = Instant::now();
-                    parser.advance(&mut *t, &chunk);
+                    advance_with_marks(&mut parser, &mut t, &chunk, &mut shell_marks);
                     send_replies(&t, &shared, &write);
                     drop(t);
                     let held = parser.sync_bytes_count();

@@ -488,6 +488,10 @@ impl Workspace {
                 cx.notify();
             }
             TerminalEvent::OpenPath(p) => self.open_file(p, cx),
+            TerminalEvent::CommandFinished(_) => cx.notify(),
+            TerminalEvent::Exported(path) => {
+                self.open_file(&path, cx);
+            }
         }
     }
 
@@ -1082,6 +1086,7 @@ impl Workspace {
         let shell_name: SharedString = shell.map(|s| s.name.clone()).unwrap_or_else(|| t!("Terminal").to_string()).into();
         let cwd: SharedString = t.and_then(|t| t.cwd()).map(|p| p.display().to_string()).unwrap_or_default().into();
         let grid: Option<SharedString> = t.and_then(|t| t.grid_size()).map(|(c, r)| format!("{c}×{r}").into());
+        let exit_code: Option<i32> = t.and_then(|t| t.last_exit_code());
         let exited = t.is_some_and(|t| t.exited().is_some());
         let theme_name: SharedString = {
             let n = inal_zed::applied_theme(cx);
@@ -1134,6 +1139,28 @@ impl Workspace {
                     .flex_none()
                     .items_center()
                     .gap(px(8.))
+                    .when_some(exit_code, |d, code| {
+                        let ok = code == 0;
+                        let col = if ok { Hsla { h: 145.0 / 360.0, s: 0.55, l: 0.52, a: 1.0 } } else { p.danger };
+                        let txt = if ok { "✓ 0".to_string() } else { format!("✗ {code}") };
+                        let tip = match code {
+                            0 => t!("Last command succeeded (exit code 0)").to_string(),
+                            127 => t!("Last command exit code: 127 (command not found)").to_string(),
+                            126 => t!("Last command exit code: 126 (permission denied / not executable)").to_string(),
+                            130 => t!("Last command exit code: 130 (interrupted with Ctrl+C)").to_string(),
+                            _ => inal_ui::i18n::fill(t!("Last command exit code: {code}"), &[("code", &code.to_string())]),
+                        };
+                        d.child(
+                            div()
+                                .id("status-exit-code")
+                                .px(px(5.))
+                                .rounded(px(4.))
+                                .bg(Hsla { a: 0.14, ..col })
+                                .text_color(col)
+                                .tooltip(move |window, cx| inal_ui::widgets::tooltip(tip.clone().into(), None, window, cx))
+                                .child(txt),
+                        )
+                    })
                     .when_some(crate::update::pending_version(), |d, v| {
                         d.child(
                             div()
@@ -1382,6 +1409,10 @@ fn command_rows(cx: &App) -> Vec<Row> {
         Row::new(t!("Clear terminal"), IconName::Eraser, a(Box::new(term::Clear))).keywords("cls clear scrollback"),
         Row::new(t!("Scroll to top"), IconName::ArrowUpToLine, a(Box::new(term::ScrollToTop))),
         Row::new(t!("Scroll to bottom"), IconName::ArrowDownToLine, a(Box::new(term::ScrollToBottom))),
+        Row::new(t!("Previous command"), IconName::ArrowUp, a(Box::new(term::PrevPrompt))).keys(hints::PREV_PROMPT).keywords("prompt osc 133 jump"),
+        Row::new(t!("Next command"), IconName::ArrowDown, a(Box::new(term::NextPrompt))).keys(hints::NEXT_PROMPT).keywords("prompt osc 133 jump"),
+        Row::new(t!("Copy last command output"), names::COPY, a(Box::new(term::CopyLastOutput))).keywords("osc 133 output"),
+        Row::new(t!("Export terminal output"), IconName::File, a(Box::new(term::ExportOutput))).keywords("save log scrollback"),
         Row::new(t!("Restart shell"), IconName::RotateCcw, a(Box::new(term::Restart))).keywords("restart respawn"),
         Row::new(t!("Restart inalterm"), IconName::RefreshCw, a(Box::new(keys::Restart))).keywords("restart inalterm relaunch reload keep running programs sessions"),
         Row::new(t!("Quit"), IconName::Power, a(Box::new(keys::Quit))).keywords("exit close app"),
