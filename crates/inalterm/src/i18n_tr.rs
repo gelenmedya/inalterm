@@ -178,4 +178,13 @@ pub static TR: &[(&str, &str)] = &[
     ("BEL and OSC 9 / 777 / 99 notifications", "BEL ve OSC 9 / 777 / 99 bildirimleri"),
     ("Only in background", "Sadece arka planda"),
     ("Mute when the tab and window are active", "Sekme ve pencere aktifken sessize al"),
+    ("Previous command", "Önceki komut"),
+    ("Next command", "Sonraki komut"),
+    ("Copy last command output", "Son komut çıktısını kopyala"),
+    ("Export terminal output", "Terminal çıktısını dışa aktar"),
+    ("Last command succeeded (exit code 0)", "Son komut başarılı oldu (çıkış kodu 0)"),
+    ("Last command exit code: 127 (command not found)", "Son komut çıkış kodu: 127 (komut bulunamadı)"),
+    ("Last command exit code: 126 (permission denied / not executable)", "Son komut çıkış kodu: 126 (izin yok / çalıştırılamaz)"),
+    ("Last command exit code: 130 (interrupted with Ctrl+C)", "Son komut çıkış kodu: 130 (Ctrl+C ile kesildi)"),
+    ("Last command exit code: {code}", "Son komut çıkış kodu: {code}"),
 ];

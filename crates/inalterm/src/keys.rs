@@ -136,6 +136,10 @@ pub const SPECS: &[BindingSpec] = &[
     spec!("paste", "Paste", "ctrl-shift-v", [], inal_term::KEY_CONTEXT, inal_term::actions::Paste),
     spec!("clear", "Clear terminal", "", [], inal_term::KEY_CONTEXT, inal_term::actions::Clear),
     spec!("select_all", "Select all", "", [], inal_term::KEY_CONTEXT, inal_term::actions::SelectAll),
+    spec!("prev_prompt", "Previous command", "ctrl-shift-up", [], inal_term::KEY_CONTEXT, inal_term::actions::PrevPrompt),
+    spec!("next_prompt", "Next command", "ctrl-shift-down", [], inal_term::KEY_CONTEXT, inal_term::actions::NextPrompt),
+    spec!("copy_last_output", "Copy last command output", "", [], inal_term::KEY_CONTEXT, inal_term::actions::CopyLastOutput),
+    spec!("export_output", "Export terminal output", "", [], inal_term::KEY_CONTEXT, inal_term::actions::ExportOutput),
     spec!("restart", "Restart shell", "", [], inal_term::KEY_CONTEXT, inal_term::actions::Restart),
 ];
 

@@ -215,7 +215,7 @@ pub(crate) fn launch_command(profile: &ShellProfile, cwd: Option<&std::path::Pat
         }
     } else if id == "git-bash" {
         env.push(("CHERE_INVOKING".into(), "1".into()));
-        let hook = r#"printf '\033]7;file://localhost%s\033\\' "$PWD""#;
+        let hook = r#"__it_ec=$?; printf '\033]133;D;%d\033\\\033]7;file://localhost%s\033\\\033]133;A\033\\' "$__it_ec" "$PWD""#;
         let joined = match std::env::var("PROMPT_COMMAND") {
             Ok(user) if !user.trim().is_empty() => format!("{hook}; {user}"),
             _ => hook.to_string(),
@@ -229,14 +229,21 @@ pub(crate) fn launch_command(profile: &ShellProfile, cwd: Option<&std::path::Pat
     (program, args, env)
 }
 
-/// Wraps the prompt so it reports the folder (OSC 9;9) when it is a file-system folder. `[char]27` rather than "`e"
+/// Wraps the prompt so it reports the folder (OSC 9;9) and OSC 133 prompt/exit marks. `[char]27` rather than "`e"
 /// so Windows PowerShell 5.1 runs it too.
 const PS_HOOK: &str = r#"$global:__inalterm_prompt = $function:prompt
+$global:__inalterm_first = $true
 function global:prompt {
-    $l = $executionContext.SessionState.Path.CurrentLocation
+    $ok = $?
+    $ec = if ($ok) { 0 } elseif ($null -ne $global:LASTEXITCODE -and $global:LASTEXITCODE -ne 0) { $global:LASTEXITCODE } else { 1 }
+    $e = [char]27
     $o = ''
-    if ($l.Provider.Name -eq 'FileSystem') { $o = "$([char]27)]9;9;`"$($l.ProviderPath)`"$([char]27)\" }
-    $o + (& $global:__inalterm_prompt)
+    if (-not $global:__inalterm_first) { $o += "$e]133;D;$ec$e\" }
+    $global:__inalterm_first = $false
+    $l = $executionContext.SessionState.Path.CurrentLocation
+    if ($l.Provider.Name -eq 'FileSystem') { $o += "$e]9;9;`"$($l.ProviderPath)`"$e\" }
+    $o += "$e]133;A$e\"
+    $o + (& $global:__inalterm_prompt) + "$e]133;B$e\"
 }"#;
 
 /// PowerShell's `-EncodedCommand`: base64 of the UTF-16LE text. No quoting to get wrong.
