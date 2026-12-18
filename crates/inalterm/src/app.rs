@@ -21,7 +21,7 @@ use inal_zed::{ExtensionsPage, IconTheme, ZedStore};
 
 use crate::glass::{Glass, Poll};
 use crate::items::{PageItem, Saved, TermHost, TerminalItem, parse_key, typed_paths};
-use crate::keys::{self, hints};
+use crate::keys;
 use crate::palette::{Cmd, Mode, Palette, PaletteEvent, Row};
 use crate::settings_page::{SettingsEvent, SettingsPage};
 use crate::shells;
@@ -892,7 +892,12 @@ impl Workspace {
                     .child(icon(names::NEW_TERMINAL, px(14.), p.text))
                     .when(bar_w >= 760., |d| d.child(div().text_xs().text_color(p.text_secondary).child(default_name.clone())))
                     .tooltip(move |window, cx| {
-                        inal_ui::widgets::tooltip(format!("{} · {}", t!("New tab"), default_name).into(), Some(hints::NEW_TAB.into()), window, cx)
+                        inal_ui::widgets::tooltip(
+                            format!("{} · {}", t!("New tab"), default_name).into(),
+                            keys::hint_for("new_tab", cx).map(SharedString::from),
+                            window,
+                            cx,
+                        )
                     })
                     .on_click(cx.listener(|this, _, window, cx| this.open_terminal(None, None, window, cx))),
             )
@@ -962,7 +967,7 @@ impl Workspace {
                                 .tooltip(|window, cx| {
                                     inal_ui::widgets::tooltip(
                                         t!("Show or hide the file tree").into(),
-                                        Some(hints::TOGGLE_SIDEBAR.into()),
+                                        keys::hint_for("toggle_sidebar", cx).map(SharedString::from),
                                         window,
                                         cx,
                                     )
@@ -995,25 +1000,25 @@ impl Workspace {
                         .when(bar_w >= 440., |d| d.child(
                             icon_button("split-right", names::SPLIT_RIGHT)
                                 .tooltip(t!("Split right"))
-                                .keys(hints::SPLIT_RIGHT)
+                                .maybe_keys(keys::hint_for("split_right", cx))
                                 .on_click(cx.listener(|this, _, window, cx| this.split(SplitDirection::Right, window, cx))),
                         ))
                         .when(bar_w >= 440., |d| d.child(
                             icon_button("split-down", names::SPLIT_DOWN)
                                 .tooltip(t!("Split down"))
-                                .keys(hints::SPLIT_DOWN)
+                                .maybe_keys(keys::hint_for("split_down", cx))
                                 .on_click(cx.listener(|this, _, window, cx| this.split(SplitDirection::Down, window, cx))),
                         ))
                         .when(bar_w >= 360., |d| d.child(
                             icon_button("palette", names::PALETTE)
                                 .tooltip(t!("Command palette"))
-                                .keys(hints::PALETTE)
+                                .maybe_keys(keys::hint_for("command_palette", cx))
                                 .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(Mode::Commands, window, cx))),
                         ))
                         .child(
                             icon_button("settings", names::SETTINGS)
                                 .tooltip(t!("Settings"))
-                                .keys(hints::SETTINGS)
+                                .maybe_keys(keys::hint_for("open_settings", cx))
                                 .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
                         ),
                 ),
@@ -1336,8 +1341,9 @@ fn home() -> PathBuf {
 fn command_rows(cx: &App) -> Vec<Row> {
     use inal_term::actions as term;
     let a = |a: Box<dyn Action>| Cmd::Action(a);
+    let hk = |id: &str| keys::hint_for(id, cx);
     let mut rows = vec![
-        Row::new(t!("New tab"), names::NEW_TERMINAL, a(Box::new(keys::NewTab))).keys(hints::NEW_TAB).keywords("new terminal tab"),
+        Row::new(t!("New tab"), names::NEW_TERMINAL, a(Box::new(keys::NewTab))).maybe_keys(hk("new_tab")).keywords("new terminal tab"),
         Row::new(t!("New tab with…"), IconName::SquareTerminal, Cmd::Open(Mode::Shells)).keywords("shell profile powershell cmd bash wsl"),
     ];
     for s in shells::list(cx) {
@@ -1347,42 +1353,42 @@ fn command_rows(cx: &App) -> Vec<Row> {
         );
     }
     rows.extend([
-        Row::new(t!("New window"), IconName::AppWindow, a(Box::new(keys::NewWindow))).keys(hints::NEW_WINDOW),
-        Row::new(t!("New window as administrator"), IconName::AppWindow, a(Box::new(keys::NewAdminWindow))).keywords("admin administrator elevated runas sudo yönetici"),
-        Row::new(t!("Split right"), names::SPLIT_RIGHT, a(Box::new(keys::SplitRight))).keys(hints::SPLIT_RIGHT).keywords("split pane vertical"),
-        Row::new(t!("Split down"), names::SPLIT_DOWN, a(Box::new(keys::SplitDown))).keys(hints::SPLIT_DOWN).keywords("split pane horizontal"),
-        Row::new(t!("Split left"), names::SPLIT_RIGHT, a(Box::new(keys::SplitLeft))).keywords("split pane"),
-        Row::new(t!("Split up"), names::SPLIT_DOWN, a(Box::new(keys::SplitUp))).keywords("split pane"),
-        Row::new(t!("Close tab"), names::CLOSE, a(Box::new(keys::ClosePane))).keys(hints::CLOSE).keywords("close tab"),
-        Row::new(t!("Rename tab…"), IconName::PencilLine, a(Box::new(keys::RenameTab))).keywords("rename tab name title label"),
-        Row::new(t!("Close pane"), names::CLOSE, a(Box::new(keys::CloseSplit))).keywords("close pane split"),
-        Row::new(t!("Focus pane on the left"), IconName::ArrowLeft, a(Box::new(keys::FocusLeft))).keys(hints::FOCUS_LEFT),
-        Row::new(t!("Focus pane on the right"), IconName::ArrowRight, a(Box::new(keys::FocusRight))).keys(hints::FOCUS_RIGHT),
-        Row::new(t!("Focus pane above"), IconName::ArrowUp, a(Box::new(keys::FocusUp))).keys(hints::FOCUS_UP),
-        Row::new(t!("Focus pane below"), IconName::ArrowDown, a(Box::new(keys::FocusDown))).keys(hints::FOCUS_DOWN),
-        Row::new(t!("Next tab"), IconName::ChevronRight, a(Box::new(keys::NextTab))).keys(hints::NEXT_TAB),
-        Row::new(t!("Previous tab"), IconName::ChevronLeft, a(Box::new(keys::PrevTab))).keys(hints::PREV_TAB),
-        Row::new(t!("Move tab left"), IconName::ChevronsLeft, a(Box::new(keys::MoveTabLeft))),
-        Row::new(t!("Move tab right"), IconName::ChevronsRight, a(Box::new(keys::MoveTabRight))),
-        Row::new(t!("Maximize pane"), IconName::Maximize2, a(Box::new(keys::ToggleZoom))).keys(hints::ZOOM).keywords("zoom maximize restore"),
-        Row::new(t!("Even out panes"), IconName::Columns2, a(Box::new(keys::Equalize))).keywords("equalize balance sizes"),
-        Row::new(t!("Toggle file tree"), names::SIDEBAR, a(Box::new(keys::ToggleSidebar))).keys(hints::TOGGLE_SIDEBAR).keywords("sidebar explorer"),
-        Row::new(t!("Focus file tree"), IconName::FolderTree, a(Box::new(keys::FocusFileTree))).keys(hints::FILE_TREE).keywords("explorer sidebar"),
-        Row::new(t!("Select theme…"), names::THEME, Cmd::Open(Mode::Themes)).keywords("color theme colour scheme zed"),
+        Row::new(t!("New window"), IconName::AppWindow, a(Box::new(keys::NewWindow))).maybe_keys(hk("new_window")),
+        Row::new(t!("New window as administrator"), IconName::AppWindow, a(Box::new(keys::NewAdminWindow))).maybe_keys(hk("new_admin_window")).keywords("admin administrator elevated runas sudo yönetici"),
+        Row::new(t!("Split right"), names::SPLIT_RIGHT, a(Box::new(keys::SplitRight))).maybe_keys(hk("split_right")).keywords("split pane vertical"),
+        Row::new(t!("Split down"), names::SPLIT_DOWN, a(Box::new(keys::SplitDown))).maybe_keys(hk("split_down")).keywords("split pane horizontal"),
+        Row::new(t!("Split left"), names::SPLIT_RIGHT, a(Box::new(keys::SplitLeft))).maybe_keys(hk("split_left")).keywords("split pane"),
+        Row::new(t!("Split up"), names::SPLIT_DOWN, a(Box::new(keys::SplitUp))).maybe_keys(hk("split_up")).keywords("split pane"),
+        Row::new(t!("Close tab"), names::CLOSE, a(Box::new(keys::ClosePane))).maybe_keys(hk("close_tab")).keywords("close tab"),
+        Row::new(t!("Rename tab…"), IconName::PencilLine, a(Box::new(keys::RenameTab))).maybe_keys(hk("rename_tab")).keywords("rename tab name title label"),
+        Row::new(t!("Close pane"), names::CLOSE, a(Box::new(keys::CloseSplit))).maybe_keys(hk("close_pane")).keywords("close pane split"),
+        Row::new(t!("Focus pane on the left"), IconName::ArrowLeft, a(Box::new(keys::FocusLeft))).maybe_keys(hk("focus_left")),
+        Row::new(t!("Focus pane on the right"), IconName::ArrowRight, a(Box::new(keys::FocusRight))).maybe_keys(hk("focus_right")),
+        Row::new(t!("Focus pane above"), IconName::ArrowUp, a(Box::new(keys::FocusUp))).maybe_keys(hk("focus_up")),
+        Row::new(t!("Focus pane below"), IconName::ArrowDown, a(Box::new(keys::FocusDown))).maybe_keys(hk("focus_down")),
+        Row::new(t!("Next tab"), IconName::ChevronRight, a(Box::new(keys::NextTab))).maybe_keys(hk("next_tab")),
+        Row::new(t!("Previous tab"), IconName::ChevronLeft, a(Box::new(keys::PrevTab))).maybe_keys(hk("prev_tab")),
+        Row::new(t!("Move tab left"), IconName::ChevronsLeft, a(Box::new(keys::MoveTabLeft))).maybe_keys(hk("move_tab_left")),
+        Row::new(t!("Move tab right"), IconName::ChevronsRight, a(Box::new(keys::MoveTabRight))).maybe_keys(hk("move_tab_right")),
+        Row::new(t!("Maximize pane"), IconName::Maximize2, a(Box::new(keys::ToggleZoom))).maybe_keys(hk("toggle_zoom")).keywords("zoom maximize restore"),
+        Row::new(t!("Even out panes"), IconName::Columns2, a(Box::new(keys::Equalize))).maybe_keys(hk("equalize")).keywords("equalize balance sizes"),
+        Row::new(t!("Toggle file tree"), names::SIDEBAR, a(Box::new(keys::ToggleSidebar))).maybe_keys(hk("toggle_sidebar")).keywords("sidebar explorer"),
+        Row::new(t!("Focus file tree"), IconName::FolderTree, a(Box::new(keys::FocusFileTree))).maybe_keys(hk("focus_file_tree")).keywords("explorer sidebar"),
+        Row::new(t!("Select theme…"), names::THEME, Cmd::Open(Mode::Themes)).maybe_keys(hk("select_theme")).keywords("color theme colour scheme zed"),
         Row::new(t!("Select icon theme…"), IconName::FolderTree, Cmd::Open(Mode::IconThemes)).keywords("file icons zed"),
-        Row::new(t!("Extensions"), names::EXTENSIONS, a(Box::new(keys::OpenExtensions))).keys(hints::EXTENSIONS).keywords("zed themes install"),
-        Row::new(t!("Settings"), names::SETTINGS, a(Box::new(keys::OpenSettings))).keys(hints::SETTINGS).keywords("preferences options"),
-        Row::new(t!("Bigger font"), IconName::Plus, a(Box::new(keys::ZoomIn))).keys(hints::FONT_BIGGER).keywords("font size zoom in increase"),
-        Row::new(t!("Smaller font"), IconName::Minus, a(Box::new(keys::ZoomOut))).keys(hints::FONT_SMALLER).keywords("font size zoom out decrease"),
-        Row::new(t!("Reset font size"), IconName::RotateCcw, a(Box::new(keys::ZoomReset))).keys(hints::FONT_RESET).keywords("font size zoom"),
-        Row::new(t!("Find in terminal"), names::SEARCH, a(Box::new(term::Find))).keys(hints::FIND).keywords("search"),
-        Row::new(t!("Copy"), names::COPY, a(Box::new(term::Copy))).keys(hints::COPY),
-        Row::new(t!("Paste"), names::PASTE, a(Box::new(term::Paste))).keys(hints::PASTE),
-        Row::new(t!("Select all"), IconName::TextCursorInput, a(Box::new(term::SelectAll))),
-        Row::new(t!("Clear terminal"), IconName::Eraser, a(Box::new(term::Clear))).keywords("cls clear scrollback"),
+        Row::new(t!("Extensions"), names::EXTENSIONS, a(Box::new(keys::OpenExtensions))).maybe_keys(hk("open_extensions")).keywords("zed themes install"),
+        Row::new(t!("Settings"), names::SETTINGS, a(Box::new(keys::OpenSettings))).maybe_keys(hk("open_settings")).keywords("preferences options"),
+        Row::new(t!("Bigger font"), IconName::Plus, a(Box::new(keys::ZoomIn))).maybe_keys(hk("zoom_in")).keywords("font size zoom in increase"),
+        Row::new(t!("Smaller font"), IconName::Minus, a(Box::new(keys::ZoomOut))).maybe_keys(hk("zoom_out")).keywords("font size zoom out decrease"),
+        Row::new(t!("Reset font size"), IconName::RotateCcw, a(Box::new(keys::ZoomReset))).maybe_keys(hk("zoom_reset")).keywords("font size zoom"),
+        Row::new(t!("Find in terminal"), names::SEARCH, a(Box::new(term::Find))).maybe_keys(hk("find")).keywords("search"),
+        Row::new(t!("Copy"), names::COPY, a(Box::new(term::Copy))).maybe_keys(hk("copy")),
+        Row::new(t!("Paste"), names::PASTE, a(Box::new(term::Paste))).maybe_keys(hk("paste")),
+        Row::new(t!("Select all"), IconName::TextCursorInput, a(Box::new(term::SelectAll))).maybe_keys(hk("select_all")),
+        Row::new(t!("Clear terminal"), IconName::Eraser, a(Box::new(term::Clear))).maybe_keys(hk("clear")).keywords("cls clear scrollback"),
         Row::new(t!("Scroll to top"), IconName::ArrowUpToLine, a(Box::new(term::ScrollToTop))),
         Row::new(t!("Scroll to bottom"), IconName::ArrowDownToLine, a(Box::new(term::ScrollToBottom))),
-        Row::new(t!("Restart shell"), IconName::RotateCcw, a(Box::new(term::Restart))).keywords("restart respawn"),
+        Row::new(t!("Restart shell"), IconName::RotateCcw, a(Box::new(term::Restart))).maybe_keys(hk("restart")).keywords("restart respawn"),
         Row::new(t!("Restart inalterm"), IconName::RefreshCw, a(Box::new(keys::Restart))).keywords("restart inalterm relaunch reload keep running programs sessions"),
         Row::new(t!("Quit"), IconName::Power, a(Box::new(keys::Quit))).keywords("exit close app"),
     ]);

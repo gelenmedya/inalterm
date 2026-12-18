@@ -156,4 +156,10 @@ pub static TR: &[(&str, &str)] = &[
     ("Paste", "Yapıştır"),
     ("Select all", "Tümünü seç"),
     ("Quit", "Çık"),
+    ("Shortcuts", "Kısayollar"),
+    ("Unbound", "Atanmamış"),
+    ("Press keys… (Esc cancels, Backspace clears)", "Tuşlara basın… (Esc iptal, Backspace temizler)"),
+    ("Reset to default", "Varsayılana döndür"),
+    ("Reset all", "Tümünü sıfırla"),
+    ("Also used by \"{action}\"", "\"{action}\" tarafından da kullanılıyor"),
 ];

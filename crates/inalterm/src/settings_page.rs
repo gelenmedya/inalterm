@@ -23,7 +23,7 @@ use inal_ui::motion::{Clock, Motion, springs};
 use inal_ui::{Settings, TerminalColors, Theme, t};
 use inal_zed::{Draft, Role, Swatch, ThemeEntry};
 
-use crate::shells;
+use crate::{keys, shells};
 
 pub enum SettingsEvent {
     OpenExtensions,
@@ -78,6 +78,10 @@ pub struct SettingsPage {
     accent_input: Entity<InputState>,
     /// Texts to put in the fields at the next frame (setting one needs the window).
     pending: Vec<(Entity<InputState>, String)>,
+    /// The shortcut action id currently being recorded (waiting for a keypress).
+    recording: Option<&'static str>,
+    /// Conflict notice shown when the user assigns a key already used by another action.
+    shortcut_conflict: Option<SharedString>,
     _subs: Vec<Subscription>,
 }
 
@@ -172,6 +176,8 @@ impl SettingsPage {
             hex_input,
             accent_input,
             pending: Vec::new(),
+            recording: None,
+            shortcut_conflict: None,
             _subs: subs,
         }
     }
@@ -1014,6 +1020,195 @@ impl SettingsPage {
         row.child(self.field(&self.accent_input, 96., Some(mono), &p)).into_any_element()
     }
 
+    fn on_key_down(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.recording else { return };
+        let ks = &e.keystroke;
+        let m = ks.modifiers;
+        let plain = !m.control && !m.alt && !m.shift && !m.platform;
+        if plain && ks.key == "escape" {
+            self.recording = None;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if plain && matches!(ks.key.as_str(), "backspace" | "delete") {
+            Settings::update(cx, |s| {
+                s.keybindings.insert(id.into(), String::new());
+            });
+            self.recording = None;
+            self.shortcut_conflict = None;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        let Some(key) = keys::format_keystroke(ks) else {
+            cx.stop_propagation();
+            return;
+        };
+        let default_key = keys::SPECS.iter().find(|s| s.id == id).map(|s| s.default_key).unwrap_or("");
+        let conflict = keys::find_conflict(id, &key, Settings::get(cx)).map(|c| {
+            SharedString::from(inal_ui::i18n::fill(
+                t!("Also used by \"{action}\""),
+                &[("action", inal_ui::i18n::tr(c.label))],
+            ))
+        });
+        Settings::update(cx, |s| {
+            if key.eq_ignore_ascii_case(default_key) {
+                s.keybindings.remove(id);
+            } else {
+                s.keybindings.insert(id.into(), key.clone());
+            }
+        });
+        self.recording = None;
+        self.shortcut_conflict = conflict;
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn shortcuts_rows(&self, s: &Settings, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = Vec::with_capacity(keys::SPECS.len() + 2);
+        let any_custom = !s.keybindings.is_empty();
+        if self.shortcut_conflict.is_some() || any_custom {
+            rows.push(
+                div()
+                    .pb(px(10.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.danger)
+                            .when_some(self.shortcut_conflict.clone(), |d, msg| d.child(msg)),
+                    )
+                    .when(any_custom, |d| {
+                        d.child(
+                            div()
+                                .id("shortcuts-reset-all")
+                                .px(px(10.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .bg(p.tile_bg)
+                                .border_1()
+                                .border_color(p.divider)
+                                .text_xs()
+                                .text_color(p.text_secondary)
+                                .cursor_pointer()
+                                .hover(|st| st.bg(p.hover).text_color(p.text))
+                                .child(t!("Reset all"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.recording = None;
+                                    this.shortcut_conflict = None;
+                                    Settings::update(cx, |s| s.keybindings.clear());
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+        for (idx, spec) in keys::SPECS.iter().enumerate() {
+            let id = spec.id;
+            let is_rec = self.recording == Some(id);
+            let current = keys::effective_key(id, s);
+            let customized = keys::is_customized(id, s);
+            let row_conflict = current.as_deref().and_then(|k| keys::find_conflict(id, k, s)).map(|c| {
+                inal_ui::i18n::fill(
+                    t!("Also used by \"{action}\""),
+                    &[("action", inal_ui::i18n::tr(c.label))],
+                )
+            });
+            let key_pill: AnyElement = if is_rec {
+                div()
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .bg(Hsla { a: 0.16, ..p.accent })
+                    .border_1()
+                    .border_color(p.accent)
+                    .text_xs()
+                    .text_color(p.accent)
+                    .child(t!("Press keys… (Esc cancels, Backspace clears)"))
+                    .into_any_element()
+            } else {
+                let label: AnyElement = match current {
+                    Some(k) => inal_ui::widgets::kbd_hint(&k).into_any_element(),
+                    None => div().text_xs().text_color(p.text_tertiary).child(t!("Unbound")).into_any_element(),
+                };
+                let border_col = if row_conflict.is_some() {
+                    p.danger
+                } else if customized {
+                    Hsla { a: 0.55, ..p.accent }
+                } else {
+                    p.divider
+                };
+                div()
+                    .id(("shortcut-btn", idx))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .bg(p.tile_bg)
+                    .border_1()
+                    .border_color(border_col)
+                    .cursor_pointer()
+                    .hover(|st| st.bg(p.hover).border_color(p.accent))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.recording = Some(id);
+                        this.shortcut_conflict = None;
+                        this.focus_handle.focus(window, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            };
+            let reset_btn = customized.then(|| {
+                div()
+                    .id(("shortcut-reset", idx))
+                    .size(px(26.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|st| st.bg(p.hover))
+                    .tooltip(|window, cx| inal_ui::widgets::tooltip(t!("Reset to default").into(), None, window, cx))
+                    .child(icon(IconName::RotateCcw, px(12.), p.text_tertiary))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.recording == Some(id) {
+                            this.recording = None;
+                        }
+                        this.shortcut_conflict = None;
+                        Settings::update(cx, |s| {
+                            s.keybindings.remove(id);
+                        });
+                        cx.notify();
+                    }))
+            });
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(16.))
+                    .py(px(9.))
+                    .border_t_1()
+                    .border_color(p.divider)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().text_sm().text_color(p.text).child(inal_ui::i18n::tr(spec.label)))
+                            .when_some(row_conflict, |d, msg| d.child(div().text_xs().text_color(p.danger).child(msg))),
+                    )
+                    .child(div().flex().items_center().gap(px(6.)).child(key_pill).when_some(reset_btn, |d, b| d.child(b)))
+                    .into_any_element(),
+            );
+        }
+        rows
+    }
+
     fn row(&self, label: &'static str, hint: Option<&'static str>, control: AnyElement, stack: bool, p: &Palette) -> AnyElement {
         div()
             .flex()
@@ -1313,6 +1508,7 @@ impl Render for SettingsPage {
             r(self, t!("Default shell"), Some(t!("What a new tab starts")), shell_chips),
             r(self, t!("Scrollback"), Some(t!("Lines each terminal keeps")), scrollback),
         ];
+        let shortcut_rows = self.shortcuts_rows(&s, &p, cx);
         let tree_rows = vec![
             r(self, t!("Open at start"), Some(t!("Otherwise the logo or Ctrl+Shift+B opens it")), tree_at_start),
             r(self, t!("Follow the terminal's folder"), None, follow),
@@ -1320,7 +1516,7 @@ impl Render for SettingsPage {
         ];
         let language_rows = vec![r(self, t!("Language"), None, language)];
 
-        let titles = [t!("Look"), t!("Terminal"), t!("File tree"), t!("Language")];
+        let titles = [t!("Look"), t!("Terminal"), t!("Shortcuts"), t!("File tree"), t!("Language")];
         let section = |ix: usize, top: Vec<AnyElement>, rows: Vec<AnyElement>| {
             div()
                 .id(("section", ix))
@@ -1343,8 +1539,9 @@ impl Render for SettingsPage {
         let sections = vec![
             section(0, vec![specimen, themes], look_rows),
             section(1, vec![], terminal_rows),
-            section(2, vec![], tree_rows),
-            section(3, vec![], language_rows),
+            section(2, vec![], shortcut_rows),
+            section(3, vec![], tree_rows),
+            section(4, vec![], language_rows),
         ];
 
         // ---- the nav rail ----
@@ -1411,6 +1608,7 @@ impl Render for SettingsPage {
         div()
             .id("settings-page")
             .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
             .relative()
             .size_full()
             .flex()

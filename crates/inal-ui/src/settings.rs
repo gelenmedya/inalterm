@@ -3,6 +3,8 @@
 //!
 //! The look keys ("theme", "backdrop", "animations") say "inherit" to follow rustyfiles' settings.
 
+use std::collections::BTreeMap;
+
 use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +58,8 @@ pub struct Settings {
     pub accent: String,
     /// How much colour lies over a see-through backdrop, 0..=100 (rustyfiles' "surface wash"); -1 follows rustyfiles.
     pub tint: i32,
+    /// Custom keybindings: action id -> GPUI keystroke (e.g. "new_tab" -> "ctrl-t"); empty string unbinds.
+    pub keybindings: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -83,6 +87,7 @@ impl Default for Settings {
             zed_icon_theme: String::new(),
             accent: String::new(),
             tint: -1,
+            keybindings: BTreeMap::new(),
         }
     }
 }
@@ -122,6 +127,7 @@ impl Settings {
         if self.font_family.trim().is_empty() {
             self.font_family = d.font_family;
         }
+        self.keybindings.retain(|k, _| !k.trim().is_empty());
         self
     }
 
