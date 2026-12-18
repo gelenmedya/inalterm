@@ -317,6 +317,8 @@ pub struct Remote {
     pub id: u64,
     /// The build of the host that runs it.
     pub build: String,
+    /// PID of the shell process inside the host (0 when talking to an older host).
+    pub pid: u32,
     conn: Arc<Conn>,
 }
 
@@ -415,15 +417,19 @@ fn connect(build: &str, start: bool) -> io::Result<Arc<Conn>> {
 fn handshake(conn: Arc<Conn>, build: &str) -> io::Result<(Remote, RemoteReader, Vec<u8>)> {
     let mut frames = Frames::new(conn.clone())?;
     let mut id = None;
+    let mut pid = 0u32;
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let left = deadline.saturating_duration_since(Instant::now()).as_millis() as u32;
         let Some(f) = frames.next(left.max(1))? else { return Err(io::ErrorKind::TimedOut.into()) };
         match f.kind {
-            READY => id = f.payload.get(..8).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes),
+            READY => {
+                id = f.payload.get(..8).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
+                pid = f.payload.get(8..12).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes).unwrap_or(0);
+            }
             REPLAY => {
                 let id = id.ok_or_else(|| io::Error::other("replay before ready"))?;
-                return Ok((Remote { id, build: build.to_string(), conn }, RemoteReader { frames }, f.payload));
+                return Ok((Remote { id, build: build.to_string(), pid, conn }, RemoteReader { frames }, f.payload));
             }
             ERROR => return Err(io::Error::other(String::from_utf8_lossy(&f.payload).into_owned())),
             _ => {}
@@ -508,6 +514,7 @@ fn start_host() -> io::Result<()> {
 struct Session {
     console: Console,
     input: Mutex<Owned>,
+    pid: u32,
     inner: Mutex<Inner>,
 }
 
@@ -731,7 +738,10 @@ fn serve(conn: Arc<Conn>) {
         i.generation += 1;
         i.client = Some(conn.clone());
         i.detached_until = None;
-        let ok = conn.send(READY, &id.to_le_bytes()).and_then(|_| conn.send(REPLAY, &i.replay.snapshot()));
+        let mut ready = [0u8; 12];
+        ready[..8].copy_from_slice(&id.to_le_bytes());
+        ready[8..12].copy_from_slice(&session.pid.to_le_bytes());
+        let ok = conn.send(READY, &ready).and_then(|_| conn.send(REPLAY, &i.replay.snapshot()));
         if let Some(code) = i.exit {
             let _ = conn.send(EXIT, &exit_payload(code));
         }
@@ -810,6 +820,7 @@ fn start_session(req: &SpawnRequest) -> io::Result<(u64, Arc<Session>)> {
     let session = Arc::new(Session {
         console: spawned.console.clone(),
         input: Mutex::new(spawned.input),
+        pid: spawned.pid,
         inner: Mutex::new(Inner { replay: Replay::new(REPLAY_BYTES), client: None, generation: 0, detached_until: None, exit: None }),
     });
     sessions().lock().unwrap().insert(id, session.clone());
