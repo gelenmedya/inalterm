@@ -203,4 +203,9 @@ pub static TR: &[(&str, &str)] = &[
     ("WSL shell integration", "WSL kabuk entegrasyonu"),
     ("Adds OSC 7 folder tracking & OSC 133 prompt marks to zsh/bash", "zsh/bash için OSC 7 klasör takibi ve OSC 133 komut işaretlerini kurar"),
     ("Install for {distro}", "{distro} için kur"),
+    ("Output saved", "Çıktı kaydedildi"),
+    ("Command finished ({dur})", "Komut tamamlandı ({dur})"),
+    ("Command failed ({dur})", "Komut başarısız oldu ({dur})"),
+    ("WSL shell integration installed", "WSL kabuk entegrasyonu kuruldu"),
+    ("WSL integration failed", "WSL entegrasyonu başarısız"),
 ];

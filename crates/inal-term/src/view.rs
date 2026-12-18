@@ -143,6 +143,7 @@ pub struct TerminalView {
     exit_reported: bool,
     _events: Option<Task<()>>,
     _proc_poll: Option<Task<()>>,
+    _agent_idle: Option<Task<()>>,
     _spawn_fallback: Option<Task<()>>,
 
     pub(crate) geometry: Option<Geometry>,
@@ -201,6 +202,12 @@ pub struct TerminalView {
     commands: Vec<CommandBlock>,
     /// Exit code reported by the last OSC 133;D mark.
     last_exit_code: Option<i32>,
+    /// When the current command started executing (from OSC 133;C).
+    cmd_started: Option<Instant>,
+    /// Wall-clock duration of the most recently finished command.
+    last_command_duration: Option<Duration>,
+    /// Inferred working state for coding agents (Antigravity, Codex, Gemini) that do not emit OSC 7501.
+    agent_working: bool,
     /// Recently copied command block `(prompt_abs, when)` to briefly show a check mark.
     copied_block: Option<(usize, Instant)>,
     /// True while the shell is idle at its prompt (OSC 133;A seen, no command submitted yet).
@@ -312,6 +319,7 @@ impl TerminalView {
             exit_reported: false,
             _events: None,
             _proc_poll: None,
+            _agent_idle: None,
             _spawn_fallback: Some(fallback),
             geometry: None,
             cell_px: (8, 16),
@@ -356,6 +364,9 @@ impl TerminalView {
             progress: ProgressState::None,
             commands: Vec::new(),
             last_exit_code: None,
+            cmd_started: None,
+            last_command_duration: None,
+            agent_working: false,
             copied_block: None,
             at_prompt: false,
             prompt_abs: None,
@@ -404,18 +415,20 @@ impl TerminalView {
         }
     }
 
-    /// Whether a full-screen program or agent appears to be actively running inside this terminal.
+    /// Whether a full-screen program, foreground child process, or agent appears to be actively running.
     pub fn is_busy(&self) -> bool {
         if self.exited.is_some() {
             return false;
         }
-        self.mode().contains(TermMode::ALT_SCREEN)
+        self.proc_title.is_some()
+            || self.mode().contains(TermMode::ALT_SCREEN)
+            || self.progress != ProgressState::None
             || matches!(self.activity(), Some(Activity::Working(_) | Activity::Waiting))
     }
 
     /// Short human-readable label of what is running when `is_busy()` is true.
     pub fn busy_label(&self) -> SharedString {
-        self.title()
+        self.proc_title.clone().unwrap_or_else(|| self.title())
     }
 
     /// Gives the tab a name of its own (kept whatever title the program sets); empty or `None` goes back to the
@@ -569,10 +582,6 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn is_wsl(&self) -> bool {
-        self.shell.as_ref().is_some_and(|s| s.id == "wsl" || s.id.starts_with("wsl:"))
-    }
-
     fn is_windows_console_shell(&self) -> bool {
         self.shell.as_ref().is_some_and(|s| matches!(s.id.as_str(), "pwsh" | "powershell" | "cmd"))
     }
@@ -687,7 +696,31 @@ impl TerminalView {
             ProgressState::Indeterminate => Some(Activity::Working(None)),
             ProgressState::Error(_) => Some(Activity::Error { fade: 1.0 }),
         };
-        from_status.or(from_progress).or(self.attention.map(|since| Activity::Attention { since }))
+        let from_agent_fallback = (self.exited.is_none() && self.is_agent() && self.agent_working).then_some(Activity::Working(None));
+        from_status
+            .or(from_progress)
+            .or(from_agent_fallback)
+            .or(self.attention.map(|since| Activity::Attention { since }))
+    }
+
+    /// Wall-clock duration of the last finished shell command, when OSC 133;C and 133;D were seen.
+    pub fn last_command_duration(&self) -> Option<Duration> {
+        self.last_command_duration
+    }
+
+    /// Whether a coding agent (Claude Code, Antigravity, Codex, Gemini, Aider, OpenCode) appears to be running.
+    pub fn is_agent(&self) -> bool {
+        if self.is_claude() {
+            return true;
+        }
+        let check = |s: &str| {
+            let l = s.to_ascii_lowercase();
+            ["antigravity", "claude", "codex", "gemini", "aider", "opencode"].iter().any(|k| l.contains(k))
+        };
+        if let Some(app) = self.status.summary().and_then(|r| r.app.as_deref()) && check(app) {
+            return true;
+        }
+        check(&self.title) || self.proc_title.as_deref().is_some_and(check)
     }
 
     /// The latest OSC 9;4 progress bar state.
@@ -866,7 +899,11 @@ impl TerminalView {
         self.command_selected = false;
         self.pending_paste = None;
         self._proc_poll = None;
+        self._agent_idle = None;
         self.proc_title = None;
+        self.agent_working = false;
+        self.cmd_started = None;
+        self.last_command_duration = None;
         self.exited = None;
         self.exit_reported = false;
         self.spawn_error = None;
@@ -1092,6 +1129,12 @@ impl TerminalView {
                     self.prompt_abs = Some(abs_line);
                     self.prompt_end = None;
                     self.command_selected = false;
+                    self.cmd_started = None;
+                    if self.agent_working {
+                        self.agent_working = false;
+                        self._agent_idle = None;
+                        cx.emit(TerminalEvent::StatusChanged);
+                    }
                     if self.proc_title.take().is_some() {
                         cx.emit(TerminalEvent::TitleChanged);
                     }
@@ -1112,6 +1155,9 @@ impl TerminalView {
                     if self.commands.len() > 200 {
                         self.commands.remove(0);
                     }
+                    if self.is_wsl() {
+                        cx.emit(TerminalEvent::Prompt);
+                    }
                 }
                 ShellMark::PromptEnd => {
                     self.prompt_end = Some((abs_line, col));
@@ -1122,12 +1168,14 @@ impl TerminalView {
                 ShellMark::CommandStart => {
                     self.at_prompt = false;
                     self.command_selected = false;
+                    self.cmd_started = Some(Instant::now());
                     if let Some(last) = self.commands.last_mut() {
                         let start = if abs_line <= last.prompt_abs { last.prompt_abs.saturating_add(1) } else { abs_line };
                         last.output_start_abs = Some(start);
                     }
                 }
                 ShellMark::CommandEnd(code) => {
+                    self.last_command_duration = self.cmd_started.take().map(|t| t.elapsed());
                     if let Some(last) = self.commands.last_mut() {
                         let start = last.output_start_abs.unwrap_or_else(|| last.prompt_abs.saturating_add(1));
                         let end_opt = if col == 0 {
@@ -1152,7 +1200,26 @@ impl TerminalView {
                 cx.notify();
             }
             EngineEvent::Term(event) => match event {
-                Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange => self.content_gen += 1,
+                Event::Wakeup => {
+                    self.content_gen += 1;
+                    if self.exited.is_none() && self.is_agent() && self.status.summary().is_none() {
+                        if !self.agent_working {
+                            self.agent_working = true;
+                            cx.emit(TerminalEvent::StatusChanged);
+                        }
+                        self._agent_idle = Some(cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(Duration::from_millis(2500)).await;
+                            let _ = this.update(cx, |this, cx| {
+                                if this.agent_working {
+                                    this.agent_working = false;
+                                    cx.emit(TerminalEvent::StatusChanged);
+                                    cx.notify();
+                                }
+                            });
+                        }));
+                    }
+                }
+                Event::MouseCursorDirty | Event::CursorBlinkingChange => self.content_gen += 1,
                 Event::Title(title) => {
                     let title = self.pretty_title(&title);
                     if title != self.title {
@@ -2385,7 +2452,7 @@ impl TerminalView {
                 cx.notify();
                 true
             }
-            "a" if ctrl_only && !alt_screen && !kitty_proto && !self.is_claude() => {
+            "a" if ctrl_only && !alt_screen && !kitty_proto && !self.is_agent() => {
                 self.select_command_line(cx);
                 true
             }
@@ -3292,6 +3359,20 @@ impl Render for TerminalView {
             .when_some(self.render_paste_confirm(cx), |d, el| d.child(el))
             .when(show_overlay, |d| d.child(self.render_exit_overlay(overlay_v, cx)))
             .when(find_v > 0.01 || self.find.is_some(), |d| d.child(self.render_find_bar(find_v, cx)))
+    }
+}
+
+/// Formats a command duration compactly (e.g. `1.4s`, `14s`, `2m 05s`, `1h 03m`).
+pub fn format_duration(d: Duration) -> String {
+    let secs = d.as_secs();
+    if secs < 10 {
+        format!("{:.1}s", d.as_secs_f64())
+    } else if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    } else {
+        format!("{}h {:02}m", secs / 3600, (secs % 3600) / 60)
     }
 }
 

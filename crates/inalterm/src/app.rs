@@ -338,6 +338,7 @@ impl Workspace {
                         shell: t.shell().cloned(),
                         cwd: t.cwd(),
                         name: t.name().map(|n| n.to_string()),
+                        tab_color: t.tab_color(),
                     }
                 };
                 self.terms.push(Term {
@@ -483,12 +484,18 @@ impl Workspace {
         self.prune_closed_terms();
         let Some(tab) = self.closed_tabs.pop() else { return };
         let item = self.new_terminal(tab.shell, tab.cwd, window, cx);
-        if let Some(name) = tab.name
-            && let Some(last) = self.terms.last().and_then(|e| e.term.upgrade())
-        {
-            last.update(cx, |t, cx| t.set_name(Some(name.clone()), cx));
-            if let Some(entry) = self.terms.last_mut() {
-                entry.snapshot.name = Some(name);
+        if let Some(last) = self.terms.last().and_then(|e| e.term.upgrade()) {
+            if let Some(name) = tab.name {
+                last.update(cx, |t, cx| t.set_name(Some(name.clone()), cx));
+                if let Some(entry) = self.terms.last_mut() {
+                    entry.snapshot.name = Some(name);
+                }
+            }
+            if tab.tab_color.is_some() {
+                last.update(cx, |t, cx| t.set_tab_color(tab.tab_color, cx));
+                if let Some(entry) = self.terms.last_mut() {
+                    entry.snapshot.tab_color = tab.tab_color;
+                }
             }
         }
         self.panes.update(cx, |p, cx| p.add_tab(item, window, cx));
@@ -532,11 +539,18 @@ impl Workspace {
         use inal_term::Activity;
         let Some(term) = self.active_terminal(cx) else { return };
         let t = term.read(cx);
-        let activity = if t.is_claude() { t.activity() } else { None };
+        let is_claude = t.is_claude();
+        let activity = if t.is_agent() { t.activity() } else { None };
         let working = matches!(activity, Some(Activity::Working(_)));
         let mark = match activity {
-            Some(Activity::Working(_)) => Some(inal_term::sparkle_now()),
-            Some(Activity::Waiting) => Some("✳"),
+            Some(Activity::Working(_)) if is_claude => Some(inal_term::sparkle_now()),
+            Some(Activity::Working(_)) => {
+                const BRAILLE: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+                let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+                Some(BRAILLE[((ms / inal_term::SPARKLE_STEP.as_millis()) as usize) % BRAILLE.len()])
+            }
+            Some(Activity::Waiting) if is_claude => Some("✳"),
+            Some(Activity::Waiting) => Some("●"),
             _ => None,
         };
         let admin = if crate::admin::elevated() { t!("Administrator: ") } else { "" };
@@ -558,7 +572,7 @@ impl Workspace {
                         ws.refresh_title(window, cx);
                         let on = ws.active_terminal(cx).is_some_and(|t| {
                             let t = t.read(cx);
-                            t.is_claude() && matches!(t.activity(), Some(inal_term::Activity::Working(_)))
+                            t.is_agent() && matches!(t.activity(), Some(inal_term::Activity::Working(_)))
                         });
                         ws.title_animating = on;
                         on
@@ -626,9 +640,13 @@ impl Workspace {
         match e {
             TerminalEvent::TitleChanged => {
                 let term_id = term.entity_id();
-                let name = term.read(cx).name().map(|n| n.to_string());
+                let (name, tab_color) = {
+                    let t = term.read(cx);
+                    (t.name().map(|n| n.to_string()), t.tab_color())
+                };
                 if let Some(entry) = self.terms.iter_mut().find(|t| t.term.entity_id() == term_id) {
                     entry.snapshot.name = name;
+                    entry.snapshot.tab_color = tab_color;
                 }
                 if is_active {
                     self.refresh_title(window, cx);
@@ -676,7 +694,7 @@ impl Workspace {
                     self.flash(window);
                 }
                 let toast_title: SharedString = if title.is_empty() { term.read(cx).title() } else { title.clone().into() };
-                self.push_toast(toast_title, body.clone(), ToastKind::Info, Some(term.downgrade()), cx);
+                self.push_toast(toast_title, body.clone(), ToastKind::Info, Some(term.downgrade()), None, cx);
                 cx.notify();
             }
             TerminalEvent::StatusChanged => {
@@ -711,7 +729,27 @@ impl Workspace {
                 cx.notify();
             }
             TerminalEvent::OpenPath(p) => self.open_file(p, cx),
-            TerminalEvent::CommandFinished(_) => cx.notify(),
+            TerminalEvent::CommandFinished(code) => {
+                let (is_agent, dur, title) = {
+                    let t = term.read(cx);
+                    (t.is_agent(), t.last_command_duration(), t.title())
+                };
+                let window_active = window.is_window_active();
+                if !is_agent && !(is_active && window_active) && let Some(d) = dur && d >= Duration::from_millis(4500) {
+                    let ok = code.is_none_or(|c| c == 0);
+                    let dur_str = inal_term::format_duration(d);
+                    let msg = inal_ui::i18n::fill(
+                        if ok { t!("Command finished ({dur})") } else { t!("Command failed ({dur})") },
+                        &[("dur", &dur_str)],
+                    );
+                    self.push_toast(title, msg, if ok { ToastKind::Success } else { ToastKind::Error }, Some(term.downgrade()), None, cx);
+                    self.play_cue(if ok { sound::Cue::Done } else { sound::Cue::Error }, is_active, window, cx);
+                    if !window_active {
+                        self.flash(window);
+                    }
+                }
+                cx.notify();
+            }
             TerminalEvent::Exported(path) => {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
                 self.push_toast(t!("Output saved"), name, ToastKind::Success, None, Some(path.clone()), cx);
@@ -1051,6 +1089,7 @@ impl Workspace {
         body: impl Into<SharedString>,
         kind: ToastKind,
         target_term: Option<WeakEntity<TerminalView>>,
+        open_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
         let id = self.next_toast_id;
@@ -1061,6 +1100,7 @@ impl Workspace {
             body: body.into(),
             kind,
             target_term,
+            open_path,
         });
         if self.toasts.len() > 3 {
             self.toasts.remove(0);
@@ -1124,7 +1164,7 @@ impl Workspace {
                 id: &'static str,
                 label: &'static str,
                 icon: IconName,
-                keys: Option<&'static str>,
+                keys: Option<String>,
                 enabled: bool,
                 danger: bool,
                 run: Rc<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>,
@@ -1135,13 +1175,14 @@ impl Workspace {
             id: &'static str,
             label: &'static str,
             ic: IconName,
-            keys: Option<&'static str>,
+            keys: Option<String>,
             enabled: bool,
             danger: bool,
             f: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
         ) -> Entry {
             Entry::Item { id, label, icon: ic, keys, enabled, danger, run: Rc::new(f) }
         }
+        let hk = |k: &str| keys::hint_for(k, cx);
 
         let entries: Vec<Entry> = match &menu.target {
             ContextTarget::Terminal(weak) => {
@@ -1150,46 +1191,62 @@ impl Workspace {
                 let w_copy = weak.clone();
                 let w_paste = weak.clone();
                 let w_sel = weak.clone();
+                let w_copy_last = weak.clone();
                 let w_find = weak.clone();
                 let w_clear = weak.clone();
+                let w_export = weak.clone();
                 let w_restart = weak.clone();
                 vec![
-                    item("ctx-copy", t!("Copy"), names::COPY, Some("ctrl-shift-c"), has_sel, false, move |_, _, cx| {
+                    item("ctx-copy", t!("Copy"), names::COPY, hk("copy"), has_sel, false, move |_, _, cx| {
                         if let Some(t) = w_copy.upgrade() {
                             t.update(cx, |t, cx| {
                                 t.copy(cx);
                             });
                         }
                     }),
-                    item("ctx-paste", t!("Paste"), names::PASTE, Some("ctrl-shift-v"), true, false, move |_, _, cx| {
+                    item("ctx-paste", t!("Paste"), names::PASTE, hk("paste"), true, false, move |_, _, cx| {
                         if let Some(t) = w_paste.upgrade() {
                             t.update(cx, |t, cx| t.paste_clipboard(cx));
                         }
                     }),
-                    item("ctx-select-all", t!("Select all"), IconName::TextCursorInput, None, true, false, move |_, _, cx| {
+                    item("ctx-select-all", t!("Select all"), IconName::TextCursorInput, hk("select_all"), true, false, move |_, _, cx| {
                         if let Some(t) = w_sel.upgrade() {
                             t.update(cx, |t, cx| t.select_all(cx));
                         }
                     }),
+                    item("ctx-copy-last", t!("Copy last command output"), names::COPY, hk("copy_last_output"), true, false, move |_, _, cx| {
+                        if let Some(t) = w_copy_last.upgrade() {
+                            t.update(cx, |t, cx| {
+                                t.copy_last_output(cx);
+                            });
+                        }
+                    }),
                     Entry::Sep,
-                    item("ctx-find", t!("Find in terminal"), names::SEARCH, Some(hints::FIND), true, false, move |_, _, cx| {
+                    item("ctx-find", t!("Find in terminal"), names::SEARCH, hk("find"), true, false, move |_, _, cx| {
                         if let Some(t) = w_find.upgrade() {
                             t.update(cx, |t, cx| t.toggle_find(cx));
                         }
                     }),
-                    item("ctx-clear", t!("Clear terminal"), IconName::Eraser, None, true, false, move |_, _, cx| {
+                    item("ctx-clear", t!("Clear terminal"), IconName::Eraser, hk("clear"), true, false, move |_, _, cx| {
                         if let Some(t) = w_clear.upgrade() {
                             t.update(cx, |t, cx| t.clear(cx));
                         }
                     }),
+                    item("ctx-export", t!("Export terminal output"), IconName::File, hk("export_output"), true, false, move |_, _, cx| {
+                        if let Some(t) = w_export.upgrade() {
+                            t.update(cx, |t, cx| {
+                                t.export_scrollback(cx);
+                            });
+                        }
+                    }),
                     Entry::Sep,
-                    item("ctx-split-right", t!("Split right"), names::SPLIT_RIGHT, Some(hints::SPLIT_RIGHT), true, false, |ws, window, cx| {
+                    item("ctx-split-right", t!("Split right"), names::SPLIT_RIGHT, hk("split_right"), true, false, |ws, window, cx| {
                         ws.split(SplitDirection::Right, window, cx);
                     }),
-                    item("ctx-split-down", t!("Split down"), names::SPLIT_DOWN, Some(hints::SPLIT_DOWN), true, false, |ws, window, cx| {
+                    item("ctx-split-down", t!("Split down"), names::SPLIT_DOWN, hk("split_down"), true, false, |ws, window, cx| {
                         ws.split(SplitDirection::Down, window, cx);
                     }),
-                    item("ctx-restart", t!("Restart shell"), IconName::RotateCcw, None, true, false, move |_, _, cx| {
+                    item("ctx-restart", t!("Restart shell"), IconName::RotateCcw, hk("restart"), true, false, move |_, _, cx| {
                         if let Some(t) = w_restart.upgrade() {
                             t.update(cx, |t, cx| t.restart(cx));
                         }
@@ -1209,7 +1266,7 @@ impl Workspace {
                 let dup_cwd = term.as_ref().and_then(|t| t.read(cx).cwd());
                 let weak_term = term.as_ref().map(|t| t.downgrade());
                 let mut list = vec![
-                    item("ctx-tab-new", t!("New tab"), names::NEW_TERMINAL, Some(hints::NEW_TAB), true, false, move |ws, window, cx| {
+                    item("ctx-tab-new", t!("New tab"), names::NEW_TERMINAL, hk("new_tab"), true, false, move |ws, window, cx| {
                         ws.panes.update(cx, |p, cx| p.activate_pane(pane, window, cx));
                         ws.open_terminal(None, None, window, cx);
                     }),
@@ -1220,7 +1277,7 @@ impl Workspace {
                         ws.open_terminal(dup_shell.clone(), dup_cwd.clone(), window, cx);
                     }));
                     if let Some(wt_col) = weak_term.clone() {
-                        list.push(item("ctx-tab-rename", t!("Rename tab…"), IconName::TextCursorInput, None, true, false, move |ws, window, cx| {
+                        list.push(item("ctx-tab-rename", t!("Rename tab…"), IconName::TextCursorInput, hk("rename_tab"), true, false, move |ws, window, cx| {
                             ws.panes.update(cx, |p, cx| p.select_tab(pane, tab_item, window, cx));
                             ws.rename_tab(window, cx);
                         }));
@@ -1228,23 +1285,26 @@ impl Workspace {
                     }
                 }
                 list.push(Entry::Sep);
-                list.push(item("ctx-tab-split-r", t!("Split right"), names::SPLIT_RIGHT, Some(hints::SPLIT_RIGHT), true, false, move |ws, window, cx| {
+                list.push(item("ctx-tab-split-r", t!("Split right"), names::SPLIT_RIGHT, hk("split_right"), true, false, move |ws, window, cx| {
                     ws.panes.update(cx, |p, cx| p.activate_pane(pane, window, cx));
                     ws.split(SplitDirection::Right, window, cx);
                 }));
-                list.push(item("ctx-tab-split-d", t!("Split down"), names::SPLIT_DOWN, Some(hints::SPLIT_DOWN), true, false, move |ws, window, cx| {
+                list.push(item("ctx-tab-split-d", t!("Split down"), names::SPLIT_DOWN, hk("split_down"), true, false, move |ws, window, cx| {
                     ws.panes.update(cx, |p, cx| p.activate_pane(pane, window, cx));
                     ws.split(SplitDirection::Down, window, cx);
                 }));
                 if let Some(wt) = weak_term {
-                    list.push(item("ctx-tab-restart", t!("Restart shell"), IconName::RotateCcw, None, true, false, move |_, _, cx| {
+                    list.push(item("ctx-tab-restart", t!("Restart shell"), IconName::RotateCcw, hk("restart"), true, false, move |_, _, cx| {
                         if let Some(t) = wt.upgrade() {
                             t.update(cx, |t, cx| t.restart(cx));
                         }
                     }));
                 }
                 list.push(Entry::Sep);
-                list.push(item("ctx-tab-close", t!("Close tab"), names::CLOSE, Some(hints::CLOSE), true, true, move |ws, window, cx| {
+                list.push(item("ctx-tab-reopen", t!("Reopen closed tab"), IconName::RotateCcw, hk("reopen_tab"), !self.closed_tabs.is_empty(), false, move |ws, window, cx| {
+                    ws.reopen_closed_tab(window, cx);
+                }));
+                list.push(item("ctx-tab-close", t!("Close tab"), names::CLOSE, hk("close_tab"), true, true, move |ws, window, cx| {
                     ws.panes.update(cx, |p, cx| p.close_item(pane, tab_item, false, window, cx));
                 }));
                 list.push(item("ctx-tab-close-others", t!("Close other tabs"), IconName::X, None, has_others, false, move |ws, window, cx| {
@@ -1360,7 +1420,7 @@ impl Workspace {
                             .child(icon(ic, px(13.), ic_col))
                             .child(div().flex_1().min_w_0().truncate().child(label))
                             .when_some(k, |d, k| {
-                                d.child(div().flex_none().text_color(p.text_tertiary).child(inal_ui::widgets::kbd_hint(k)))
+                                d.child(div().flex_none().text_color(p.text_tertiary).child(inal_ui::widgets::kbd_hint(&k)))
                             }),
                     );
                 }
@@ -1437,7 +1497,8 @@ impl Workspace {
                 ToastKind::Error => p.danger,
             };
             let target_term = toast.target_term.clone();
-            let clickable = target_term.is_some();
+            let open_path = toast.open_path.clone();
+            let clickable = target_term.is_some() || open_path.is_some();
             stack = stack.child(
                 div()
                     .id(("toast", id as usize))
@@ -1454,7 +1515,9 @@ impl Workspace {
                     .gap(px(10.))
                     .when(clickable, |d| {
                         d.cursor_pointer().hover(|s| s.border_color(p.accent)).on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(t) = target_term.as_ref().and_then(|w| w.upgrade()) {
+                            if let Some(ref p) = open_path {
+                                cx.open_with_system(p);
+                            } else if let Some(t) = target_term.as_ref().and_then(|w| w.upgrade()) {
                                 this.activate_terminal(&t, window, cx);
                             }
                             this.dismiss_toast(id, cx);
@@ -2402,14 +2465,17 @@ impl Render for Workspace {
                     .active_terminal(cx)
                     .and_then(|t| t.read(cx).wsl_distro().map(|s| s.to_string()))
                     .or_else(|| shells::list(cx).iter().find_map(|s| s.id.strip_prefix("wsl:").map(|d| d.to_string())));
-                cx.background_executor()
-                    .spawn(async move {
-                        match inal_term::install_wsl_integration(distro.as_deref()) {
-                            Ok(msg) => log::info!("WSL shell integration installed: {msg}"),
-                            Err(err) => log::warn!("WSL shell integration failed: {err}"),
-                        }
-                    })
-                    .detach();
+                let task = cx.background_executor().spawn(async move {
+                    inal_term::install_wsl_integration(distro.as_deref())
+                });
+                cx.spawn(async move |this, cx| {
+                    let res = task.await;
+                    let _ = this.update(cx, |ws, cx| match res {
+                        Ok(detail) => ws.push_toast(t!("WSL shell integration installed"), detail, ToastKind::Success, None, None, cx),
+                        Err(err) => ws.push_toast(t!("WSL integration failed"), err, ToastKind::Error, None, None, cx),
+                    });
+                })
+                .detach();
             }))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
                 if this.resizing_sidebar {
