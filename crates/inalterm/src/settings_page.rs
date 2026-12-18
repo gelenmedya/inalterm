@@ -677,7 +677,7 @@ impl SettingsPage {
         let tile_of = |this: &Self, e: &ThemeEntry, cx: &mut Context<Self>| this.tile(e.name.clone(), e.name.clone(), &e.swatch, e.applied, e.is_user(), cx);
 
         let base = base_swatch(cx);
-        let mut yours = vec![self.tile("".into(), t!("rustyfiles' look").into(), &base, applied.is_empty(), false, cx)];
+        let mut yours = vec![self.tile("".into(), t!("Built-in theme").into(), &base, applied.is_empty(), false, cx)];
         for e in themes.iter().filter(|e| e.is_user()) {
             yours.push(tile_of(self, e, cx));
         }
@@ -1360,14 +1360,14 @@ impl Render for SettingsPage {
         let themes = if self.editor.is_some() { self.editor_view(cx) } else { self.gallery(cx) };
         let mode = self.segmented(
             "theme",
-            &[("inherit", t!("Follow rustyfiles")), ("system", t!("System")), ("light", t!("Light")), ("dark", t!("Dark")), ("black", t!("Black"))],
+            &[("inherit", t!("Default")), ("system", t!("System")), ("light", t!("Light")), ("dark", t!("Dark")), ("black", t!("Black"))],
             &s.theme,
             |s, v| s.theme = v.into(),
             cx,
         );
         let backdrop = self.segmented(
             "backdrop",
-            &[("inherit", t!("Follow rustyfiles")), ("glass", t!("HyperGlass")), ("mica", t!("Mica")), ("acrylic", t!("Acrylic")), ("solid", t!("Solid"))],
+            &[("inherit", t!("Default")), ("glass", t!("HyperGlass")), ("mica", t!("Mica")), ("acrylic", t!("Acrylic")), ("solid", t!("Solid"))],
             &s.backdrop,
             |s, v| s.backdrop = v.into(),
             cx,
@@ -1388,7 +1388,7 @@ impl Render for SettingsPage {
                     .text_xs()
                     .text_color(if own_tint.is_some() { p.accent } else { p.text_tertiary })
                     .when(own_tint.is_some(), |d| d.cursor_pointer().hover(|s| s.underline()))
-                    .child(if own_tint.is_some() { t!("Follow rustyfiles") } else { t!("From rustyfiles") })
+                    .child(if own_tint.is_some() { t!("Reset to default") } else { t!("Default") })
                     .on_click(cx.listener(|_, _, _, cx| Settings::update(cx, |s| s.tint = -1))),
             )
             .into_any_element();
@@ -1409,7 +1409,7 @@ impl Render for SettingsPage {
         let icon_chips = self.chips("icon-theme", icon_chips, cx);
         let animations = self.segmented(
             "animations",
-            &[("inherit", t!("Follow rustyfiles")), ("on", t!("On")), ("system", t!("Follow Windows")), ("off", t!("Off"))],
+            &[("inherit", t!("Default")), ("on", t!("On")), ("system", t!("Follow Windows")), ("off", t!("Off"))],
             &s.animations,
             |s, v| s.animations = v.into(),
             cx,
@@ -1549,8 +1549,8 @@ impl Render for SettingsPage {
 
         let r = |this: &Self, label: &'static str, hint: Option<&'static str>, control: AnyElement| this.row(label, hint, control, stack, &p);
         let look_rows = vec![
-            r(self, t!("Colour mode"), Some(t!("Light or dark for rustyfiles' look; Black works over every backdrop")), mode),
-            r(self, t!("Backdrop"), Some(t!("What shows through the window. HyperGlass is rustyfiles' live glass")), backdrop),
+            r(self, t!("Colour mode"), Some(t!("Light, dark or pure black over any backdrop")), mode),
+            r(self, t!("Backdrop"), Some(t!("What shows through the window. HyperGlass is live desktop glass")), backdrop),
             r(self, t!("Tint"), Some(t!("How much colour lies over the backdrop")), tint),
             r(self, t!("Terminal opacity"), Some(t!("How much the terminal covers the backdrop")), opacity),
             r(self, t!("Accent"), Some(t!("Cursor, selection and highlights, over any theme")), accent),

@@ -990,7 +990,7 @@ fn palette_rows(mode: Mode, cx: &App) -> Vec<Row> {
             Mode::Themes => {
                 let applied = inal_zed::applied_theme(cx);
                 let mut rows = vec![{
-                    let mut r = Row::new(t!("rustyfiles' look"), IconName::SunMoon, Cmd::Theme(String::new())).keywords("rustyfiles default none");
+                    let mut r = Row::new(t!("Built-in theme"), IconName::SunMoon, Cmd::Theme(String::new())).keywords("default builtin none");
                     r.preview = Some(String::new());
                     r.note = applied.is_empty().then(|| t!("current").into());
                     r
@@ -1982,7 +1982,7 @@ impl Workspace {
         let exited = t.is_some_and(|t| t.exited().is_some());
         let theme_name: SharedString = {
             let n = inal_zed::applied_theme(cx);
-            if n.is_empty() { "rustyfiles".into() } else { n }
+            if n.is_empty() { t!("Default").into() } else { n }
         };
         let backdrop: SharedString = if self.glass.shown() {
             t!("HyperGlass").into()
