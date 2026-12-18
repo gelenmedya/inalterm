@@ -60,6 +60,16 @@ pub struct Settings {
     pub tint: i32,
     /// Custom keybindings: action id -> GPUI keystroke (e.g. "new_tab" -> "ctrl-t"); empty string unbinds.
     pub keybindings: BTreeMap<String, String>,
+    /// Notification sound preset: "off", "chime", "ping", "bell" or "system".
+    pub notification_sound: String,
+    /// Play a sound when an agent finishes a task (OSC 7501 done/error).
+    pub sound_on_done: bool,
+    /// Play a sound when an agent waits for input or approval (OSC 7501 blocked).
+    pub sound_on_waiting: bool,
+    /// Play a sound on terminal bell or notification (BEL / OSC 9 / 777 / 99).
+    pub sound_on_notify: bool,
+    /// Only play notification sounds when the window or tab is not active.
+    pub sound_only_background: bool,
 }
 
 impl Default for Settings {
@@ -88,6 +98,11 @@ impl Default for Settings {
             accent: String::new(),
             tint: -1,
             keybindings: BTreeMap::new(),
+            notification_sound: "chime".into(),
+            sound_on_done: true,
+            sound_on_waiting: true,
+            sound_on_notify: true,
+            sound_only_background: false,
         }
     }
 }
@@ -128,6 +143,9 @@ impl Settings {
             self.font_family = d.font_family;
         }
         self.keybindings.retain(|k, _| !k.trim().is_empty());
+        if !matches!(self.notification_sound.as_str(), "off" | "chime" | "ping" | "bell" | "system") {
+            self.notification_sound = d.notification_sound;
+        }
         self
     }
 
