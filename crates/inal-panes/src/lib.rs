@@ -83,6 +83,7 @@ impl TabBadge {
     /// Whether it moves by itself (and needs frames).
     fn animating(&self) -> bool {
         match self {
+            TabBadge::Working(None) => true,
             TabBadge::Done(o) | TabBadge::Error(o) => *o < 1.0,
             TabBadge::Attention(since) => since.elapsed().as_secs_f32() < PULSE,
             _ => false,
@@ -93,7 +94,12 @@ impl TabBadge {
         let slot = || div().size(px(14.)).flex_none().flex().items_center().justify_center();
         match self {
             TabBadge::Working(progress) => {
-                let turn = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f32()).unwrap_or(0.0) * 1.25;
+                // Use f64 before taking `.fract()` — UNIX epoch seconds (~1.8e9) overflow f32 precision (~1.6e7),
+                // which would otherwise freeze `turn.fract()` at 0.0 for 128 seconds at a time.
+                let turn = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| (d.as_secs_f64() * 1.25).fract() as f32)
+                    .unwrap_or(0.0);
                 slot()
                     .child(
                         canvas(

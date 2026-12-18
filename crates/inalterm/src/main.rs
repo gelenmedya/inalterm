@@ -14,6 +14,7 @@ mod palette;
 mod settings_page;
 mod shells;
 mod state;
+mod taskbar;
 mod update;
 
 use std::sync::OnceLock;

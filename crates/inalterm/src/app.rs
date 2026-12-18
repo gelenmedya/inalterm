@@ -26,6 +26,7 @@ use crate::palette::{Cmd, Mode, Palette, PaletteEvent, Row};
 use crate::settings_page::{SettingsEvent, SettingsPage};
 use crate::shells;
 use crate::state::{self, State};
+use crate::taskbar;
 
 const SIDEBAR_MIN: f32 = 160.;
 const SIDEBAR_MAX: f32 = 560.;
@@ -361,6 +362,26 @@ impl Workspace {
             self.tree.update(cx, |tree, cx| tree.follow_cwd(cwd, cx));
         }
         self.refresh_title(window, cx);
+        self.sync_taskbar_progress(window, cx);
+    }
+
+    fn sync_taskbar_progress(&self, window: &Window, cx: &App) {
+        use inal_term::{Activity, ProgressState};
+        let state = self.active_terminal(cx).map_or(ProgressState::None, |term| {
+            let t = term.read(cx);
+            let p = t.progress();
+            if p != ProgressState::None {
+                return p;
+            }
+            match t.activity() {
+                Some(Activity::Working(Some(pct))) => ProgressState::Normal(pct),
+                Some(Activity::Working(None)) => ProgressState::Indeterminate,
+                Some(Activity::Waiting) => ProgressState::Paused(100),
+                Some(Activity::Error { .. }) => ProgressState::Error(100),
+                _ => ProgressState::None,
+            }
+        });
+        taskbar::set_progress(hwnd_of(window), state);
     }
 
     /// The window's title: the active terminal's, with Claude Code's star in front while it works (turning, as it does
@@ -475,6 +496,13 @@ impl Workspace {
                 }
                 cx.notify();
             }
+            TerminalEvent::ProgressChanged => {
+                if is_active {
+                    self.sync_taskbar_progress(window, cx);
+                }
+                self.panes.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            }
             TerminalEvent::StatusChanged => {
                 // a program that waits for the user or finished while the window is elsewhere
                 use inal_term::Activity;
@@ -483,6 +511,7 @@ impl Workspace {
                     self.flash(window);
                 }
                 if is_active {
+                    self.sync_taskbar_progress(window, cx);
                     self.refresh_title(window, cx);
                 }
                 cx.notify();

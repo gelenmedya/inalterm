@@ -17,11 +17,28 @@ use crate::status;
 const MAX_OSC: usize = 4096;
 const MAX_CSI: usize = 64;
 
+/// Windows Terminal / ConEmu progress bar state (`OSC 9;4;<state>;<progress>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgressState {
+    /// `9;4;0` — clear progress.
+    None,
+    /// `9;4;1;<0..=100>` — normal progress.
+    Normal(u8),
+    /// `9;4;2;<0..=100>` — error progress.
+    Error(u8),
+    /// `9;4;3` — indeterminate spinner/pulse.
+    Indeterminate,
+    /// `9;4;4;<0..=100>` — warning / paused progress.
+    Paused(u8),
+}
+
 /// Something found in the output.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Found {
     Cwd(PathBuf),
     Notify { title: String, body: String },
+    /// OSC 9;4 progress report.
+    Progress(ProgressState),
     Status(status::Report),
     StatusQuery,
     /// OSC 133;A: a shell prompt starts.
@@ -150,6 +167,8 @@ impl OscScanner {
         let Ok(text) = std::str::from_utf8(&self.buf) else { return };
         if let Some(path) = parse_cwd_osc(text) {
             found(Found::Cwd(path));
+        } else if let Some(prog) = parse_progress(text) {
+            found(Found::Progress(prog));
         } else if let Some(rest) = text.strip_prefix("99;") {
             let rest = rest.to_string();
             if let Some(n) = self.kitty_part(&rest) {
@@ -222,6 +241,22 @@ fn finish_csi(params: &[u8], fin: u8, found: &mut impl FnMut(Found)) {
         }
         b'q' if params == b">" || params == b">0" => found(Found::XtVersion),
         _ => {}
+    }
+}
+
+/// OSC 9;4;<state>[;<progress>] (Windows Terminal / ConEmu progress bar).
+pub fn parse_progress(body: &str) -> Option<ProgressState> {
+    let rest = body.strip_prefix("9;4;")?;
+    let mut parts = rest.split(';');
+    let state: u8 = parts.next()?.trim().parse().ok()?;
+    let pct: u8 = parts.next().and_then(|s| s.trim().parse::<u8>().ok()).unwrap_or(0).min(100);
+    match state {
+        0 => Some(ProgressState::None),
+        1 => Some(ProgressState::Normal(pct)),
+        2 => Some(ProgressState::Error(pct)),
+        3 => Some(ProgressState::Indeterminate),
+        4 => Some(ProgressState::Paused(pct)),
+        _ => None,
     }
 }
 
@@ -345,7 +380,7 @@ pub fn normalize(path: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, OscScanner, parse_cwd_osc};
+    use super::{Found, OscScanner, ProgressState, parse_cwd_osc, parse_progress};
     use std::path::PathBuf;
 
     fn found(chunks: &[&[u8]]) -> Vec<Found> {
@@ -380,9 +415,14 @@ mod tests {
             out,
             vec![
                 Found::Notify { title: String::new(), body: "Build done".into() },
+                Found::Progress(ProgressState::Normal(50)),
                 Found::Notify { title: "Agent".into(), body: "Needs you".into() },
             ]
         );
+        assert_eq!(parse_progress("9;4;0"), Some(ProgressState::None));
+        assert_eq!(parse_progress("9;4;2;80"), Some(ProgressState::Error(80)));
+        assert_eq!(parse_progress("9;4;3"), Some(ProgressState::Indeterminate));
+        assert_eq!(parse_progress("9;4;4;40"), Some(ProgressState::Paused(40)));
         let out = found(&[b"\x1b]7501;?\x1b\\\x1b]7501;state=working\x07\x1b]133;A\x07\x1b]7501;state=bogus\x07"]);
         assert_eq!(out.len(), 3);
         assert_eq!(out[0], Found::StatusQuery);
