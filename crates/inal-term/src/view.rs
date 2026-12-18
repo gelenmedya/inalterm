@@ -100,6 +100,8 @@ pub struct TerminalView {
     title: SharedString,
     /// A name the user gave the tab: shown in place of the program's title until cleared.
     name: Option<SharedString>,
+    /// Automatic foreground child process name detected under the shell (e.g. "Antigravity", "ssh").
+    proc_title: Option<SharedString>,
     cwd: Option<PathBuf>,
     font_size: Option<f32>,
 
@@ -109,6 +111,7 @@ pub struct TerminalView {
     exited: Option<Option<i32>>,
     exit_reported: bool,
     _events: Option<Task<()>>,
+    _proc_poll: Option<Task<()>>,
     _spawn_fallback: Option<Task<()>>,
 
     pub(crate) geometry: Option<Geometry>,
@@ -237,6 +240,7 @@ impl TerminalView {
             shell,
             title,
             name,
+            proc_title: None,
             cwd,
             font_size: None,
             engine: None,
@@ -245,6 +249,7 @@ impl TerminalView {
             exited: None,
             exit_reported: false,
             _events: None,
+            _proc_poll: None,
             _spawn_fallback: Some(fallback),
             geometry: None,
             cell_px: (8, 16),
@@ -293,10 +298,19 @@ impl TerminalView {
 
     // ---- public API ------------------------------------------------------------------------------------------------
 
-    /// What the tab shows: the title the shell set, else the shell's name.
-    /// The tab's title: the name the user gave it, else the program's.
+    /// The tab's title: the name the user gave it, else the foreground child process (when the program did not set
+    /// an OSC title of its own), else the program's or shell's title.
     pub fn title(&self) -> SharedString {
-        self.name.clone().unwrap_or_else(|| self.title.clone())
+        if let Some(name) = &self.name {
+            return name.clone();
+        }
+        if let Some(proc) = &self.proc_title {
+            let shell_name = self.shell.as_ref().map(|s| s.name.as_str()).unwrap_or("");
+            if self.title.is_empty() || self.title.as_ref() == shell_name {
+                return proc.clone();
+            }
+        }
+        self.title.clone()
     }
 
     /// The name the user gave the tab, if any.
@@ -490,6 +504,8 @@ impl TerminalView {
         let size = self.engine.as_ref().map(|e| e.size());
         self.engine = None;
         self._events = None;
+        self._proc_poll = None;
+        self.proc_title = None;
         self.exited = None;
         self.exit_reported = false;
         self.spawn_error = None;
@@ -584,6 +600,7 @@ impl TerminalView {
                 self.engine = Some(engine);
                 self.spawn_error = None;
                 self._events = Some(self.listen(rx, cx));
+                self._proc_poll = Some(self.poll_foreground_process(cx));
                 self.content_gen += 1;
             }
             Err(e) => {
@@ -596,6 +613,46 @@ impl TerminalView {
             }
         }
         cx.notify();
+    }
+
+    /// Periodically checks whether a foreground child process (e.g. Antigravity, Claude, ssh) is running under the
+    /// shell, updating `proc_title` so tabs automatically show the active program instead of just "PowerShell".
+    fn poll_foreground_process(&self, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let pid = match this.read_with(cx, |this, _| {
+                    if this.exited.is_some() {
+                        0
+                    } else {
+                        this.engine.as_ref().map_or(0, |e| e.shell_pid())
+                    }
+                }) {
+                    Ok(pid) => pid,
+                    Err(_) => break,
+                };
+                if pid == 0 {
+                    continue;
+                }
+                #[cfg(windows)]
+                let next: Option<SharedString> = cx
+                    .background_executor()
+                    .spawn(async move { crate::conpty::foreground_child_name(pid).map(SharedString::from) })
+                    .await;
+                #[cfg(not(windows))]
+                let next: Option<SharedString> = None;
+                let alive = this.update(cx, |this, cx| {
+                    if this.exited.is_none() && this.proc_title != next {
+                        this.proc_title = next;
+                        cx.emit(TerminalEvent::TitleChanged);
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
     }
 
     /// Takes the engine's events. A burst of output is handled in one batch and repaints once; a short pause after
@@ -639,6 +696,9 @@ impl TerminalView {
                 cx.emit(TerminalEvent::StatusChanged);
             }
             EngineEvent::Prompt => {
+                if self.proc_title.take().is_some() {
+                    cx.emit(TerminalEvent::TitleChanged);
+                }
                 if self.status.summary().is_some_and(|r| matches!(r.state, crate::status::State::Working | crate::status::State::Blocked)) {
                     self.status.expire();
                     cx.emit(TerminalEvent::StatusChanged);
@@ -687,6 +747,9 @@ impl TerminalView {
                 }
                 Event::ChildExit(status) => {
                     self.exited = Some(status.code());
+                    if self.proc_title.take().is_some() {
+                        cx.emit(TerminalEvent::TitleChanged);
+                    }
                     self.status.expire();
                 }
                 Event::Exit => {

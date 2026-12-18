@@ -167,6 +167,11 @@ impl Engine {
         self.io.session()
     }
 
+    /// PID of the shell process (0 if unknown).
+    pub fn shell_pid(&self) -> u32 {
+        self.io.shell_pid()
+    }
+
     /// Leaves the session running in the host for `keep_secs` for another window to take over; dropping the engine
     /// then no longer ends it. False when there is nothing to detach (the shell runs in this process).
     pub fn detach(&self, keep_secs: u32) -> bool {
@@ -243,7 +248,7 @@ mod win {
 
     /// Where the shell runs: a pseudoconsole of this process, or a session of the session host.
     pub enum Io {
-        Local { console: Console, input: Sender<Cow<'static, [u8]>> },
+        Local { console: Console, input: Sender<Cow<'static, [u8]>>, pid: u32 },
         Remote { remote: Arc<Remote>, out: Sender<ToHost>, detached: AtomicBool },
     }
 
@@ -483,7 +488,7 @@ mod win {
                 .name("inalterm-pty-read".into())
                 .spawn(move || read_loop(source, None, term, listener, tx, shared, write))?;
 
-            Ok(Io::Local { console: spawned.console, input: in_tx })
+            Ok(Io::Local { console: spawned.console, input: in_tx, pid: spawned.pid })
         }
 
         pub fn write(&self, bytes: Cow<'static, [u8]>) {
@@ -510,6 +515,13 @@ mod win {
             match self {
                 Io::Local { .. } => None,
                 Io::Remote { remote, .. } => Some(remote.session_ref()),
+            }
+        }
+
+        pub fn shell_pid(&self) -> u32 {
+            match self {
+                Io::Local { pid, .. } => *pid,
+                Io::Remote { remote, .. } => remote.pid,
             }
         }
 
@@ -768,6 +780,10 @@ mod unix {
 
         pub fn session(&self) -> Option<String> {
             None
+        }
+
+        pub fn shell_pid(&self) -> u32 {
+            0
         }
 
         pub fn detach(&self, _keep_secs: u32) -> bool {
