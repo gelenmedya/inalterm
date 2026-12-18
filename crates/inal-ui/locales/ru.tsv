@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	Терминал
+New terminal	Новый терминал
+New tab	Новая вкладка
+NEW TAB	НОВАЯ ВКЛАДКА
+New tab options	Параметры новой вкладки
+New tab with…	Новая вкладка с…
+New tab: {shell}	Новая вкладка: {shell}
+New window	Новое окно
+New window as administrator	Новое окно от имени администратора
+Administrator: 	Администратор: 
+Close	Закрыть
+close	закрыть
+Close tab	Закрыть вкладку
+Close pane	Закрыть панель
+Rename tab…	Переименовать вкладку…
+Rename tab	Переименовать вкладку
+Use the program's title	Использовать заголовок программы
+Name this tab “{name}”	Назвать эту вкладку «{name}»
+A name for this tab (empty: the program's title)	Имя для этой вкладки (пусто: заголовок программы)
+Split right	Разделить вправо
+Split left	Разделить влево
+Split down	Разделить вниз
+Split up	Разделить вверх
+Focus pane on the left	Фокус на левую панель
+Focus pane on the right	Фокус на правую панель
+Focus pane above	Фокус на верхнюю панель
+Focus pane below	Фокус на нижнюю панель
+Next tab	Следующая вкладка
+Previous tab	Предыдущая вкладка
+Move tab left	Переместить вкладку влево
+Move tab right	Переместить вкладку вправо
+Maximize pane	Развернуть панель
+Restore pane	Восстановить панель
+Even out panes	Выровнять панели
+Command palette	Палитра команд
+Type a command	Введите команду
+Quit	Выход
+Restart inalterm	Перезапустить inalterm
+Restart to update to {version}	Перезапустить для обновления до {version}
+Running programs keep running	Запущенные программы продолжат работу
+Open a shell	Открыть оболочку
+Open a new tab with	Открыть новую вкладку с
+Show or hide the file tree	Показать или скрыть дерево файлов
+Toggle file tree	Показать/скрыть дерево файлов
+Focus file tree	Фокус на дерево файлов
+Bigger font	Увеличить шрифт
+Smaller font	Уменьшить шрифт
+Reset font size	Сбросить размер шрифта
+Zoom in	Увеличить
+Zoom out	Уменьшить
+Reset zoom	Сбросить масштаб
+Keyboard shortcuts	Горячие клавиши
+Default shell…	Оболочка по умолчанию…
+Select theme…	Выбрать тему…
+Select icon theme…	Выбрать тему значков…
+Select a theme (arrows preview it)	Выберите тему (стрелки для предпросмотра)
+Select an icon theme	Выберите тему значков
+Browse more themes…	Больше тем…
+Browse more icon themes…	Больше тем значков…
+Built-in icons	Встроенные значки
+current	текущая
+default	по умолчанию
+back	назад
+move	выбор
+run	запуск
+No results	Ничего не найдено
+Nothing matches "{q}"	Ничего не найдено по запросу «{q}»
+Shell	Оболочка
+Shells	Оболочки
+Looking for shells…	Поиск оболочек…
+Copy	Копировать
+Copied	Скопировано
+Paste	Вставить
+Clear	Очистить
+Clear terminal	Очистить терминал
+Select all	Выделить всё
+Find	Найти
+Find in terminal	Найти в терминале
+Next match	Следующее совпадение
+Previous match	Предыдущее совпадение
+Close find	Закрыть поиск
+Scroll to top	Прокрутить вверх
+Scroll to bottom	Прокрутить вниз
+Restart	Перезапустить
+Restart shell	Перезапустить оболочку
+Process exited	Процесс завершён
+Process exited with code {code}	Процесс завершён (код {code})
+Could not start {shell}	Не удалось запустить {shell}
+Ready	Готово
+OK	ОК
+Files	Файлы
+Explorer	Проводник
+Open	Открыть
+Open folder	Открыть папку
+Open in terminal	Открыть в терминале
+Open terminal here	Открыть терминал здесь
+Insert path	Вставить путь
+Insert path in terminal	Вставить путь в терминал
+Copy path	Копировать путь
+Copy relative path	Копировать относительный путь
+Open in File Explorer	Открыть в Проводнике
+Reveal in File Explorer	Показать в Проводнике
+Open in rustyfiles	Открыть в rustyfiles
+Reveal in rustyfiles	Показать в rustyfiles
+New file	Новый файл
+New folder	Новая папка
+Rename	Переименовать
+Delete	Удалить
+Refresh	Обновить
+Collapse all	Свернуть всё
+Show hidden files	Показывать скрытые файлы
+Hide hidden files	Скрыть скрытые файлы
+Loading…	Загрузка…
+This folder is empty	Папка пуста
+Can't read this folder	Не удалось прочитать папку
+Couldn't create it	Не удалось создать
+Couldn't rename	Не удалось переименовать
+Couldn't open it	Не удалось открыть
+Couldn't move it to the Recycle Bin	Не удалось переместить в Корзину
+Something with this name is already here	Элемент с таким именем уже существует
+Windows doesn't allow this name	Windows запрещает это имя
+Settings	Настройки
+Look	Внешний вид
+Appearance	Внешний вид
+Theme	Тема
+Themes	Темы
+Colour mode	Цветовой режим
+Light or dark for rustyfiles' look; Black works over every backdrop	Светлый или тёмный для rustyfiles; Чёрный работает на любом фоне
+Backdrop	Фон
+What shows through the window. HyperGlass is rustyfiles' live glass	Что просвечивает через окно. HyperGlass — живое стекло rustyfiles
+Tint	Оттенок
+How much colour lies over the backdrop	Интенсивность цвета поверх фона
+From rustyfiles	Из rustyfiles
+Terminal opacity	Прозрачность терминала
+How much the terminal covers the backdrop	Насколько терминал перекрывает фон
+Accent	Акцент
+Cursor, selection and highlights, over any theme	Курсор, выделение и подсветка для любой темы
+The theme's	Из темы
+Icon theme	Тема значков
+Icon themes	Темы значков
+File tree icons	Значки дерева файлов
+Animations	Анимации
+Follow rustyfiles	Как в rustyfiles
+Follow Windows	Как в Windows
+System	Системная
+Light	Светлая
+Dark	Тёмная
+Black	Чёрная
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	Акрил
+Solid	Сплошной
+On	Вкл.
+Off	Выкл.
+Automatic	Автоматически
+Font	Шрифт
+Font size	Размер шрифта
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= и Ctrl+- меняют один терминал
+Line height	Высота строки
+Font weight	Насыщенность шрифта
+Bold text is heavier by as much	Жирный текст становится настолько же плотнее
+Light weight	Тонкий
+Normal	Обычный
+Medium	Средний
+Semibold	Полужирный
+Bold	Жирный
+Cursor	Курсор
+Bar	Черта
+Block	Блок
+Underline	Подчёркивание
+Blinking cursor	Мигающий курсор
+Copy on select	Копировать при выделении
+Default shell	Оболочка по умолчанию
+What a new tab starts	Что запускает новая вкладка
+Scrollback	Буфер прокрутки
+Lines each terminal keeps	Количество хранимых строк
+File tree	Дерево файлов
+Open at start	Открывать при запуске
+Otherwise the logo or Ctrl+Shift+B opens it	Иначе открывается логотипом или Ctrl+Shift+B
+Follow the terminal's folder	Следовать за папкой терминала
+Dimmed when shown	Приглушены при показе
+Language	Язык
+Open settings.toml	Открыть settings.toml
+Open the themes folder	Открыть папку тем
+rustyfiles' look	стиль rustyfiles
+Use rustyfiles' look	Использовать стиль rustyfiles
+Yours	Ваши
+Built in	Встроенные
+Built-in	Встроенная
+From extensions	Из расширений
+Get more themes from Zed's library	Больше тем из библиотеки Zed
+New theme	Новая тема
+Edit theme	Изменить тему
+My theme	Моя тема
+Untitled	Без названия
+Theme name	Название темы
+Save theme	Сохранить тему
+Cancel	Отмена
+Click again to delete	Нажмите ещё раз для удаления
+The theme could not be saved:	Не удалось сохранить тему:
+Window	Окно
+Background	Фон
+Panels	Панели
+Text	Текст
+Muted text	Приглушённый текст
+Lines	Строки
+Selection	Выделение
+ANSI colours, normal and bright	Цвета ANSI, обычные и яркие
+Hue	Тон
+Saturation	Насыщенность
+Lightness	Светлота
+Contrast	Контраст
+hard to read	плохо читается
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	Сохранено как тема Zed в папке тем.
+Extensions	Расширения
+Themes and icon themes from Zed's extension library	Темы и значки из библиотеки Zed
+Search	Поиск
+Search themes and icon themes	Поиск тем и значков
+Refresh the library	Обновить библиотеку
+Updating the library…	Обновление библиотеки…
+Updated {when}	Обновлено {when}
+Offline	Офлайн
+Install	Установить
+Installed	Установлено
+In use	Используется
+Installing… {pct}%	Установка… {pct}%
+Uninstall	Удалить
+Remove	Удалить
+Removing…	Удаление…
+Apply	Применить
+Update to {version}	Обновить до {version}
+Failed	Ошибка
+Retry	Повторить
+Try again	Повторить
+Icons	Значки
+themes and icons	темы и значки
+by {author}	автор: {author}
+{n} downloads	{n} загрузок
+No description.	Нет описания.
+Show more ({n})	Показать ещё ({n})
+Nothing here yet	Пока пусто
+No matches for “{query}”	Нет совпадений для «{query}»
+Try another word, or look in the other tab.	Попробуйте другое слово или другую вкладку.
+Install a theme from the Themes tab and it shows up here.	Установите тему во вкладке Темы, и она появится здесь.
+Zed's library is out of reach	Библиотека Zed недоступна
+Check the connection and try again. Installed themes keep working.	Проверьте соединение и повторите. Установленные темы работают.
+Can't reach Zed's library; showing the list saved {when}.	Библиотека Zed недоступна; сохранённый список от {when}.
+inalterm's own night and day themes. Always here, even offline.	Встроенные ночная и дневная темы inalterm. Всегда доступны, даже офлайн.
+just now	только что
+{n} min ago	{n} мин назад
+{n} h ago	{n} ч назад
+{n} days ago	{n} дн. назад
+text	текст

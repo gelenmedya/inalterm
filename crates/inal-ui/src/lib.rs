@@ -10,7 +10,6 @@
 
 pub mod i18n;
 mod i18n_tr;
-mod i18n_zh;
 pub mod icons;
 pub mod look;
 pub mod motion;

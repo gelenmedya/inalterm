@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	終端機
+New terminal	新增終端機
+New tab	新分頁
+NEW TAB	新分頁
+New tab options	新分頁選項
+New tab with…	以指定 Shell 開啟新分頁…
+New tab: {shell}	新分頁: {shell}
+New window	新視窗
+New window as administrator	以系統管理員身分開啟新視窗
+Administrator: 	系統管理員：
+Close	關閉
+close	關閉
+Close tab	關閉分頁
+Close pane	關閉窗格
+Rename tab…	重新命名分頁…
+Rename tab	重新命名分頁
+Use the program's title	使用程式標題
+Name this tab “{name}”	將此分頁命名為「{name}」
+A name for this tab (empty: the program's title)	此分頁的名稱（留空則使用程式標題）
+Split right	向右分割
+Split left	向左分割
+Split down	向下分割
+Split up	向上分割
+Focus pane on the left	聚焦左側窗格
+Focus pane on the right	聚焦右側窗格
+Focus pane above	聚焦上方窗格
+Focus pane below	聚焦下方窗格
+Next tab	下一個分頁
+Previous tab	上一個分頁
+Move tab left	向左移動分頁
+Move tab right	向右移動分頁
+Maximize pane	最大化窗格
+Restore pane	還原窗格
+Even out panes	均分窗格
+Command palette	命令面板
+Type a command	輸入命令
+Quit	結束
+Restart inalterm	重新啟動 inalterm
+Restart to update to {version}	重新啟動以更新至 {version}
+Running programs keep running	執行中的程式將保持運作
+Open a shell	開啟 Shell
+Open a new tab with	開啟新分頁
+Show or hide the file tree	顯示或隱藏檔案樹
+Toggle file tree	切換檔案樹
+Focus file tree	聚焦檔案樹
+Bigger font	放大字型
+Smaller font	縮小字型
+Reset font size	重設字型大小
+Zoom in	放大
+Zoom out	縮小
+Reset zoom	重設縮放
+Keyboard shortcuts	鍵盤快速鍵
+Default shell…	預設 Shell…
+Select theme…	選擇主題…
+Select icon theme…	選擇圖示主題…
+Select a theme (arrows preview it)	選擇主題（方向鍵可預覽）
+Select an icon theme	選擇圖示主題
+Browse more themes…	瀏覽更多主題…
+Browse more icon themes…	瀏覽更多圖示主題…
+Built-in icons	內建圖示
+current	目前
+default	預設
+back	返回
+move	移動
+run	執行
+No results	無結果
+Nothing matches "{q}"	沒有符合「{q}」的項目
+Shell	Shell
+Shells	Shell
+Looking for shells…	正在尋找 Shell…
+Copy	複製
+Copied	已複製
+Paste	貼上
+Clear	清除
+Clear terminal	清除終端機
+Select all	全選
+Find	尋找
+Find in terminal	在終端機中尋找
+Next match	下一個符合項
+Previous match	上一個符合項
+Close find	關閉尋找
+Scroll to top	捲動到頂部
+Scroll to bottom	捲動到底部
+Restart	重新啟動
+Restart shell	重新啟動 Shell
+Process exited	處理程序已結束
+Process exited with code {code}	處理程序已結束 (代碼 {code})
+Could not start {shell}	無法啟動 {shell}
+Ready	就緒
+OK	確定
+Files	檔案
+Explorer	檔案總管
+Open	開啟
+Open folder	開啟資料夾
+Open in terminal	在終端機中開啟
+Open terminal here	在此開啟終端機
+Insert path	插入路徑
+Insert path in terminal	將路徑插入終端機
+Copy path	複製路徑
+Copy relative path	複製相對路徑
+Open in File Explorer	在檔案總管中開啟
+Reveal in File Explorer	在檔案總管中顯示
+Open in rustyfiles	在 rustyfiles 中開啟
+Reveal in rustyfiles	在 rustyfiles 中顯示
+New file	新增檔案
+New folder	新增資料夾
+Rename	重新命名
+Delete	刪除
+Refresh	重新整理
+Collapse all	全部摺疊
+Show hidden files	顯示隱藏檔案
+Hide hidden files	隱藏隱藏檔案
+Loading…	載入中…
+This folder is empty	此資料夾是空的
+Can't read this folder	無法讀取此資料夾
+Couldn't create it	無法建立
+Couldn't rename	無法重新命名
+Couldn't open it	無法開啟
+Couldn't move it to the Recycle Bin	無法移至資源回收筒
+Something with this name is already here	已有同名項目
+Windows doesn't allow this name	Windows 不允許此名稱
+Settings	設定
+Look	外觀
+Appearance	外觀
+Theme	佈景主題
+Themes	佈景主題
+Colour mode	色彩模式
+Light or dark for rustyfiles' look; Black works over every backdrop	rustyfiles 淺色/深色風格；純黑適用所有背景
+Backdrop	背景效果
+What shows through the window. HyperGlass is rustyfiles' live glass	視窗透出的背景效果（HyperGlass 為 rustyfiles 即時玻璃）
+Tint	色調
+How much colour lies over the backdrop	背景疊加色彩濃度
+From rustyfiles	來自 rustyfiles
+Terminal opacity	終端機不透明度
+How much the terminal covers the backdrop	終端機遮蓋背景的程度
+Accent	強調色
+Cursor, selection and highlights, over any theme	適用於所有主題的游標、選取與醒目提示
+The theme's	主題預設
+Icon theme	圖示主題
+Icon themes	圖示主題
+File tree icons	檔案樹圖示
+Animations	動畫
+Follow rustyfiles	跟隨 rustyfiles
+Follow Windows	跟隨 Windows
+System	跟隨系統
+Light	淺色
+Dark	深色
+Black	純黑
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	壓克力
+Solid	不透明
+On	開啟
+Off	關閉
+Automatic	自動
+Font	字型
+Font size	字型大小
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= 與 Ctrl+- 僅調整目前終端機
+Line height	行高
+Font weight	字重
+Bold text is heavier by as much	粗體文字也會依比例加粗
+Light weight	細體
+Normal	標準
+Medium	中等
+Semibold	半粗體
+Bold	粗體
+Cursor	游標
+Bar	直線
+Block	方塊
+Underline	底線
+Blinking cursor	閃爍游標
+Copy on select	選取即複製
+Default shell	預設 Shell
+What a new tab starts	新分頁啟動的 Shell
+Scrollback	捲動歷史
+Lines each terminal keeps	每個終端機保留的行數
+File tree	檔案樹
+Open at start	啟動時開啟
+Otherwise the logo or Ctrl+Shift+B opens it	否則點擊圖示或按 Ctrl+Shift+B 開啟
+Follow the terminal's folder	跟隨終端機資料夾
+Dimmed when shown	顯示時變暗
+Language	語言
+Open settings.toml	開啟 settings.toml
+Open the themes folder	開啟主題資料夾
+rustyfiles' look	rustyfiles 外觀
+Use rustyfiles' look	使用 rustyfiles 外觀
+Yours	自訂
+Built in	內建
+Built-in	內建
+From extensions	來自擴充功能
+Get more themes from Zed's library	從 Zed 庫取得更多主題
+New theme	新增主題
+Edit theme	編輯主題
+My theme	我的主題
+Untitled	未命名
+Theme name	主題名稱
+Save theme	儲存主題
+Cancel	取消
+Click again to delete	再次點擊以刪除
+The theme could not be saved:	無法儲存主題：
+Window	視窗
+Background	背景
+Panels	面板
+Text	文字
+Muted text	淡化文字
+Lines	行
+Selection	選取範圍
+ANSI colours, normal and bright	ANSI 色彩（一般與高亮）
+Hue	色相
+Saturation	飽和度
+Lightness	亮度
+Contrast	對比度
+hard to read	不易辨識
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	已作為 Zed 主題檔儲存至主題資料夾。
+Extensions	擴充功能
+Themes and icon themes from Zed's extension library	來自 Zed 擴充庫的主題與圖示
+Search	搜尋
+Search themes and icon themes	搜尋主題與圖示主題
+Refresh the library	重新整理庫
+Updating the library…	正在更新庫…
+Updated {when}	更新於 {when}
+Offline	離線
+Install	安裝
+Installed	已安裝
+In use	使用中
+Installing… {pct}%	正在安裝… {pct}%
+Uninstall	解除安裝
+Remove	移除
+Removing…	正在移除…
+Apply	套用
+Update to {version}	更新至 {version}
+Failed	失敗
+Retry	重試
+Try again	重試
+Icons	圖示
+themes and icons	主題與圖示
+by {author}	作者：{author}
+{n} downloads	{n} 次下載
+No description.	無說明。
+Show more ({n})	顯示更多 ({n})
+Nothing here yet	這裡還沒有內容
+No matches for “{query}”	找不到「{query}」的符合項目
+Try another word, or look in the other tab.	請嘗試其他關鍵字，或查看另一個分頁。
+Install a theme from the Themes tab and it shows up here.	在「主題」分頁安裝主題後會顯示在此。
+Zed's library is out of reach	無法連線 Zed 庫
+Check the connection and try again. Installed themes keep working.	請檢查網路後重試。已安裝的主題仍可正常使用。
+Can't reach Zed's library; showing the list saved {when}.	無法連線 Zed 庫，顯示 {when} 儲存的清單。
+inalterm's own night and day themes. Always here, even offline.	inalterm 內建的深色與淺色佈景主題，離線也可使用。
+just now	剛剛
+{n} min ago	{n} 分鐘前
+{n} h ago	{n} 小時前
+{n} days ago	{n} 天前
+text	文字

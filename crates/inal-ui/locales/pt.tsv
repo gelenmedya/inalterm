@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	Terminal
+New terminal	Novo terminal
+New tab	Nova aba
+NEW TAB	NOVA ABA
+New tab options	Opções de nova aba
+New tab with…	Nova aba com…
+New tab: {shell}	Nova aba: {shell}
+New window	Nova janela
+New window as administrator	Nova janela como administrador
+Administrator: 	Administrador: 
+Close	Fechar
+close	fechar
+Close tab	Fechar aba
+Close pane	Fechar painel
+Rename tab…	Renomear aba…
+Rename tab	Renomear aba
+Use the program's title	Usar o título do programa
+Name this tab “{name}”	Nomear esta aba “{name}”
+A name for this tab (empty: the program's title)	Nome para esta aba (vazio: título do programa)
+Split right	Dividir à direita
+Split left	Dividir à esquerda
+Split down	Dividir abaixo
+Split up	Dividir acima
+Focus pane on the left	Focar painel à esquerda
+Focus pane on the right	Focar painel à direita
+Focus pane above	Focar painel acima
+Focus pane below	Focar painel abaixo
+Next tab	Próxima aba
+Previous tab	Aba anterior
+Move tab left	Mover aba para a esquerda
+Move tab right	Mover aba para a direita
+Maximize pane	Maximizar painel
+Restore pane	Restaurar painel
+Even out panes	Nivelar painéis
+Command palette	Paleta de comandos
+Type a command	Digite um comando
+Quit	Sair
+Restart inalterm	Reiniciar o inalterm
+Restart to update to {version}	Reiniciar para atualizar para {version}
+Running programs keep running	Os programas em execução continuam rodando
+Open a shell	Abrir um shell
+Open a new tab with	Abrir nova aba com
+Show or hide the file tree	Mostrar ou ocultar árvore de arquivos
+Toggle file tree	Alternar árvore de arquivos
+Focus file tree	Focar árvore de arquivos
+Bigger font	Aumentar fonte
+Smaller font	Diminuir fonte
+Reset font size	Redefinir tamanho da fonte
+Zoom in	Aumentar zoom
+Zoom out	Diminuir zoom
+Reset zoom	Redefinir zoom
+Keyboard shortcuts	Atalhos de teclado
+Default shell…	Shell padrão…
+Select theme…	Selecionar tema…
+Select icon theme…	Selecionar tema de ícones…
+Select a theme (arrows preview it)	Escolha um tema (setas pré-visualizam)
+Select an icon theme	Escolha um tema de ícones
+Browse more themes…	Explorar mais temas…
+Browse more icon themes…	Explorar mais temas de ícones…
+Built-in icons	Ícones integrados
+current	atual
+default	padrão
+back	voltar
+move	mover
+run	executar
+No results	Sem resultados
+Nothing matches "{q}"	Nada corresponde a “{q}”
+Shell	Shell
+Shells	Shells
+Looking for shells…	Procurando shells…
+Copy	Copiar
+Copied	Copiado
+Paste	Colar
+Clear	Limpar
+Clear terminal	Limpar terminal
+Select all	Selecionar tudo
+Find	Localizar
+Find in terminal	Localizar no terminal
+Next match	Próxima ocorrência
+Previous match	Ocorrência anterior
+Close find	Fechar busca
+Scroll to top	Rolar para o topo
+Scroll to bottom	Rolar para o fim
+Restart	Reiniciar
+Restart shell	Reiniciar shell
+Process exited	Processo encerrado
+Process exited with code {code}	Processo encerrado (código {code})
+Could not start {shell}	Não foi possível iniciar {shell}
+Ready	Pronto
+OK	OK
+Files	Arquivos
+Explorer	Explorador
+Open	Abrir
+Open folder	Abrir pasta
+Open in terminal	Abrir no terminal
+Open terminal here	Abrir terminal aqui
+Insert path	Inserir caminho
+Insert path in terminal	Inserir caminho no terminal
+Copy path	Copiar caminho
+Copy relative path	Copiar caminho relativo
+Open in File Explorer	Abrir no Explorador
+Reveal in File Explorer	Mostrar no Explorador
+Open in rustyfiles	Abrir no rustyfiles
+Reveal in rustyfiles	Mostrar no rustyfiles
+New file	Novo arquivo
+New folder	Nova pasta
+Rename	Renomear
+Delete	Excluir
+Refresh	Atualizar
+Collapse all	Recolher tudo
+Show hidden files	Mostrar arquivos ocultos
+Hide hidden files	Ocultar arquivos ocultos
+Loading…	Carregando…
+This folder is empty	Esta pasta está vazia
+Can't read this folder	Não foi possível ler esta pasta
+Couldn't create it	Não foi possível criar
+Couldn't rename	Não foi possível renomear
+Couldn't open it	Não foi possível abrir
+Couldn't move it to the Recycle Bin	Não foi possível mover para a Lixeira
+Something with this name is already here	Já existe algo com este nome
+Windows doesn't allow this name	O Windows não permite este nome
+Settings	Configurações
+Look	Aparência
+Appearance	Aparência
+Theme	Tema
+Themes	Temas
+Colour mode	Modo de cor
+Light or dark for rustyfiles' look; Black works over every backdrop	Claro ou escuro para o visual rustyfiles; Preto funciona em qualquer fundo
+Backdrop	Fundo
+What shows through the window. HyperGlass is rustyfiles' live glass	O que aparece atrás da janela. HyperGlass é o vidro ao vivo do rustyfiles
+Tint	Tonalidade
+How much colour lies over the backdrop	Intensidade de cor sobre o fundo
+From rustyfiles	De rustyfiles
+Terminal opacity	Opacidade do terminal
+How much the terminal covers the backdrop	Quanto o terminal cobre o fundo
+Accent	Destaque
+Cursor, selection and highlights, over any theme	Cursor, seleção e destaques sobre qualquer tema
+The theme's	Do tema
+Icon theme	Tema de ícones
+Icon themes	Temas de ícones
+File tree icons	Ícones da árvore de arquivos
+Animations	Animações
+Follow rustyfiles	Seguir rustyfiles
+Follow Windows	Seguir Windows
+System	Sistema
+Light	Claro
+Dark	Escuro
+Black	Preto
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	Acrílico
+Solid	Sólido
+On	Ligado
+Off	Desligado
+Automatic	Automático
+Font	Fonte
+Font size	Tamanho da fonte
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= e Ctrl+- alteram um terminal
+Line height	Altura da linha
+Font weight	Peso da fonte
+Bold text is heavier by as much	O texto em negrito também fica mais espesso
+Light weight	Leve
+Normal	Normal
+Medium	Médio
+Semibold	Seminegrito
+Bold	Negrito
+Cursor	Cursor
+Bar	Barra
+Block	Bloco
+Underline	Sublinhado
+Blinking cursor	Cursor piscante
+Copy on select	Copiar ao selecionar
+Default shell	Shell padrão
+What a new tab starts	O que uma nova aba inicia
+Scrollback	Histórico
+Lines each terminal keeps	Linhas mantidas por terminal
+File tree	Árvore de arquivos
+Open at start	Abrir ao iniciar
+Otherwise the logo or Ctrl+Shift+B opens it	Caso contrário, o logo ou Ctrl+Shift+B abre
+Follow the terminal's folder	Seguir pasta do terminal
+Dimmed when shown	Esmaecidos quando exibidos
+Language	Idioma
+Open settings.toml	Abrir settings.toml
+Open the themes folder	Abrir pasta de temas
+rustyfiles' look	visual rustyfiles
+Use rustyfiles' look	Usar visual rustyfiles
+Yours	Seus
+Built in	Integrados
+Built-in	Integrado
+From extensions	De extensões
+Get more themes from Zed's library	Mais temas na biblioteca Zed
+New theme	Novo tema
+Edit theme	Editar tema
+My theme	Meu tema
+Untitled	Sem título
+Theme name	Nome do tema
+Save theme	Salvar tema
+Cancel	Cancelar
+Click again to delete	Clique novamente para excluir
+The theme could not be saved:	Não foi possível salvar o tema:
+Window	Janela
+Background	Fundo
+Panels	Painéis
+Text	Texto
+Muted text	Texto suave
+Lines	Linhas
+Selection	Seleção
+ANSI colours, normal and bright	Cores ANSI, normais e brilhantes
+Hue	Matiz
+Saturation	Saturação
+Lightness	Luminosidade
+Contrast	Contraste
+hard to read	difícil de ler
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	Salvo como tema Zed na pasta de temas.
+Extensions	Extensões
+Themes and icon themes from Zed's extension library	Temas e ícones da biblioteca Zed
+Search	Pesquisar
+Search themes and icon themes	Buscar temas e ícones
+Refresh the library	Atualizar biblioteca
+Updating the library…	Atualizando biblioteca…
+Updated {when}	Atualizado {when}
+Offline	Offline
+Install	Instalar
+Installed	Instalado
+In use	Em uso
+Installing… {pct}%	Instalando… {pct}%
+Uninstall	Desinstalar
+Remove	Remover
+Removing…	Removendo…
+Apply	Aplicar
+Update to {version}	Atualizar para {version}
+Failed	Falhou
+Retry	Tentar novamente
+Try again	Tentar novamente
+Icons	Ícones
+themes and icons	temas e ícones
+by {author}	por {author}
+{n} downloads	{n} downloads
+No description.	Sem descrição.
+Show more ({n})	Mostrar mais ({n})
+Nothing here yet	Nada aqui ainda
+No matches for “{query}”	Sem resultados para “{query}”
+Try another word, or look in the other tab.	Tente outra palavra ou veja na outra aba.
+Install a theme from the Themes tab and it shows up here.	Instale um tema na aba Temas e ele aparecerá aqui.
+Zed's library is out of reach	Biblioteca Zed inacessível
+Check the connection and try again. Installed themes keep working.	Verifique a conexão e tente novamente. Temas instalados continuam funcionando.
+Can't reach Zed's library; showing the list saved {when}.	Não foi possível acessar a biblioteca Zed; exibindo lista salva {when}.
+inalterm's own night and day themes. Always here, even offline.	Os temas claro e escuro integrados do inalterm. Sempre disponíveis, mesmo offline.
+just now	agora
+{n} min ago	há {n} min
+{n} h ago	há {n} h
+{n} days ago	há {n} dias
+text	texto

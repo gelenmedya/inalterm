@@ -1280,17 +1280,24 @@ impl Render for SettingsPage {
         let follow = self.switch("follow", s.follow_cwd, |s| s.follow_cwd = !s.follow_cwd, cx);
         let tree_at_start = self.switch("tree-at-start", s.show_file_tree, |s| s.show_file_tree = !s.show_file_tree, cx);
         let hidden = self.switch("hidden", s.show_hidden, |s| s.show_hidden = !s.show_hidden, cx);
-        let language = self.segmented(
-            "language",
-            &[("inherit", t!("Automatic")), ("en", "English"), ("tr", "Türkçe"), ("zh", "中文")],
-            &s.language,
-            |s, v| {
-                s.language = v.into();
-                // "inherit" falls back to rustyfiles' --lang, then Windows'
-                inal_ui::i18n::init(Some(v), crate::LANG_ARG.get().and_then(|a| a.as_deref()));
-            },
-            cx,
-        );
+        let mut lang_chips = vec![chip(t!("Automatic"), s.language.is_empty() || s.language.eq_ignore_ascii_case("inherit"), |cx| {
+            Settings::update(cx, |s| {
+                s.language = "inherit".into();
+                inal_ui::i18n::init(Some("inherit"), crate::LANG_ARG.get().and_then(|a| a.as_deref()));
+            });
+            cx.refresh_windows();
+        })];
+        for &(code, label) in inal_ui::i18n::LANGUAGES {
+            let active = s.language.eq_ignore_ascii_case(code) || (code == "zh-cn" && s.language.eq_ignore_ascii_case("zh"));
+            lang_chips.push(chip(label, active, move |cx| {
+                Settings::update(cx, |s| {
+                    s.language = code.into();
+                    inal_ui::i18n::init(Some(code), crate::LANG_ARG.get().and_then(|a| a.as_deref()));
+                });
+                cx.refresh_windows();
+            }));
+        }
+        let language = self.chips("language", lang_chips, cx);
 
         let r = |this: &Self, label: &'static str, hint: Option<&'static str>, control: AnyElement| this.row(label, hint, control, stack, &p);
         let look_rows = vec![

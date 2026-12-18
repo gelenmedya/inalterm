@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	Terminal
+New terminal	Nowy terminal
+New tab	Nowa karta
+NEW TAB	NOWA KARTA
+New tab options	Opcje nowej karty
+New tab with…	Nowa karta z…
+New tab: {shell}	Nowa karta: {shell}
+New window	Nowe okno
+New window as administrator	Nowe okno jako administrator
+Administrator: 	Administrator: 
+Close	Zamknij
+close	zamknij
+Close tab	Zamknij kartę
+Close pane	Zamknij panel
+Rename tab…	Zmień nazwę karty…
+Rename tab	Zmień nazwę karty
+Use the program's title	Użyj tytułu programu
+Name this tab “{name}”	Nazwij tę kartę „{name}”
+A name for this tab (empty: the program's title)	Nazwa tej karty (puste: tytuł programu)
+Split right	Podziel w prawo
+Split left	Podziel w lewo
+Split down	Podziel w dół
+Split up	Podziel w górę
+Focus pane on the left	Aktywuj lewy panel
+Focus pane on the right	Aktywuj prawy panel
+Focus pane above	Aktywuj górny panel
+Focus pane below	Aktywuj dolny panel
+Next tab	Następna karta
+Previous tab	Poprzednia karta
+Move tab left	Przesuń kartę w lewo
+Move tab right	Przesuń kartę w prawo
+Maximize pane	Maksymalizuj panel
+Restore pane	Przywróć panel
+Even out panes	Wyrównaj panele
+Command palette	Paleta poleceń
+Type a command	Wpisz polecenie
+Quit	Zakończ
+Restart inalterm	Uruchom ponownie inalterm
+Restart to update to {version}	Uruchom ponownie, aby zaktualizować do {version}
+Running programs keep running	Uruchomione programy działają nadal
+Open a shell	Otwórz powłokę
+Open a new tab with	Otwórz nową kartę z
+Show or hide the file tree	Pokaż lub ukryj drzewo plików
+Toggle file tree	Przełącz drzewo plików
+Focus file tree	Aktywuj drzewo plików
+Bigger font	Powiększ czcionkę
+Smaller font	Pomniejsz czcionkę
+Reset font size	Resetuj rozmiar czcionki
+Zoom in	Powiększ
+Zoom out	Pomniejsz
+Reset zoom	Resetuj powiększenie
+Keyboard shortcuts	Skróty klawiszowe
+Default shell…	Domyślna powłoka…
+Select theme…	Wybierz motyw…
+Select icon theme…	Wybierz motyw ikon…
+Select a theme (arrows preview it)	Wybierz motyw (strzałki podglądają)
+Select an icon theme	Wybierz motyw ikon
+Browse more themes…	Przeglądaj więcej motywów…
+Browse more icon themes…	Przeglądaj więcej motywów ikon…
+Built-in icons	Wbudowane ikony
+current	bieżący
+default	domyślny
+back	wstecz
+move	przesuń
+run	uruchom
+No results	Brak wyników
+Nothing matches "{q}"	Brak wyników dla „{q}”
+Shell	Powłoka
+Shells	Powłoki
+Looking for shells…	Szukanie powłok…
+Copy	Kopiuj
+Copied	Skopiowano
+Paste	Wklej
+Clear	Wyczyść
+Clear terminal	Wyczyść terminal
+Select all	Zaznacz wszystko
+Find	Szukaj
+Find in terminal	Szukaj w terminalu
+Next match	Następne dopasowanie
+Previous match	Poprzednie dopasowanie
+Close find	Zamknij wyszukiwanie
+Scroll to top	Przewiń na górę
+Scroll to bottom	Przewiń na dół
+Restart	Uruchom ponownie
+Restart shell	Uruchom powłokę ponownie
+Process exited	Proces zakończony
+Process exited with code {code}	Proces zakończony (kod {code})
+Could not start {shell}	Nie można uruchomić {shell}
+Ready	Gotowe
+OK	OK
+Files	Pliki
+Explorer	Eksplorator
+Open	Otwórz
+Open folder	Otwórz folder
+Open in terminal	Otwórz w terminalu
+Open terminal here	Otwórz terminal tutaj
+Insert path	Wstaw ścieżkę
+Insert path in terminal	Wstaw ścieżkę w terminalu
+Copy path	Kopiuj ścieżkę
+Copy relative path	Kopiuj ścieżkę względną
+Open in File Explorer	Otwórz w Eksploratorze
+Reveal in File Explorer	Pokaż w Eksploratorze
+Open in rustyfiles	Otwórz w rustyfiles
+Reveal in rustyfiles	Pokaż w rustyfiles
+New file	Nowy plik
+New folder	Nowy folder
+Rename	Zmień nazwę
+Delete	Usuń
+Refresh	Odśwież
+Collapse all	Zwiń wszystko
+Show hidden files	Pokaż ukryte pliki
+Hide hidden files	Ukryj ukryte pliki
+Loading…	Ładowanie…
+This folder is empty	Ten folder jest pusty
+Can't read this folder	Nie można odczytać folderu
+Couldn't create it	Nie można utworzyć
+Couldn't rename	Nie można zmienić nazwy
+Couldn't open it	Nie można otworzyć
+Couldn't move it to the Recycle Bin	Nie można przenieść do Kosza
+Something with this name is already here	Element o tej nazwie już istnieje
+Windows doesn't allow this name	Windows nie zezwala na tę nazwę
+Settings	Ustawienia
+Look	Wygląd
+Appearance	Wygląd
+Theme	Motyw
+Themes	Motywy
+Colour mode	Tryb kolorów
+Light or dark for rustyfiles' look; Black works over every backdrop	Jasny lub ciemny dla rustyfiles; Czarny działa na każdym tle
+Backdrop	Tło
+What shows through the window. HyperGlass is rustyfiles' live glass	Co prześwituje przez okno. HyperGlass to żywe szkło rustyfiles
+Tint	Odcień
+How much colour lies over the backdrop	Intensywność koloru na tle
+From rustyfiles	Z rustyfiles
+Terminal opacity	Krycie terminala
+How much the terminal covers the backdrop	Jak bardzo terminal zakrywa tło
+Accent	Akcent
+Cursor, selection and highlights, over any theme	Kursor, zaznaczenie i podświetlenia dla każdego motywu
+The theme's	Z motywu
+Icon theme	Motyw ikon
+Icon themes	Motywy ikon
+File tree icons	Ikony drzewa plików
+Animations	Animacje
+Follow rustyfiles	Jak rustyfiles
+Follow Windows	Jak Windows
+System	Systemowy
+Light	Jasny
+Dark	Ciemny
+Black	Czarny
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	Akryl
+Solid	Jednolity
+On	Wł.
+Off	Wył.
+Automatic	Automatyczny
+Font	Czcionka
+Font size	Rozmiar czcionki
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= i Ctrl+- zmieniają jeden terminal
+Line height	Wysokość linii
+Font weight	Grubość czcionki
+Bold text is heavier by as much	Pogrubiony tekst jest odpowiednio grubszy
+Light weight	Lekka
+Normal	Zwykła
+Medium	Średnia
+Semibold	Półgruba
+Bold	Gruba
+Cursor	Kursor
+Bar	Kreska
+Block	Blok
+Underline	Podkreślenie
+Blinking cursor	Migający kursor
+Copy on select	Kopiuj przy zaznaczeniu
+Default shell	Domyślna powłoka
+What a new tab starts	Co uruchamia nowa karta
+Scrollback	Historia
+Lines each terminal keeps	Liczba linii w historii
+File tree	Drzewo plików
+Open at start	Otwórz przy starcie
+Otherwise the logo or Ctrl+Shift+B opens it	Inaczej otwiera go logo lub Ctrl+Shift+B
+Follow the terminal's folder	Śledź folder terminala
+Dimmed when shown	Przyciemnione po wyświetleniu
+Language	Język
+Open settings.toml	Otwórz settings.toml
+Open the themes folder	Otwórz folder motywów
+rustyfiles' look	wygląd rustyfiles
+Use rustyfiles' look	Użyj wyglądu rustyfiles
+Yours	Twoje
+Built in	Wbudowane
+Built-in	Wbudowany
+From extensions	Z rozszerzeń
+Get more themes from Zed's library	Więcej motywów z biblioteki Zed
+New theme	Nowy motyw
+Edit theme	Edytuj motyw
+My theme	Mój motyw
+Untitled	Bez tytułu
+Theme name	Nazwa motywu
+Save theme	Zapisz motyw
+Cancel	Anuluj
+Click again to delete	Kliknij ponownie, aby usunąć
+The theme could not be saved:	Nie udało się zapisać motywu:
+Window	Okno
+Background	Tło
+Panels	Panele
+Text	Tekst
+Muted text	Przygaszony tekst
+Lines	Linie
+Selection	Zaznaczenie
+ANSI colours, normal and bright	Kolory ANSI, zwykłe i jasne
+Hue	Odcień
+Saturation	Nasycenie
+Lightness	Jasność
+Contrast	Kontrast
+hard to read	trudne do odczytania
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	Zapisano jako motyw Zed w folderze motywów.
+Extensions	Rozszerzenia
+Themes and icon themes from Zed's extension library	Motywy i ikony z biblioteki Zed
+Search	Szukaj
+Search themes and icon themes	Szukaj motywów i ikon
+Refresh the library	Odśwież bibliotekę
+Updating the library…	Aktualizowanie biblioteki…
+Updated {when}	Zaktualizowano {when}
+Offline	Offline
+Install	Zainstaluj
+Installed	Zainstalowano
+In use	W użyciu
+Installing… {pct}%	Instalowanie… {pct}%
+Uninstall	Odinstaluj
+Remove	Usuń
+Removing…	Usuwanie…
+Apply	Zastosuj
+Update to {version}	Zaktualizuj do {version}
+Failed	Błąd
+Retry	Ponów
+Try again	Spróbuj ponownie
+Icons	Ikony
+themes and icons	motywy i ikony
+by {author}	autor: {author}
+{n} downloads	{n} pobrań
+No description.	Brak opisu.
+Show more ({n})	Pokaż więcej ({n})
+Nothing here yet	Jeszcze nic tu nie ma
+No matches for “{query}”	Brak wyników dla „{query}”
+Try another word, or look in the other tab.	Spróbuj innego słowa lub zajrzyj na drugą kartę.
+Install a theme from the Themes tab and it shows up here.	Zainstaluj motyw z karty Motywy, a pojawi się tutaj.
+Zed's library is out of reach	Biblioteka Zed niedostępna
+Check the connection and try again. Installed themes keep working.	Sprawdź połączenie i spróbuj ponownie. Zainstalowane motywy nadal działają.
+Can't reach Zed's library; showing the list saved {when}.	Brak połączenia z biblioteką Zed; lista zapisana {when}.
+inalterm's own night and day themes. Always here, even offline.	Wbudowane motywy nocny i dzienny inalterm. Zawsze dostępne, nawet offline.
+just now	przed chwilą
+{n} min ago	{n} min temu
+{n} h ago	{n} godz. temu
+{n} days ago	{n} dni temu
+text	tekst

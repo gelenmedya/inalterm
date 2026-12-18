@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	Terminal
+New terminal	Ny terminal
+New tab	Ny flik
+NEW TAB	NY FLIK
+New tab options	Alternativ för ny flik
+New tab with…	Ny flik med…
+New tab: {shell}	Ny flik: {shell}
+New window	Nytt fönster
+New window as administrator	Nytt fönster som administratör
+Administrator: 	Administratör: 
+Close	Stäng
+close	stäng
+Close tab	Stäng flik
+Close pane	Stäng ruta
+Rename tab…	Byt namn på flik…
+Rename tab	Byt namn på flik
+Use the program's title	Använd programmets titel
+Name this tab “{name}”	Ge denna flik namnet ”{name}”
+A name for this tab (empty: the program's title)	Namn på denna flik (tomt: programmets titel)
+Split right	Dela åt höger
+Split left	Dela åt vänster
+Split down	Dela nedåt
+Split up	Dela uppåt
+Focus pane on the left	Fokusera vänster ruta
+Focus pane on the right	Fokusera höger ruta
+Focus pane above	Fokusera övre ruta
+Focus pane below	Fokusera nedre ruta
+Next tab	Nästa flik
+Previous tab	Föregående flik
+Move tab left	Flytta flik åt vänster
+Move tab right	Flytta flik åt höger
+Maximize pane	Maximera ruta
+Restore pane	Återställ ruta
+Even out panes	Jämna ut rutor
+Command palette	Kommandopalett
+Type a command	Skriv ett kommando
+Quit	Avsluta
+Restart inalterm	Starta om inalterm
+Restart to update to {version}	Starta om för att uppdatera till {version}
+Running programs keep running	Körande program fortsätter att köras
+Open a shell	Öppna ett skal
+Open a new tab with	Öppna ny flik med
+Show or hide the file tree	Visa eller dölj filträdet
+Toggle file tree	Visa/dölj filträd
+Focus file tree	Fokusera filträd
+Bigger font	Större text
+Smaller font	Mindre text
+Reset font size	Återställ textstorlek
+Zoom in	Zooma in
+Zoom out	Zooma ut
+Reset zoom	Återställ zoom
+Keyboard shortcuts	Kortkommandon
+Default shell…	Standardskal…
+Select theme…	Välj tema…
+Select icon theme…	Välj ikontema…
+Select a theme (arrows preview it)	Välj tema (pilar förhandsgranskar)
+Select an icon theme	Välj ikontema
+Browse more themes…	Bläddra bland fler teman…
+Browse more icon themes…	Bläddra bland fler ikonteman…
+Built-in icons	Inbyggda ikoner
+current	aktuell
+default	standard
+back	tillbaka
+move	flytta
+run	kör
+No results	Inga resultat
+Nothing matches "{q}"	Inget matchar ”{q}”
+Shell	Skal
+Shells	Skal
+Looking for shells…	Söker efter skal…
+Copy	Kopiera
+Copied	Kopierad
+Paste	Klistra in
+Clear	Rensa
+Clear terminal	Rensa terminal
+Select all	Markera allt
+Find	Sök
+Find in terminal	Sök i terminalen
+Next match	Nästa träff
+Previous match	Föregående träff
+Close find	Stäng sökning
+Scroll to top	Rulla till toppen
+Scroll to bottom	Rulla till botten
+Restart	Starta om
+Restart shell	Starta om skal
+Process exited	Processen avslutades
+Process exited with code {code}	Processen avslutades (kod {code})
+Could not start {shell}	Kunde inte starta {shell}
+Ready	Redo
+OK	OK
+Files	Filer
+Explorer	Utforskaren
+Open	Öppna
+Open folder	Öppna mapp
+Open in terminal	Öppna i terminal
+Open terminal here	Öppna terminal här
+Insert path	Infoga sökväg
+Insert path in terminal	Infoga sökväg i terminalen
+Copy path	Kopiera sökväg
+Copy relative path	Kopiera relativ sökväg
+Open in File Explorer	Öppna i Utforskaren
+Reveal in File Explorer	Visa i Utforskaren
+Open in rustyfiles	Öppna i rustyfiles
+Reveal in rustyfiles	Visa i rustyfiles
+New file	Ny fil
+New folder	Ny mapp
+Rename	Byt namn
+Delete	Ta bort
+Refresh	Uppdatera
+Collapse all	Fäll ihop alla
+Show hidden files	Visa dolda filer
+Hide hidden files	Dölj dolda filer
+Loading…	Laddar…
+This folder is empty	Mappen är tom
+Can't read this folder	Kan inte läsa mappen
+Couldn't create it	Kunde inte skapa
+Couldn't rename	Kunde inte byta namn
+Couldn't open it	Kunde inte öppna
+Couldn't move it to the Recycle Bin	Kunde inte flytta till papperskorgen
+Something with this name is already here	Något med det namnet finns redan
+Windows doesn't allow this name	Windows tillåter inte det namnet
+Settings	Inställningar
+Look	Utseende
+Appearance	Utseende
+Theme	Tema
+Themes	Teman
+Colour mode	Färgläge
+Light or dark for rustyfiles' look; Black works over every backdrop	Ljust eller mörkt för rustyfiles; Svart fungerar på alla bakgrunder
+Backdrop	Bakgrund
+What shows through the window. HyperGlass is rustyfiles' live glass	Vad som syns bakom fönstret. HyperGlass är rustyfiles live-glas
+Tint	Färgton
+How much colour lies over the backdrop	Hur mycket färg över bakgrunden
+From rustyfiles	Från rustyfiles
+Terminal opacity	Terminalens opacitet
+How much the terminal covers the backdrop	Hur mycket terminalen täcker bakgrunden
+Accent	Accent
+Cursor, selection and highlights, over any theme	Markör, markering och höjdpunkter för alla teman
+The theme's	Temats
+Icon theme	Ikontema
+Icon themes	Ikonteman
+File tree icons	Filträdsikoner
+Animations	Animationer
+Follow rustyfiles	Följ rustyfiles
+Follow Windows	Följ Windows
+System	System
+Light	Ljust
+Dark	Mörkt
+Black	Svart
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	Akryl
+Solid	Heltäckande
+On	På
+Off	Av
+Automatic	Automatisk
+Font	Teckensnitt
+Font size	Teckenstorlek
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= och Ctrl+- ändrar en terminal
+Line height	Radhöjd
+Font weight	Teckenvikt
+Bold text is heavier by as much	Fet text blir lika mycket tyngre
+Light weight	Lätt
+Normal	Normal
+Medium	Medium
+Semibold	Halvfet
+Bold	Fet
+Cursor	Markör
+Bar	Streck
+Block	Block
+Underline	Understrykning
+Blinking cursor	Blinkande markör
+Copy on select	Kopiera vid markering
+Default shell	Standardskal
+What a new tab starts	Vad en ny flik startar
+Scrollback	Historik
+Lines each terminal keeps	Rader varje terminal behåller
+File tree	Filträd
+Open at start	Öppna vid start
+Otherwise the logo or Ctrl+Shift+B opens it	Annars öppnar loggan eller Ctrl+Shift+B det
+Follow the terminal's folder	Följ terminalens mapp
+Dimmed when shown	Nedtonade när de visas
+Language	Språk
+Open settings.toml	Öppna settings.toml
+Open the themes folder	Öppna temamappen
+rustyfiles' look	rustyfiles-utseende
+Use rustyfiles' look	Använd rustyfiles-utseende
+Yours	Dina
+Built in	Inbyggda
+Built-in	Inbyggd
+From extensions	Från tillägg
+Get more themes from Zed's library	Hämta fler teman från Zeds bibliotek
+New theme	Nytt tema
+Edit theme	Redigera tema
+My theme	Mitt tema
+Untitled	Namnlös
+Theme name	Temanamn
+Save theme	Spara tema
+Cancel	Avbryt
+Click again to delete	Klicka igen för att ta bort
+The theme could not be saved:	Temat kunde inte sparas:
+Window	Fönster
+Background	Bakgrund
+Panels	Paneler
+Text	Text
+Muted text	Dämpad text
+Lines	Rader
+Selection	Markering
+ANSI colours, normal and bright	ANSI-färger, normala och ljusa
+Hue	Nyans
+Saturation	Mättnad
+Lightness	Ljushet
+Contrast	Kontrast
+hard to read	svårläst
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	Sparat som Zed-temafil i temamappen.
+Extensions	Tillägg
+Themes and icon themes from Zed's extension library	Teman och ikoner från Zeds bibliotek
+Search	Sök
+Search themes and icon themes	Sök teman och ikoner
+Refresh the library	Uppdatera biblioteket
+Updating the library…	Uppdaterar biblioteket…
+Updated {when}	Uppdaterad {when}
+Offline	Offline
+Install	Installera
+Installed	Installerad
+In use	Används
+Installing… {pct}%	Installerar… {pct}%
+Uninstall	Avinstallera
+Remove	Ta bort
+Removing…	Tar bort…
+Apply	Verkställ
+Update to {version}	Uppdatera till {version}
+Failed	Misslyckades
+Retry	Försök igen
+Try again	Försök igen
+Icons	Ikoner
+themes and icons	teman och ikoner
+by {author}	av {author}
+{n} downloads	{n} hämtningar
+No description.	Ingen beskrivning.
+Show more ({n})	Visa fler ({n})
+Nothing here yet	Inget här ännu
+No matches for “{query}”	Inga träffar för ”{query}”
+Try another word, or look in the other tab.	Prova ett annat ord eller titta i andra fliken.
+Install a theme from the Themes tab and it shows up here.	Installera ett tema under fliken Teman så visas det här.
+Zed's library is out of reach	Zeds bibliotek kan inte nås
+Check the connection and try again. Installed themes keep working.	Kontrollera anslutningen och försök igen. Installerade teman fungerar fortfarande.
+Can't reach Zed's library; showing the list saved {when}.	Kan inte nå Zeds bibliotek; visar listan sparad {when}.
+inalterm's own night and day themes. Always here, even offline.	inalterms egna mörka och ljusa teman. Alltid tillgängliga, även offline.
+just now	just nu
+{n} min ago	för {n} min sedan
+{n} h ago	för {n} tim sedan
+{n} days ago	för {n} dagar sedan
+text	text

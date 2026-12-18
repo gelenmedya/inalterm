@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	टर्मिनल
+New terminal	नया टर्मिनल
+New tab	नया टैब
+NEW TAB	नया टैब
+New tab options	नए टैब के विकल्प
+New tab with…	इसके साथ नया टैब…
+New tab: {shell}	नया टैब: {shell}
+New window	नई विंडो
+New window as administrator	व्यवस्थापक के रूप में नई विंडो
+Administrator: 	व्यवस्थापक: 
+Close	बंद करें
+close	बंद करें
+Close tab	टैब बंद करें
+Close pane	पेन बंद करें
+Rename tab…	टैब का नाम बदलें…
+Rename tab	टैब का नाम बदलें
+Use the program's title	प्रोग्राम का शीर्षक उपयोग करें
+Name this tab “{name}”	इस टैब को “{name}” नाम दें
+A name for this tab (empty: the program's title)	इस टैब का नाम (खाली: प्रोग्राम का शीर्षक)
+Split right	दाईं ओर विभाजित करें
+Split left	बाईं ओर विभाजित करें
+Split down	नीचे विभाजित करें
+Split up	ऊपर विभाजित करें
+Focus pane on the left	बाएं पेन पर फ़ोकस करें
+Focus pane on the right	दाएं पेन पर फ़ोकस करें
+Focus pane above	ऊपरी पेन पर फ़ोकस करें
+Focus pane below	निचले पेन पर फ़ोकस करें
+Next tab	अगला टैब
+Previous tab	पिछला टैब
+Move tab left	टैब बाईं ओर ले जाएं
+Move tab right	टैब दाईं ओर ले जाएं
+Maximize pane	पेन बड़ा करें
+Restore pane	पेन पुनर्स्थापित करें
+Even out panes	पेन बराबर करें
+Command palette	कमांड पैलेट
+Type a command	कमांड टाइप करें
+Quit	बाहर निकलें
+Restart inalterm	inalterm पुनः आरंभ करें
+Restart to update to {version}	{version} में अपडेट करने के लिए पुनः आरंभ करें
+Running programs keep running	चल रहे प्रोग्राम चलते रहेंगे
+Open a shell	शेल खोलें
+Open a new tab with	इसके साथ नया टैब खोलें
+Show or hide the file tree	फ़ाइल ट्री दिखाएं या छिपाएं
+Toggle file tree	फ़ाइल ट्री टॉगल करें
+Focus file tree	फ़ाइल ट्री पर फ़ोकस करें
+Bigger font	बड़ा फ़ॉन्ट
+Smaller font	छोटा फ़ॉन्ट
+Reset font size	फ़ॉन्ट आकार रीसेट करें
+Zoom in	ज़ूम इन
+Zoom out	ज़ूम आउट
+Reset zoom	ज़ूम रीसेट करें
+Keyboard shortcuts	कीबोर्ड शॉर्टकट
+Default shell…	डिफ़ॉल्ट शेल…
+Select theme…	थीम चुनें…
+Select icon theme…	आइकन थीम चुनें…
+Select a theme (arrows preview it)	थीम चुनें (तीर से प्रीव्यू देखें)
+Select an icon theme	आइकन थीम चुनें
+Browse more themes…	और थीम देखें…
+Browse more icon themes…	और आइकन थीम देखें…
+Built-in icons	अंतर्निहित आइकन
+current	वर्तमान
+default	डिफ़ॉल्ट
+back	वापस
+move	चुनें
+run	चलाएं
+No results	कोई परिणाम नहीं
+Nothing matches "{q}"	“{q}” से कुछ मेल नहीं खाया
+Shell	शेल
+Shells	शेल
+Looking for shells…	शेल खोजे जा रहे हैं…
+Copy	कॉपी करें
+Copied	कॉपी किया गया
+Paste	पेस्ट करें
+Clear	साफ़ करें
+Clear terminal	टर्मिनल साफ़ करें
+Select all	सभी चुनें
+Find	खोजें
+Find in terminal	टर्मिनल में खोजें
+Next match	अगला मिलान
+Previous match	पिछला मिलान
+Close find	खोज बंद करें
+Scroll to top	शीर्ष पर स्क्रॉल करें
+Scroll to bottom	नीचे स्क्रॉल करें
+Restart	पुनः आरंभ करें
+Restart shell	शेल पुनः आरंभ करें
+Process exited	प्रक्रिया समाप्त
+Process exited with code {code}	प्रक्रिया समाप्त (कोड {code})
+Could not start {shell}	{shell} शुरू नहीं हो सका
+Ready	तैयार
+OK	ठीक है
+Files	फ़ाइलें
+Explorer	एक्सप्लोरर
+Open	खोलें
+Open folder	फ़ोल्डर खोलें
+Open in terminal	टर्मिनल में खोलें
+Open terminal here	यहाँ टर्मिनल खोलें
+Insert path	पथ डालें
+Insert path in terminal	टर्मिनल में पथ डालें
+Copy path	पथ कॉपी करें
+Copy relative path	सापेक्ष पथ कॉपी करें
+Open in File Explorer	फ़ाइल एक्सप्लोरर में खोलें
+Reveal in File Explorer	फ़ाइल एक्सप्लोरर में दिखाएं
+Open in rustyfiles	rustyfiles में खोलें
+Reveal in rustyfiles	rustyfiles में दिखाएं
+New file	नई फ़ाइल
+New folder	नया फ़ोल्डर
+Rename	नाम बदलें
+Delete	हटाएं
+Refresh	रीफ़्रेश करें
+Collapse all	सभी समेटें
+Show hidden files	छिपी फ़ाइलें दिखाएं
+Hide hidden files	छिपी फ़ाइलें छिपाएं
+Loading…	लोड हो रहा है…
+This folder is empty	यह फ़ोल्डर खाली है
+Can't read this folder	यह फ़ोल्डर नहीं पढ़ा जा सका
+Couldn't create it	बनाया नहीं जा सका
+Couldn't rename	नाम नहीं बदला जा सका
+Couldn't open it	खोला नहीं जा सका
+Couldn't move it to the Recycle Bin	रीसायकल बिन में नहीं भेजा जा सका
+Something with this name is already here	इस नाम की फ़ाइल पहले से मौजूद है
+Windows doesn't allow this name	Windows इस नाम की अनुमति नहीं देता
+Settings	सेटिंग्स
+Look	दिखावट
+Appearance	रूप
+Theme	थीम
+Themes	थीम्स
+Colour mode	रंग मोड
+Light or dark for rustyfiles' look; Black works over every backdrop	rustyfiles के लिए हल्का या गहरा; काला हर पृष्ठभूमि पर काम करता है
+Backdrop	पृष्ठभूमि
+What shows through the window. HyperGlass is rustyfiles' live glass	विंडो के पीछे क्या दिखता है। HyperGlass लाइव ग्लास है
+Tint	रंगत
+How much colour lies over the backdrop	पृष्ठभूमि पर रंग की मात्रा
+From rustyfiles	rustyfiles से
+Terminal opacity	टर्मिनल अपारदर्शिता
+How much the terminal covers the backdrop	टर्मिनल पृष्ठभूमि को कितना ढकता है
+Accent	एक्सेंट
+Cursor, selection and highlights, over any theme	किसी भी थीम पर कर्सर, चयन और हाइलाइट
+The theme's	थीम का
+Icon theme	आइकन थीम
+Icon themes	आइकन थीम्स
+File tree icons	फ़ाइल ट्री आइकन
+Animations	एनिमेशन
+Follow rustyfiles	rustyfiles का पालन करें
+Follow Windows	Windows का पालन करें
+System	सिस्टम
+Light	हल्का
+Dark	गहरा
+Black	काला
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	एक्रिलिक
+Solid	ठोस
+On	चालू
+Off	बंद
+Automatic	स्वचालित
+Font	फ़ॉन्ट
+Font size	फ़ॉन्ट आकार
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= और Ctrl+- एक टर्मिनल बदलते हैं
+Line height	पंक्ति ऊंचाई
+Font weight	फ़ॉन्ट मोटाई
+Bold text is heavier by as much	बोल्ड टेक्स्ट भी उतना ही मोटा हो जाता है
+Light weight	हल्का
+Normal	सामान्य
+Medium	मध्यम
+Semibold	सेमीबोल्ड
+Bold	बोल्ड
+Cursor	कर्सर
+Bar	बार
+Block	ब्लॉक
+Underline	अंडरलाइन
+Blinking cursor	झपकता कर्सर
+Copy on select	चुनने पर कॉपी करें
+Default shell	डिफ़ॉल्ट शेल
+What a new tab starts	नया टैब क्या शुरू करता है
+Scrollback	इतिहास
+Lines each terminal keeps	प्रत्येक टर्मिनल में सहेजी पंक्तियाँ
+File tree	फ़ाइल ट्री
+Open at start	शुरू में खोलें
+Otherwise the logo or Ctrl+Shift+B opens it	वरना लोगो या Ctrl+Shift+B इसे खोलता है
+Follow the terminal's folder	टर्मिनल फ़ोल्डर का पालन करें
+Dimmed when shown	दिखाने पर धुंधले
+Language	भाषा
+Open settings.toml	settings.toml खोलें
+Open the themes folder	थीम्स फ़ोल्डर खोलें
+rustyfiles' look	rustyfiles लुक
+Use rustyfiles' look	rustyfiles लुक उपयोग करें
+Yours	आपका
+Built in	अंतर्निहित
+Built-in	अंतर्निहित
+From extensions	एक्सटेंशन से
+Get more themes from Zed's library	Zed लाइब्रेरी से और थीम पाएं
+New theme	नई थीम
+Edit theme	थीम संपादित करें
+My theme	मेरी थीम
+Untitled	शीर्षकहीन
+Theme name	थीम का नाम
+Save theme	थीम सहेजें
+Cancel	रद्द करें
+Click again to delete	हटाने के लिए फिर क्लिक करें
+The theme could not be saved:	थीम सहेजी नहीं जा सकी:
+Window	विंडो
+Background	पृष्ठभूमि
+Panels	पैनल
+Text	टेक्स्ट
+Muted text	हल्का टेक्स्ट
+Lines	पंक्तियाँ
+Selection	चयन
+ANSI colours, normal and bright	ANSI रंग (सामान्य और चमकीले)
+Hue	रंगत
+Saturation	संतृप्ति
+Lightness	चमक
+Contrast	कंट्रास्ट
+hard to read	पढ़ने में कठिन
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	थीम फ़ोल्डर में Zed थीम फ़ाइल के रूप में सहेजा गया।
+Extensions	एक्सटेंशन
+Themes and icon themes from Zed's extension library	Zed एक्सटेंशन लाइब्रेरी की थीम और आइकन
+Search	खोजें
+Search themes and icon themes	थीम और आइकन खोजें
+Refresh the library	लाइब्रेरी रीफ़्रेश करें
+Updating the library…	लाइब्रेरी अपडेट हो रही है…
+Updated {when}	{when} अपडेट हुआ
+Offline	ऑफ़लाइन
+Install	इंस्टॉल करें
+Installed	इंस्टॉल किया गया
+In use	उपयोग में
+Installing… {pct}%	इंस्टॉल हो रहा है… {pct}%
+Uninstall	अनइंस्टॉल करें
+Remove	हटाएं
+Removing…	हटाया जा रहा है…
+Apply	लागू करें
+Update to {version}	{version} पर अपडेट करें
+Failed	विफल
+Retry	पुनः प्रयास करें
+Try again	फिर प्रयास करें
+Icons	आइकन
+themes and icons	थीम और आइकन
+by {author}	{author} द्वारा
+{n} downloads	{n} डाउनलोड
+No description.	कोई विवरण नहीं।
+Show more ({n})	और दिखाएं ({n})
+Nothing here yet	अभी यहाँ कुछ नहीं है
+No matches for “{query}”	“{query}” के लिए कोई मिलान नहीं
+Try another word, or look in the other tab.	कोई दूसरा शब्द आज़माएं या दूसरे टैब में देखें।
+Install a theme from the Themes tab and it shows up here.	थीम्स टैब से थीम इंस्टॉल करें, यह यहां दिखेगी।
+Zed's library is out of reach	Zed लाइब्रेरी उपलब्ध नहीं
+Check the connection and try again. Installed themes keep working.	कनेक्शन जांचें और फिर प्रयास करें। इंस्टॉल की गई थीम काम करती रहेंगी।
+Can't reach Zed's library; showing the list saved {when}.	Zed लाइब्रेरी से संपर्क नहीं हुआ; {when} की सहेजी गई सूची दिखाई जा रही है।
+inalterm's own night and day themes. Always here, even offline.	inalterm की अपनी डार्क और लाइट थीम। ऑफ़लाइन भी हमेशा उपलब्ध।
+just now	अभी-अभी
+{n} min ago	{n} मिनट पहले
+{n} h ago	{n} घंटे पहले
+{n} days ago	{n} दिन पहले
+text	टेक्स्ट

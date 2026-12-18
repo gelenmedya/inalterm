@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	Terminal
+New terminal	Neues Terminal
+New tab	Neuer Tab
+NEW TAB	NEUER TAB
+New tab options	Optionen für neue Tabs
+New tab with…	Neuer Tab mit…
+New tab: {shell}	Neuer Tab: {shell}
+New window	Neues Fenster
+New window as administrator	Neues Fenster als Administrator
+Administrator: 	Administrator: 
+Close	Schließen
+close	schließen
+Close tab	Tab schließen
+Close pane	Bereich schließen
+Rename tab…	Tab umbenennen…
+Rename tab	Tab umbenennen
+Use the program's title	Programmtitel verwenden
+Name this tab “{name}”	Diesen Tab „{name}“ nennen
+A name for this tab (empty: the program's title)	Name für diesen Tab (leer: Programmtitel)
+Split right	Rechts teilen
+Split left	Links teilen
+Split down	Unten teilen
+Split up	Oben teilen
+Focus pane on the left	Linken Bereich fokussieren
+Focus pane on the right	Rechten Bereich fokussieren
+Focus pane above	Oberen Bereich fokussieren
+Focus pane below	Unteren Bereich fokussieren
+Next tab	Nächster Tab
+Previous tab	Vorheriger Tab
+Move tab left	Tab nach links verschieben
+Move tab right	Tab nach rechts verschieben
+Maximize pane	Bereich maximieren
+Restore pane	Bereich wiederherstellen
+Even out panes	Bereiche ausgleichen
+Command palette	Befehlspalette
+Type a command	Befehl eingeben
+Quit	Beenden
+Restart inalterm	inalterm neu starten
+Restart to update to {version}	Neu starten für Update auf {version}
+Running programs keep running	Laufende Programme laufen weiter
+Open a shell	Shell öffnen
+Open a new tab with	Neuen Tab öffnen mit
+Show or hide the file tree	Dateibaum ein- oder ausblenden
+Toggle file tree	Dateibaum umschalten
+Focus file tree	Dateibaum fokussieren
+Bigger font	Schrift vergrößern
+Smaller font	Schrift verkleinern
+Reset font size	Schriftgröße zurücksetzen
+Zoom in	Vergrößern
+Zoom out	Verkleinern
+Reset zoom	Zoom zurücksetzen
+Keyboard shortcuts	Tastenkürzel
+Default shell…	Standard-Shell…
+Select theme…	Design auswählen…
+Select icon theme…	Symbol-Design auswählen…
+Select a theme (arrows preview it)	Design wählen (Pfeile für Vorschau)
+Select an icon theme	Symbol-Design wählen
+Browse more themes…	Weitere Designs…
+Browse more icon themes…	Weitere Symbol-Designs…
+Built-in icons	Integrierte Symbole
+current	aktuell
+default	Standard
+back	zurück
+move	bewegen
+run	ausführen
+No results	Keine Ergebnisse
+Nothing matches "{q}"	Keine Treffer für „{q}“
+Shell	Shell
+Shells	Shells
+Looking for shells…	Suche Shells…
+Copy	Kopieren
+Copied	Kopiert
+Paste	Einfügen
+Clear	Leeren
+Clear terminal	Terminal leeren
+Select all	Alles auswählen
+Find	Suchen
+Find in terminal	Im Terminal suchen
+Next match	Nächster Treffer
+Previous match	Vorheriger Treffer
+Close find	Suche schließen
+Scroll to top	Nach oben scrollen
+Scroll to bottom	Nach unten scrollen
+Restart	Neu starten
+Restart shell	Shell neu starten
+Process exited	Prozess beendet
+Process exited with code {code}	Prozess beendet (Code {code})
+Could not start {shell}	{shell} konnte nicht gestartet werden
+Ready	Bereit
+OK	OK
+Files	Dateien
+Explorer	Explorer
+Open	Öffnen
+Open folder	Ordner öffnen
+Open in terminal	Im Terminal öffnen
+Open terminal here	Terminal hier öffnen
+Insert path	Pfad einfügen
+Insert path in terminal	Pfad im Terminal einfügen
+Copy path	Pfad kopieren
+Copy relative path	Relativen Pfad kopieren
+Open in File Explorer	Im Explorer öffnen
+Reveal in File Explorer	Im Explorer anzeigen
+Open in rustyfiles	In rustyfiles öffnen
+Reveal in rustyfiles	In rustyfiles anzeigen
+New file	Neue Datei
+New folder	Neuer Ordner
+Rename	Umbenennen
+Delete	Löschen
+Refresh	Aktualisieren
+Collapse all	Alle einklappen
+Show hidden files	Versteckte Dateien anzeigen
+Hide hidden files	Versteckte Dateien ausblenden
+Loading…	Wird geladen…
+This folder is empty	Dieser Ordner ist leer
+Can't read this folder	Ordner kann nicht gelesen werden
+Couldn't create it	Konnte nicht erstellt werden
+Couldn't rename	Konnte nicht umbenannt werden
+Couldn't open it	Konnte nicht geöffnet werden
+Couldn't move it to the Recycle Bin	Konnte nicht in den Papierkorb verschoben werden
+Something with this name is already here	Name existiert bereits
+Windows doesn't allow this name	Windows erlaubt diesen Namen nicht
+Settings	Einstellungen
+Look	Darstellung
+Appearance	Darstellung
+Theme	Design
+Themes	Designs
+Colour mode	Farbmodus
+Light or dark for rustyfiles' look; Black works over every backdrop	Hell oder dunkel für rustyfiles; Schwarz funktioniert auf jedem Hintergrund
+Backdrop	Hintergrund
+What shows through the window. HyperGlass is rustyfiles' live glass	Was durch das Fenster scheint. HyperGlass ist das Live-Glas von rustyfiles
+Tint	Tönung
+How much colour lies over the backdrop	Farbstärke über dem Hintergrund
+From rustyfiles	Aus rustyfiles
+Terminal opacity	Terminal-Deckkraft
+How much the terminal covers the backdrop	Wie stark das Terminal den Hintergrund abdeckt
+Accent	Akzent
+Cursor, selection and highlights, over any theme	Cursor, Auswahl und Hervorhebungen für jedes Design
+The theme's	Des Designs
+Icon theme	Symbol-Design
+Icon themes	Symbol-Designs
+File tree icons	Dateibaum-Symbole
+Animations	Animationen
+Follow rustyfiles	rustyfiles folgen
+Follow Windows	Windows folgen
+System	System
+Light	Hell
+Dark	Dunkel
+Black	Schwarz
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	Acrylic
+Solid	Deckend
+On	Ein
+Off	Aus
+Automatic	Automatisch
+Font	Schriftart
+Font size	Schriftgröße
+Ctrl+= and Ctrl+- change one terminal	Strg+= und Strg+- ändern ein Terminal
+Line height	Zeilenhöhe
+Font weight	Schriftstärke
+Bold text is heavier by as much	Fetter Text wird entsprechend kräftiger
+Light weight	Leicht
+Normal	Normal
+Medium	Mittel
+Semibold	Halbfett
+Bold	Fett
+Cursor	Cursor
+Bar	Strich
+Block	Block
+Underline	Unterstrich
+Blinking cursor	Blinkender Cursor
+Copy on select	Bei Auswahl kopieren
+Default shell	Standard-Shell
+What a new tab starts	Was ein neuer Tab startet
+Scrollback	Verlauf
+Lines each terminal keeps	Gespeicherte Zeilen pro Terminal
+File tree	Dateibaum
+Open at start	Beim Start öffnen
+Otherwise the logo or Ctrl+Shift+B opens it	Sonst öffnet das Logo oder Strg+Umschalt+B ihn
+Follow the terminal's folder	Terminal-Ordner folgen
+Dimmed when shown	Abgeblendet wenn sichtbar
+Language	Sprache
+Open settings.toml	settings.toml öffnen
+Open the themes folder	Design-Ordner öffnen
+rustyfiles' look	rustyfiles-Look
+Use rustyfiles' look	rustyfiles-Look verwenden
+Yours	Eigene
+Built in	Integriert
+Built-in	Integriert
+From extensions	Aus Erweiterungen
+Get more themes from Zed's library	Mehr Designs aus der Zed-Bibliothek
+New theme	Neues Design
+Edit theme	Design bearbeiten
+My theme	Mein Design
+Untitled	Unbenannt
+Theme name	Designname
+Save theme	Design speichern
+Cancel	Abbrechen
+Click again to delete	Zum Löschen erneut klicken
+The theme could not be saved:	Design konnte nicht gespeichert werden:
+Window	Fenster
+Background	Hintergrund
+Panels	Bereiche
+Text	Text
+Muted text	Gedämpfter Text
+Lines	Zeilen
+Selection	Auswahl
+ANSI colours, normal and bright	ANSI-Farben, normal und hell
+Hue	Farbton
+Saturation	Sättigung
+Lightness	Helligkeit
+Contrast	Kontrast
+hard to read	schwer lesbar
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	Als Zed-Design im Design-Ordner gespeichert.
+Extensions	Erweiterungen
+Themes and icon themes from Zed's extension library	Designs und Symbole aus der Zed-Bibliothek
+Search	Suchen
+Search themes and icon themes	Designs und Symbole suchen
+Refresh the library	Bibliothek aktualisieren
+Updating the library…	Bibliothek wird aktualisiert…
+Updated {when}	Aktualisiert {when}
+Offline	Offline
+Install	Installieren
+Installed	Installiert
+In use	Aktiv
+Installing… {pct}%	Installiere… {pct}%
+Uninstall	Deinstallieren
+Remove	Entfernen
+Removing…	Entferne…
+Apply	Anwenden
+Update to {version}	Auf {version} aktualisieren
+Failed	Fehlgeschlagen
+Retry	Erneut versuchen
+Try again	Erneut versuchen
+Icons	Symbole
+themes and icons	Designs & Symbole
+by {author}	von {author}
+{n} downloads	{n} Downloads
+No description.	Keine Beschreibung.
+Show more ({n})	Mehr anzeigen ({n})
+Nothing here yet	Noch nichts hier
+No matches for “{query}”	Keine Treffer für „{query}“
+Try another word, or look in the other tab.	Anderes Wort versuchen oder im anderen Tab suchen.
+Install a theme from the Themes tab and it shows up here.	Installiere ein Design im Tab Designs, dann erscheint es hier.
+Zed's library is out of reach	Zed-Bibliothek nicht erreichbar
+Check the connection and try again. Installed themes keep working.	Verbindung prüfen und erneut versuchen. Installierte Designs funktionieren weiter.
+Can't reach Zed's library; showing the list saved {when}.	Zed-Bibliothek nicht erreichbar; zeige gespeicherte Liste ({when}).
+inalterm's own night and day themes. Always here, even offline.	Die integrierten Nacht- und Tag-Designs von inalterm. Immer verfügbar, auch offline.
+just now	gerade eben
+{n} min ago	vor {n} Min.
+{n} h ago	vor {n} Std.
+{n} days ago	vor {n} Tagen
+text	Text

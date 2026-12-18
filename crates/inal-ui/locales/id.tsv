@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	Terminal
+New terminal	Terminal baru
+New tab	Tab baru
+NEW TAB	TAB BARU
+New tab options	Opsi tab baru
+New tab with…	Tab baru dengan…
+New tab: {shell}	Tab baru: {shell}
+New window	Jendela baru
+New window as administrator	Jendela baru sebagai administrator
+Administrator: 	Administrator: 
+Close	Tutup
+close	tutup
+Close tab	Tutup tab
+Close pane	Tutup panel
+Rename tab…	Ganti nama tab…
+Rename tab	Ganti nama tab
+Use the program's title	Gunakan judul program
+Name this tab “{name}”	Beri nama tab ini “{name}”
+A name for this tab (empty: the program's title)	Nama untuk tab ini (kosong: judul program)
+Split right	Bagi ke kanan
+Split left	Bagi ke kiri
+Split down	Bagi ke bawah
+Split up	Bagi ke atas
+Focus pane on the left	Fokus panel kiri
+Focus pane on the right	Fokus panel kanan
+Focus pane above	Fokus panel atas
+Focus pane below	Fokus panel bawah
+Next tab	Tab berikutnya
+Previous tab	Tab sebelumnya
+Move tab left	Pindah tab ke kiri
+Move tab right	Pindah tab ke kanan
+Maximize pane	Maksimalkan panel
+Restore pane	Pulihkan panel
+Even out panes	Ratakan panel
+Command palette	Palet perintah
+Type a command	Ketik perintah
+Quit	Keluar
+Restart inalterm	Mulai ulang inalterm
+Restart to update to {version}	Mulai ulang untuk memperbarui ke {version}
+Running programs keep running	Program yang berjalan tetap aktif
+Open a shell	Buka shell
+Open a new tab with	Buka tab baru dengan
+Show or hide the file tree	Tampilkan atau sembunyikan pohon berkas
+Toggle file tree	Tampilkan/sembunyikan pohon berkas
+Focus file tree	Fokus pohon berkas
+Bigger font	Perbesar font
+Smaller font	Perkecil font
+Reset font size	Atur ulang ukuran font
+Zoom in	Perbesar
+Zoom out	Perkecil
+Reset zoom	Reset perbesaran
+Keyboard shortcuts	Pintasan keyboard
+Default shell…	Shell bawaan…
+Select theme…	Pilih tema…
+Select icon theme…	Pilih tema ikon…
+Select a theme (arrows preview it)	Pilih tema (panah untuk pratinjau)
+Select an icon theme	Pilih tema ikon
+Browse more themes…	Jelajahi tema lainnya…
+Browse more icon themes…	Jelajahi tema ikon lainnya…
+Built-in icons	Ikon bawaan
+current	saat ini
+default	bawaan
+back	kembali
+move	pilih
+run	jalankan
+No results	Tidak ada hasil
+Nothing matches "{q}"	Tidak ada hasil untuk “{q}”
+Shell	Shell
+Shells	Shell
+Looking for shells…	Mencari shell…
+Copy	Salin
+Copied	Disalin
+Paste	Tempel
+Clear	Bersihkan
+Clear terminal	Bersihkan terminal
+Select all	Pilih semua
+Find	Cari
+Find in terminal	Cari di terminal
+Next match	Hasil berikutnya
+Previous match	Hasil sebelumnya
+Close find	Tutup pencarian
+Scroll to top	Gulir ke atas
+Scroll to bottom	Gulir ke bawah
+Restart	Mulai ulang
+Restart shell	Mulai ulang shell
+Process exited	Proses selesai
+Process exited with code {code}	Proses selesai (kode {code})
+Could not start {shell}	Gagal menjalankan {shell}
+Ready	Siap
+OK	OK
+Files	Berkas
+Explorer	Penjelajah
+Open	Buka
+Open folder	Buka folder
+Open in terminal	Buka di terminal
+Open terminal here	Buka terminal di sini
+Insert path	Sisipkan jalur
+Insert path in terminal	Sisipkan jalur ke terminal
+Copy path	Salin jalur
+Copy relative path	Salin jalur relatif
+Open in File Explorer	Buka di File Explorer
+Reveal in File Explorer	Tampilkan di File Explorer
+Open in rustyfiles	Buka di rustyfiles
+Reveal in rustyfiles	Tampilkan di rustyfiles
+New file	Berkas baru
+New folder	Folder baru
+Rename	Ganti nama
+Delete	Hapus
+Refresh	Muat ulang
+Collapse all	Tutup semua
+Show hidden files	Tampilkan berkas tersembunyi
+Hide hidden files	Sembunyikan berkas tersembunyi
+Loading…	Memuat…
+This folder is empty	Folder ini kosong
+Can't read this folder	Tidak dapat membaca folder ini
+Couldn't create it	Tidak dapat membuatnya
+Couldn't rename	Tidak dapat mengganti nama
+Couldn't open it	Tidak dapat membukanya
+Couldn't move it to the Recycle Bin	Tidak dapat memindahkan ke Recycle Bin
+Something with this name is already here	Nama ini sudah ada
+Windows doesn't allow this name	Windows tidak mengizinkan nama ini
+Settings	Pengaturan
+Look	Tampilan
+Appearance	Tampilan
+Theme	Tema
+Themes	Tema
+Colour mode	Mode warna
+Light or dark for rustyfiles' look; Black works over every backdrop	Terang atau gelap untuk rustyfiles; Hitam cocok di semua latar
+Backdrop	Latar belakang
+What shows through the window. HyperGlass is rustyfiles' live glass	Efek tembus pandang jendela. HyperGlass adalah kaca langsung rustyfiles
+Tint	Nuansa
+How much colour lies over the backdrop	Intensitas warna di atas latar
+From rustyfiles	Dari rustyfiles
+Terminal opacity	Opasitas terminal
+How much the terminal covers the backdrop	Seberapa penuh terminal menutupi latar
+Accent	Aksen
+Cursor, selection and highlights, over any theme	Kursor, pilihan, dan sorotan pada semua tema
+The theme's	Dari tema
+Icon theme	Tema ikon
+Icon themes	Tema ikon
+File tree icons	Ikon pohon berkas
+Animations	Animasi
+Follow rustyfiles	Ikuti rustyfiles
+Follow Windows	Ikuti Windows
+System	Sistem
+Light	Terang
+Dark	Gelap
+Black	Hitam
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	Akrilik
+Solid	Solid
+On	Aktif
+Off	Nonaktif
+Automatic	Otomatis
+Font	Font
+Font size	Ukuran font
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= dan Ctrl+- mengubah satu terminal
+Line height	Tinggi baris
+Font weight	Ketebalan font
+Bold text is heavier by as much	Teks tebal ikut menebal sebanding
+Light weight	Tipis
+Normal	Normal
+Medium	Sedang
+Semibold	Agak tebal
+Bold	Tebal
+Cursor	Kursor
+Bar	Batang
+Block	Blok
+Underline	Garis bawah
+Blinking cursor	Kursor berkedip
+Copy on select	Salin saat memilih
+Default shell	Shell bawaan
+What a new tab starts	Shell yang dibuka tab baru
+Scrollback	Riwayat gulir
+Lines each terminal keeps	Jumlah baris tersimpan per terminal
+File tree	Pohon berkas
+Open at start	Buka saat mulai
+Otherwise the logo or Ctrl+Shift+B opens it	Jika tidak, logo atau Ctrl+Shift+B membukanya
+Follow the terminal's folder	Ikuti folder terminal
+Dimmed when shown	Redup saat ditampilkan
+Language	Bahasa
+Open settings.toml	Buka settings.toml
+Open the themes folder	Buka folder tema
+rustyfiles' look	tampilan rustyfiles
+Use rustyfiles' look	Gunakan tampilan rustyfiles
+Yours	Milik Anda
+Built in	Bawaan
+Built-in	Bawaan
+From extensions	Dari ekstensi
+Get more themes from Zed's library	Dapatkan tema lain dari pustaka Zed
+New theme	Tema baru
+Edit theme	Ubah tema
+My theme	Tema saya
+Untitled	Tanpa judul
+Theme name	Nama tema
+Save theme	Simpan tema
+Cancel	Batal
+Click again to delete	Klik lagi untuk menghapus
+The theme could not be saved:	Tema tidak dapat disimpan:
+Window	Jendela
+Background	Latar belakang
+Panels	Panel
+Text	Teks
+Muted text	Teks redup
+Lines	Baris
+Selection	Pilihan
+ANSI colours, normal and bright	Warna ANSI, normal dan terang
+Hue	Rona
+Saturation	Saturasi
+Lightness	Kecerahan
+Contrast	Kontras
+hard to read	sulit dibaca
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	Disimpan sebagai berkas tema Zed di folder tema.
+Extensions	Ekstensi
+Themes and icon themes from Zed's extension library	Tema dan ikon dari pustaka ekstensi Zed
+Search	Cari
+Search themes and icon themes	Cari tema dan ikon
+Refresh the library	Muat ulang pustaka
+Updating the library…	Memperbarui pustaka…
+Updated {when}	Diperbarui {when}
+Offline	Luring
+Install	Pasang
+Installed	Terpasang
+In use	Digunakan
+Installing… {pct}%	Memasang… {pct}%
+Uninstall	Copot pemasangan
+Remove	Hapus
+Removing…	Menghapus…
+Apply	Terapkan
+Update to {version}	Perbarui ke {version}
+Failed	Gagal
+Retry	Coba lagi
+Try again	Coba lagi
+Icons	Ikon
+themes and icons	tema & ikon
+by {author}	oleh {author}
+{n} downloads	{n} unduhan
+No description.	Tidak ada deskripsi.
+Show more ({n})	Tampilkan lainnya ({n})
+Nothing here yet	Belum ada apa pun di sini
+No matches for “{query}”	Tidak ada hasil untuk “{query}”
+Try another word, or look in the other tab.	Coba kata lain atau lihat di tab lain.
+Install a theme from the Themes tab and it shows up here.	Pasang tema dari tab Tema dan akan muncul di sini.
+Zed's library is out of reach	Pustaka Zed tidak terjangkau
+Check the connection and try again. Installed themes keep working.	Periksa koneksi lalu coba lagi. Tema terpasang tetap berfungsi.
+Can't reach Zed's library; showing the list saved {when}.	Tidak dapat menjangkau pustaka Zed; menampilkan daftar tersimpan {when}.
+inalterm's own night and day themes. Always here, even offline.	Tema gelap dan terang bawaan inalterm. Selalu tersedia, bahkan saat luring.
+just now	baru saja
+{n} min ago	{n} mnt lalu
+{n} h ago	{n} jam lalu
+{n} days ago	{n} hari lalu
+text	teks

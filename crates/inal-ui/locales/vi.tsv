@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	Terminal
+New terminal	Terminal mới
+New tab	Tab mới
+NEW TAB	TAB MỚI
+New tab options	Tùy chọn tab mới
+New tab with…	Tab mới với…
+New tab: {shell}	Tab mới: {shell}
+New window	Cửa sổ mới
+New window as administrator	Cửa sổ mới với quyền quản trị
+Administrator: 	Quản trị viên: 
+Close	Đóng
+close	đóng
+Close tab	Đóng tab
+Close pane	Đóng khung
+Rename tab…	Đổi tên thẻ…
+Rename tab	Đổi tên thẻ
+Use the program's title	Dùng tiêu đề chương trình
+Name this tab “{name}”	Đặt tên thẻ này là “{name}”
+A name for this tab (empty: the program's title)	Tên cho thẻ này (để trống: tiêu đề chương trình)
+Split right	Chia sang phải
+Split left	Chia sang trái
+Split down	Chia xuống dưới
+Split up	Chia lên trên
+Focus pane on the left	Chọn khung bên trái
+Focus pane on the right	Chọn khung bên phải
+Focus pane above	Chọn khung phía trên
+Focus pane below	Chọn khung phía dưới
+Next tab	Tab tiếp theo
+Previous tab	Tab trước
+Move tab left	Di chuyển tab sang trái
+Move tab right	Di chuyển tab sang phải
+Maximize pane	Phóng to khung
+Restore pane	Khôi phục khung
+Even out panes	Cân bằng khung
+Command palette	Bảng lệnh
+Type a command	Nhập lệnh
+Quit	Thoát
+Restart inalterm	Khởi động lại inalterm
+Restart to update to {version}	Khởi động lại để cập nhật lên {version}
+Running programs keep running	Các chương trình đang chạy vẫn tiếp tục
+Open a shell	Mở shell
+Open a new tab with	Mở tab mới với
+Show or hide the file tree	Hiện hoặc ẩn cây thư mục
+Toggle file tree	Bật/tắt cây thư mục
+Focus file tree	Chọn cây thư mục
+Bigger font	Tăng cỡ chữ
+Smaller font	Giảm cỡ chữ
+Reset font size	Đặt lại cỡ chữ
+Zoom in	Phóng to
+Zoom out	Thu nhỏ
+Reset zoom	Đặt lại thu phóng
+Keyboard shortcuts	Phím tắt
+Default shell…	Shell mặc định…
+Select theme…	Chọn chủ đề…
+Select icon theme…	Chọn chủ đề biểu tượng…
+Select a theme (arrows preview it)	Chọn chủ đề (mũi tên để xem trước)
+Select an icon theme	Chọn chủ đề biểu tượng
+Browse more themes…	Xem thêm chủ đề…
+Browse more icon themes…	Xem thêm chủ đề biểu tượng…
+Built-in icons	Biểu tượng tích hợp
+current	hiện tại
+default	mặc định
+back	quay lại
+move	di chuyển
+run	chạy
+No results	Không có kết quả
+Nothing matches "{q}"	Không có kết quả cho “{q}”
+Shell	Shell
+Shells	Shell
+Looking for shells…	Đang tìm shell…
+Copy	Sao chép
+Copied	Đã sao chép
+Paste	Dán
+Clear	Xóa
+Clear terminal	Xóa terminal
+Select all	Chọn tất cả
+Find	Tìm kiếm
+Find in terminal	Tìm trong terminal
+Next match	Kết quả tiếp
+Previous match	Kết quả trước
+Close find	Đóng tìm kiếm
+Scroll to top	Cuộn lên đầu
+Scroll to bottom	Cuộn xuống cuối
+Restart	Khởi động lại
+Restart shell	Khởi động lại shell
+Process exited	Tiến trình đã kết thúc
+Process exited with code {code}	Tiến trình kết thúc (mã {code})
+Could not start {shell}	Không thể khởi chạy {shell}
+Ready	Sẵn sàng
+OK	OK
+Files	Tệp
+Explorer	Trình khám phá
+Open	Mở
+Open folder	Mở thư mục
+Open in terminal	Mở trong terminal
+Open terminal here	Mở terminal tại đây
+Insert path	Chèn đường dẫn
+Insert path in terminal	Chèn đường dẫn vào terminal
+Copy path	Sao chép đường dẫn
+Copy relative path	Sao chép đường dẫn tương đối
+Open in File Explorer	Mở trong File Explorer
+Reveal in File Explorer	Hiện trong File Explorer
+Open in rustyfiles	Mở trong rustyfiles
+Reveal in rustyfiles	Hiện trong rustyfiles
+New file	Tệp mới
+New folder	Thư mục mới
+Rename	Đổi tên
+Delete	Xóa
+Refresh	Làm mới
+Collapse all	Thu gọn tất cả
+Show hidden files	Hiện tệp ẩn
+Hide hidden files	Ẩn tệp ẩn
+Loading…	Đang tải…
+This folder is empty	Thư mục này trống
+Can't read this folder	Không thể đọc thư mục này
+Couldn't create it	Không thể tạo
+Couldn't rename	Không thể đổi tên
+Couldn't open it	Không thể mở
+Couldn't move it to the Recycle Bin	Không thể chuyển vào Thùng rác
+Something with this name is already here	Tên này đã tồn tại
+Windows doesn't allow this name	Windows không cho phép tên này
+Settings	Cài đặt
+Look	Giao diện
+Appearance	Giao diện
+Theme	Chủ đề
+Themes	Chủ đề
+Colour mode	Chế độ màu
+Light or dark for rustyfiles' look; Black works over every backdrop	Sáng hoặc tối cho rustyfiles; Đen hoạt động trên mọi nền
+Backdrop	Nền
+What shows through the window. HyperGlass is rustyfiles' live glass	Hiệu ứng xuyên thấu cửa sổ. HyperGlass là kính động của rustyfiles
+Tint	Sắc thái
+How much colour lies over the backdrop	Độ đậm màu phủ lên nền
+From rustyfiles	Từ rustyfiles
+Terminal opacity	Độ mờ terminal
+How much the terminal covers the backdrop	Độ che phủ nền của terminal
+Accent	Màu nhấn
+Cursor, selection and highlights, over any theme	Con trỏ, vùng chọn và màu nổi bật trên mọi chủ đề
+The theme's	Của chủ đề
+Icon theme	Chủ đề biểu tượng
+Icon themes	Chủ đề biểu tượng
+File tree icons	Biểu tượng cây thư mục
+Animations	Hiệu ứng
+Follow rustyfiles	Theo rustyfiles
+Follow Windows	Theo Windows
+System	Hệ thống
+Light	Sáng
+Dark	Tối
+Black	Đen
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	Acrylic
+Solid	Đục
+On	Bật
+Off	Tắt
+Automatic	Tự động
+Font	Phông chữ
+Font size	Cỡ chữ
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= và Ctrl+- đổi cỡ một terminal
+Line height	Chiều cao dòng
+Font weight	Độ đậm chữ
+Bold text is heavier by as much	Chữ đậm cũng dày lên tương ứng
+Light weight	Mảnh
+Normal	Bình thường
+Medium	Trung bình
+Semibold	Hơi đậm
+Bold	Đậm
+Cursor	Con trỏ
+Bar	Thanh
+Block	Khối
+Underline	Gạch dưới
+Blinking cursor	Con trỏ nhấp nháy
+Copy on select	Sao chép khi chọn
+Default shell	Shell mặc định
+What a new tab starts	Shell mở khi tạo tab mới
+Scrollback	Lịch sử cuộn
+Lines each terminal keeps	Số dòng lưu giữ mỗi terminal
+File tree	Cây thư mục
+Open at start	Mở khi khởi động
+Otherwise the logo or Ctrl+Shift+B opens it	Nếu không, nhấn logo hoặc Ctrl+Shift+B để mở
+Follow the terminal's folder	Theo thư mục terminal
+Dimmed when shown	Làm mờ khi hiển thị
+Language	Ngôn ngữ
+Open settings.toml	Mở settings.toml
+Open the themes folder	Mở thư mục chủ đề
+rustyfiles' look	giao diện rustyfiles
+Use rustyfiles' look	Dùng giao diện rustyfiles
+Yours	Của bạn
+Built in	Tích hợp
+Built-in	Tích hợp
+From extensions	Từ tiện ích mở rộng
+Get more themes from Zed's library	Tải thêm chủ đề từ thư viện Zed
+New theme	Chủ đề mới
+Edit theme	Sửa chủ đề
+My theme	Chủ đề của tôi
+Untitled	Không tiêu đề
+Theme name	Tên chủ đề
+Save theme	Lưu chủ đề
+Cancel	Hủy
+Click again to delete	Nhấn lần nữa để xóa
+The theme could not be saved:	Không thể lưu chủ đề:
+Window	Cửa sổ
+Background	Nền
+Panels	Khung
+Text	Văn bản
+Muted text	Chữ mờ
+Lines	Dòng
+Selection	Vùng chọn
+ANSI colours, normal and bright	Màu ANSI, thường và sáng
+Hue	Tông màu
+Saturation	Độ bão hòa
+Lightness	Độ sáng
+Contrast	Độ tương phản
+hard to read	khó đọc
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	Đã lưu thành tệp chủ đề Zed trong thư mục chủ đề.
+Extensions	Tiện ích mở rộng
+Themes and icon themes from Zed's extension library	Chủ đề và biểu tượng từ thư viện Zed
+Search	Tìm kiếm
+Search themes and icon themes	Tìm chủ đề và biểu tượng
+Refresh the library	Làm mới thư viện
+Updating the library…	Đang cập nhật thư viện…
+Updated {when}	Đã cập nhật {when}
+Offline	Ngoại tuyến
+Install	Cài đặt
+Installed	Đã cài
+In use	Đang dùng
+Installing… {pct}%	Đang cài đặt… {pct}%
+Uninstall	Gỡ cài đặt
+Remove	Gỡ bỏ
+Removing…	Đang gỡ bỏ…
+Apply	Áp dụng
+Update to {version}	Cập nhật lên {version}
+Failed	Thất bại
+Retry	Thử lại
+Try again	Thử lại
+Icons	Biểu tượng
+themes and icons	chủ đề & biểu tượng
+by {author}	bởi {author}
+{n} downloads	{n} lượt tải
+No description.	Không có mô tả.
+Show more ({n})	Xem thêm ({n})
+Nothing here yet	Chưa có gì ở đây
+No matches for “{query}”	Không có kết quả cho “{query}”
+Try another word, or look in the other tab.	Thử từ khác hoặc xem tab kia.
+Install a theme from the Themes tab and it shows up here.	Cài chủ đề từ tab Chủ đề để hiển thị tại đây.
+Zed's library is out of reach	Không truy cập được thư viện Zed
+Check the connection and try again. Installed themes keep working.	Kiểm tra kết nối và thử lại. Các chủ đề đã cài vẫn hoạt động.
+Can't reach Zed's library; showing the list saved {when}.	Không kết nối được thư viện Zed; hiển thị danh sách lưu lúc {when}.
+inalterm's own night and day themes. Always here, even offline.	Chủ đề sáng và tối tích hợp sẵn của inalterm. Luôn sẵn sàng, kể cả khi ngoại tuyến.
+just now	vừa xong
+{n} min ago	{n} phút trước
+{n} h ago	{n} giờ trước
+{n} days ago	{n} ngày trước
+text	văn bản

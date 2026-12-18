@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	Terminal
+New terminal	Nieuwe terminal
+New tab	Nieuw tabblad
+NEW TAB	NIEUW TABBLAD
+New tab options	Opties voor nieuw tabblad
+New tab with…	Nieuw tabblad met…
+New tab: {shell}	Nieuw tabblad: {shell}
+New window	Nieuw venster
+New window as administrator	Nieuw venster als administrator
+Administrator: 	Administrator: 
+Close	Sluiten
+close	sluiten
+Close tab	Tabblad sluiten
+Close pane	Deelvenster sluiten
+Rename tab…	Tabblad hernoemen…
+Rename tab	Tabblad hernoemen
+Use the program's title	Programmatitel gebruiken
+Name this tab “{name}”	Dit tabblad “{name}” noemen
+A name for this tab (empty: the program's title)	Naam voor dit tabblad (leeg: programmatitel)
+Split right	Rechts splitsen
+Split left	Links splitsen
+Split down	Onder splitsen
+Split up	Boven splitsen
+Focus pane on the left	Focus linker paneel
+Focus pane on the right	Focus rechter paneel
+Focus pane above	Focus bovenste paneel
+Focus pane below	Focus onderste paneel
+Next tab	Volgend tabblad
+Previous tab	Vorig tabblad
+Move tab left	Tabblad naar links
+Move tab right	Tabblad naar rechts
+Maximize pane	Paneel maximaliseren
+Restore pane	Paneel herstellen
+Even out panes	Panelen gelijkmaken
+Command palette	Opdrachtenpalet
+Type a command	Typ een opdracht
+Quit	Afsluiten
+Restart inalterm	inalterm herstarten
+Restart to update to {version}	Herstarten om bij te werken naar {version}
+Running programs keep running	Actieve programma's blijven draaien
+Open a shell	Shell openen
+Open a new tab with	Nieuw tabblad openen met
+Show or hide the file tree	Bestandsboom tonen of verbergen
+Toggle file tree	Bestandsboom tonen/verbergen
+Focus file tree	Focus bestandsboom
+Bigger font	Groter lettertype
+Smaller font	Kleiner lettertype
+Reset font size	Tekengrootte herstellen
+Zoom in	Inzoomen
+Zoom out	Uitzoomen
+Reset zoom	Zoom resetten
+Keyboard shortcuts	Sneltoetsen
+Default shell…	Standaardshell…
+Select theme…	Thema kiezen…
+Select icon theme…	Pictogramthema kiezen…
+Select a theme (arrows preview it)	Kies een thema (pijltjes voor voorbeeld)
+Select an icon theme	Kies een pictogramthema
+Browse more themes…	Meer thema's bekijken…
+Browse more icon themes…	Meer pictogramthema's bekijken…
+Built-in icons	Ingebouwde pictogrammen
+current	huidig
+default	standaard
+back	terug
+move	verplaatsen
+run	uitvoeren
+No results	Geen resultaten
+Nothing matches "{q}"	Geen overeenkomsten voor “{q}”
+Shell	Shell
+Shells	Shells
+Looking for shells…	Zoeken naar shells…
+Copy	Kopiëren
+Copied	Gekopieerd
+Paste	Plakken
+Clear	Wissen
+Clear terminal	Terminal wissen
+Select all	Alles selecteren
+Find	Zoeken
+Find in terminal	Zoeken in terminal
+Next match	Volgende overeenkomst
+Previous match	Vorige overeenkomst
+Close find	Zoeken sluiten
+Scroll to top	Naar boven
+Scroll to bottom	Naar beneden
+Restart	Herstarten
+Restart shell	Shell herstarten
+Process exited	Proces beëindigd
+Process exited with code {code}	Proces beëindigd (code {code})
+Could not start {shell}	Kon {shell} niet starten
+Ready	Gereed
+OK	OK
+Files	Bestanden
+Explorer	Verkenner
+Open	Openen
+Open folder	Map openen
+Open in terminal	Openen in terminal
+Open terminal here	Terminal hier openen
+Insert path	Pad invoegen
+Insert path in terminal	Pad in terminal invoegen
+Copy path	Pad kopiëren
+Copy relative path	Relatief pad kopiëren
+Open in File Explorer	Openen in Verkenner
+Reveal in File Explorer	Tonen in Verkenner
+Open in rustyfiles	Openen in rustyfiles
+Reveal in rustyfiles	Tonen in rustyfiles
+New file	Nieuw bestand
+New folder	Nieuwe map
+Rename	Hernoemen
+Delete	Verwijderen
+Refresh	Vernieuwen
+Collapse all	Alles samenvouwen
+Show hidden files	Verborgen bestanden tonen
+Hide hidden files	Verborgen bestanden verbergen
+Loading…	Laden…
+This folder is empty	Deze map is leeg
+Can't read this folder	Kan deze map niet lezen
+Couldn't create it	Kon niet aanmaken
+Couldn't rename	Kon niet hernoemen
+Couldn't open it	Kon niet openen
+Couldn't move it to the Recycle Bin	Kon niet naar de Prullenbak verplaatsen
+Something with this name is already here	Er bestaat al iets met deze naam
+Windows doesn't allow this name	Windows staat deze naam niet toe
+Settings	Instellingen
+Look	Uiterlijk
+Appearance	Weergave
+Theme	Thema
+Themes	Thema's
+Colour mode	Kleurmodus
+Light or dark for rustyfiles' look; Black works over every backdrop	Licht of donker voor rustyfiles; Zwart werkt op elke achtergrond
+Backdrop	Achtergrond
+What shows through the window. HyperGlass is rustyfiles' live glass	Wat door het venster schijnt. HyperGlass is het live glas van rustyfiles
+Tint	Tint
+How much colour lies over the backdrop	Hoeveel kleur over de achtergrond ligt
+From rustyfiles	Uit rustyfiles
+Terminal opacity	Terminaldekking
+How much the terminal covers the backdrop	Hoeveel de terminal de achtergrond bedekt
+Accent	Accent
+Cursor, selection and highlights, over any theme	Cursor, selectie en accenten op elk thema
+The theme's	Van het thema
+Icon theme	Pictogramthema
+Icon themes	Pictogramthema's
+File tree icons	Bestandsboom-pictogrammen
+Animations	Animaties
+Follow rustyfiles	rustyfiles volgen
+Follow Windows	Windows volgen
+System	Systeem
+Light	Licht
+Dark	Donker
+Black	Zwart
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	Acryl
+Solid	Dekkend
+On	Aan
+Off	Uit
+Automatic	Automatisch
+Font	Lettertype
+Font size	Tekengrootte
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= en Ctrl+- wijzigen één terminal
+Line height	Regelhoogte
+Font weight	Letterdikte
+Bold text is heavier by as much	Vette tekst wordt evenveel zwaarder
+Light weight	Licht
+Normal	Normaal
+Medium	Medium
+Semibold	Halfvet
+Bold	Vet
+Cursor	Cursor
+Bar	Balk
+Block	Blok
+Underline	Onderstrepen
+Blinking cursor	Knipperende cursor
+Copy on select	Kopiëren bij selectie
+Default shell	Standaardshell
+What a new tab starts	Wat een nieuw tabblad start
+Scrollback	Geschiedenis
+Lines each terminal keeps	Aantal regels per terminal
+File tree	Bestandsboom
+Open at start	Openen bij opstarten
+Otherwise the logo or Ctrl+Shift+B opens it	Anders opent het logo of Ctrl+Shift+B het
+Follow the terminal's folder	Terminalmap volgen
+Dimmed when shown	Gedimd wanneer zichtbaar
+Language	Taal
+Open settings.toml	settings.toml openen
+Open the themes folder	Themamap openen
+rustyfiles' look	rustyfiles-uiterlijk
+Use rustyfiles' look	rustyfiles-uiterlijk gebruiken
+Yours	Eigen
+Built in	Ingebouwd
+Built-in	Ingebouwd
+From extensions	Uit extensies
+Get more themes from Zed's library	Meer thema's uit de Zed-bibliotheek
+New theme	Nieuw thema
+Edit theme	Thema bewerken
+My theme	Mijn thema
+Untitled	Naamloos
+Theme name	Themanaam
+Save theme	Thema opslaan
+Cancel	Annuleren
+Click again to delete	Klik nogmaals om te verwijderen
+The theme could not be saved:	Thema kon niet worden opgeslagen:
+Window	Venster
+Background	Achtergrond
+Panels	Panelen
+Text	Tekst
+Muted text	Gedempte tekst
+Lines	Regels
+Selection	Selectie
+ANSI colours, normal and bright	ANSI-kleuren, normaal en helder
+Hue	Tint
+Saturation	Verzadiging
+Lightness	Helderheid
+Contrast	Contrast
+hard to read	slecht leesbaar
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	Opgeslagen als Zed-themabestand in de themamap.
+Extensions	Extensies
+Themes and icon themes from Zed's extension library	Thema's en pictogrammen uit Zed-bibliotheek
+Search	Zoeken
+Search themes and icon themes	Thema's en pictogrammen zoeken
+Refresh the library	Bibliotheek vernieuwen
+Updating the library…	Bibliotheek bijwerken…
+Updated {when}	Bijgewerkt {when}
+Offline	Offline
+Install	Installeren
+Installed	Geïnstalleerd
+In use	In gebruik
+Installing… {pct}%	Installeren… {pct}%
+Uninstall	Verwijderen
+Remove	Verwijderen
+Removing…	Verwijderen…
+Apply	Toepassen
+Update to {version}	Updaten naar {version}
+Failed	Mislukt
+Retry	Opnieuw
+Try again	Opnieuw proberen
+Icons	Pictogrammen
+themes and icons	thema's en pictogrammen
+by {author}	door {author}
+{n} downloads	{n} downloads
+No description.	Geen beschrijving.
+Show more ({n})	Meer tonen ({n})
+Nothing here yet	Nog niets hier
+No matches for “{query}”	Geen resultaten voor “{query}”
+Try another word, or look in the other tab.	Probeer een ander woord of kijk op het andere tabblad.
+Install a theme from the Themes tab and it shows up here.	Installeer een thema op het tabblad Thema's en het verschijnt hier.
+Zed's library is out of reach	Zed-bibliotheek onbereikbaar
+Check the connection and try again. Installed themes keep working.	Controleer de verbinding en probeer opnieuw. Geïnstalleerde thema's blijven werken.
+Can't reach Zed's library; showing the list saved {when}.	Kan Zed-bibliotheek niet bereiken; opgeslagen lijst van {when}.
+inalterm's own night and day themes. Always here, even offline.	De ingebouwde nacht- en dagthema's van inalterm. Altijd beschikbaar, ook offline.
+just now	zojuist
+{n} min ago	{n} min geleden
+{n} h ago	{n} u geleden
+{n} days ago	{n} d geleden
+text	tekst

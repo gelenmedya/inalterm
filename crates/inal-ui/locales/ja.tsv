@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	ターミナル
+New terminal	新しいターミナル
+New tab	新しいタブ
+NEW TAB	新しいタブ
+New tab options	新しいタブのオプション
+New tab with…	シェルを選んで新しいタブ…
+New tab: {shell}	新しいタブ: {shell}
+New window	新しいウィンドウ
+New window as administrator	管理者として新しいウィンドウを開く
+Administrator: 	管理者: 
+Close	閉じる
+close	閉じる
+Close tab	タブを閉じる
+Close pane	ペインを閉じる
+Rename tab…	タブの名前を変更…
+Rename tab	タブの名前を変更
+Use the program's title	プログラムのタイトルを使用
+Name this tab “{name}”	このタブを「{name}」にする
+A name for this tab (empty: the program's title)	このタブの名前（空欄でプログラムのタイトル）
+Split right	右に分割
+Split left	左に分割
+Split down	下に分割
+Split up	上に分割
+Focus pane on the left	左のペインにフォーカス
+Focus pane on the right	右のペインにフォーカス
+Focus pane above	上のペインにフォーカス
+Focus pane below	下のペインにフォーカス
+Next tab	次のタブ
+Previous tab	前のタブ
+Move tab left	タブを左へ移動
+Move tab right	タブを右へ移動
+Maximize pane	ペインを最大化
+Restore pane	ペインを元に戻す
+Even out panes	ペインを均等化
+Command palette	コマンドパレット
+Type a command	コマンドを入力
+Quit	終了
+Restart inalterm	inalterm を再起動
+Restart to update to {version}	{version} へ更新して再起動
+Running programs keep running	実行中のプログラムはそのまま継続します
+Open a shell	シェルを開く
+Open a new tab with	新しいタブを開く
+Show or hide the file tree	ファイルツリーの表示/非表示
+Toggle file tree	ファイルツリーを切替
+Focus file tree	ファイルツリーにフォーカス
+Bigger font	フォントを拡大
+Smaller font	フォントを縮小
+Reset font size	フォントサイズをリセット
+Zoom in	拡大
+Zoom out	縮小
+Reset zoom	拡大率をリセット
+Keyboard shortcuts	キーボードショートカット
+Default shell…	デフォルトシェル…
+Select theme…	テーマを選択…
+Select icon theme…	アイコンテーマを選択…
+Select a theme (arrows preview it)	テーマを選択（矢印キーでプレビュー）
+Select an icon theme	アイコンテーマを選択
+Browse more themes…	他のテーマを探す…
+Browse more icon themes…	他のアイコンテーマを探す…
+Built-in icons	内蔵アイコン
+current	現在
+default	デフォルト
+back	戻る
+move	移動
+run	実行
+No results	結果なし
+Nothing matches "{q}"	「{q}」に一致する項目はありません
+Shell	シェル
+Shells	シェル
+Looking for shells…	シェルを検索中…
+Copy	コピー
+Copied	コピーしました
+Paste	貼り付け
+Clear	クリア
+Clear terminal	ターミナルをクリア
+Select all	すべて選択
+Find	検索
+Find in terminal	ターミナル内を検索
+Next match	次の一致
+Previous match	前の一致
+Close find	検索を閉じる
+Scroll to top	先頭へスクロール
+Scroll to bottom	末尾へスクロール
+Restart	再起動
+Restart shell	シェルを再起動
+Process exited	プロセス終了
+Process exited with code {code}	プロセス終了 (コード {code})
+Could not start {shell}	{shell} を起動できませんでした
+Ready	準備完了
+OK	OK
+Files	ファイル
+Explorer	エクスプローラー
+Open	開く
+Open folder	フォルダーを開く
+Open in terminal	ターミナルで開く
+Open terminal here	ここでターミナルを開く
+Insert path	パスを挿入
+Insert path in terminal	ターミナルにパスを挿入
+Copy path	パスをコピー
+Copy relative path	相対パスをコピー
+Open in File Explorer	エクスプローラーで開く
+Reveal in File Explorer	エクスプローラーで表示
+Open in rustyfiles	rustyfiles で開く
+Reveal in rustyfiles	rustyfiles で表示
+New file	新しいファイル
+New folder	新しいフォルダ
+Rename	名前を変更
+Delete	削除
+Refresh	更新
+Collapse all	すべて折りたたむ
+Show hidden files	隠しファイルを表示
+Hide hidden files	隠しファイルを隠す
+Loading…	読み込み中…
+This folder is empty	このフォルダは空です
+Can't read this folder	このフォルダを読み込めません
+Couldn't create it	作成できませんでした
+Couldn't rename	名前を変更できませんでした
+Couldn't open it	開けませんでした
+Couldn't move it to the Recycle Bin	ごみ箱に移動できませんでした
+Something with this name is already here	同じ名前の項目が既に存在します
+Windows doesn't allow this name	Windows ではこの名前を使用できません
+Settings	設定
+Look	外観
+Appearance	外観
+Theme	テーマ
+Themes	テーマ
+Colour mode	カラーモード
+Light or dark for rustyfiles' look; Black works over every backdrop	rustyfiles の外観（ライト/ダーク）。ブラックは全背景対応
+Backdrop	背景
+What shows through the window. HyperGlass is rustyfiles' live glass	ウィンドウの透過効果（HyperGlass は rustyfiles のライブガラス）
+Tint	色合い
+How much colour lies over the backdrop	背景に重ねる色の強さ
+From rustyfiles	rustyfiles から
+Terminal opacity	ターミナルの不透明度
+How much the terminal covers the backdrop	ターミナルが背景を覆う度合い
+Accent	アクセント
+Cursor, selection and highlights, over any theme	すべてのテーマに適用されるカーソルと選択色
+The theme's	テーマ標準
+Icon theme	アイコンテーマ
+Icon themes	アイコンテーマ
+File tree icons	ファイルツリーアイコン
+Animations	アニメーション
+Follow rustyfiles	rustyfiles に合わせる
+Follow Windows	Windows に合わせる
+System	システム
+Light	ライト
+Dark	ダーク
+Black	ブラック
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	アクリル
+Solid	不透明
+On	オン
+Off	オフ
+Automatic	自動
+Font	フォント
+Font size	フォントサイズ
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= / Ctrl+- で個別ターミナルのサイズ変更
+Line height	行の高さ
+Font weight	フォントの太さ
+Bold text is heavier by as much	太字も同じ分だけ太くなります
+Light weight	細字
+Normal	標準
+Medium	中太
+Semibold	やや太字
+Bold	太字
+Cursor	カーソル
+Bar	バー
+Block	ブロック
+Underline	下線
+Blinking cursor	カーソルを点滅
+Copy on select	選択時にコピー
+Default shell	デフォルトシェル
+What a new tab starts	新しいタブで起動するシェル
+Scrollback	スクロール履歴
+Lines each terminal keeps	各ターミナルが保持する行数
+File tree	ファイルツリー
+Open at start	起動時に開く
+Otherwise the logo or Ctrl+Shift+B opens it	それ以外はロゴまたは Ctrl+Shift+B で開閉
+Follow the terminal's folder	ターミナルのフォルダに追従
+Dimmed when shown	表示時は薄く表示
+Language	言語
+Open settings.toml	settings.toml を開く
+Open the themes folder	テーマフォルダを開く
+rustyfiles' look	rustyfiles 外観
+Use rustyfiles' look	rustyfiles の外観を使用
+Yours	カスタム
+Built in	内蔵
+Built-in	内蔵
+From extensions	拡張機能から
+Get more themes from Zed's library	Zed ライブラリからさらにテーマを取得
+New theme	新しいテーマ
+Edit theme	テーマを編集
+My theme	マイテーマ
+Untitled	無題
+Theme name	テーマ名
+Save theme	テーマを保存
+Cancel	キャンセル
+Click again to delete	もう一度クリックして削除
+The theme could not be saved:	テーマを保存できませんでした:
+Window	ウィンドウ
+Background	背景
+Panels	パネル
+Text	テキスト
+Muted text	控えめな文字色
+Lines	行
+Selection	選択範囲
+ANSI colours, normal and bright	ANSI カラー（標準と明るい色）
+Hue	色相
+Saturation	彩度
+Lightness	明度
+Contrast	コントラスト
+hard to read	読みにくい
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	テーマフォルダに Zed テーマとして保存されます。
+Extensions	拡張機能
+Themes and icon themes from Zed's extension library	Zed 拡張ライブラリからのテーマとアイコン
+Search	検索
+Search themes and icon themes	テーマとアイコンを検索
+Refresh the library	ライブラリを更新
+Updating the library…	ライブラリを更新中…
+Updated {when}	{when} に更新
+Offline	オフライン
+Install	インストール
+Installed	インストール済み
+In use	使用中
+Installing… {pct}%	インストール中… {pct}%
+Uninstall	アンインストール
+Remove	削除
+Removing…	削除中…
+Apply	適用
+Update to {version}	{version} に更新
+Failed	失敗
+Retry	再試行
+Try again	再試行
+Icons	アイコン
+themes and icons	テーマとアイコン
+by {author}	作成: {author}
+{n} downloads	{n} ダウンロード
+No description.	説明なし。
+Show more ({n})	さらに表示 ({n})
+Nothing here yet	まだ何もありません
+No matches for “{query}”	「{query}」に一致する項目なし
+Try another word, or look in the other tab.	別の単語を試すか、他のタブを確認してください。
+Install a theme from the Themes tab and it shows up here.	テーマタブからインストールするとここに表示されます。
+Zed's library is out of reach	Zed ライブラリに接続できません
+Check the connection and try again. Installed themes keep working.	接続を確認して再試行してください。インストール済みテーマは利用できます。
+Can't reach Zed's library; showing the list saved {when}.	Zed ライブラリに接続できません（{when} に保存した一覧を表示中）。
+inalterm's own night and day themes. Always here, even offline.	inalterm 標準のダーク・ライトテーマ。オフラインでも利用できます。
+just now	たった今
+{n} min ago	{n}分前
+{n} h ago	{n}時間前
+{n} days ago	{n}日前
+text	テキスト

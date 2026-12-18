@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	Terminal
+New terminal	Terminal nou
+New tab	Filă nouă
+NEW TAB	FILĂ NOUĂ
+New tab options	Opțiuni filă nouă
+New tab with…	Filă nouă cu…
+New tab: {shell}	Filă nouă: {shell}
+New window	Fereastră nouă
+New window as administrator	Fereastră nouă ca administrator
+Administrator: 	Administrator: 
+Close	Închide
+close	închide
+Close tab	Închide fila
+Close pane	Închide panoul
+Rename tab…	Redenumește fila…
+Rename tab	Redenumește fila
+Use the program's title	Folosește titlul programului
+Name this tab “{name}”	Numește această filă „{name}”
+A name for this tab (empty: the program's title)	Nume pentru această filă (gol: titlul programului)
+Split right	Împarte la dreapta
+Split left	Împarte la stânga
+Split down	Împarte în jos
+Split up	Împarte în sus
+Focus pane on the left	Focalizează panoul din stânga
+Focus pane on the right	Focalizează panoul din dreapta
+Focus pane above	Focalizează panoul de sus
+Focus pane below	Focalizează panoul de jos
+Next tab	Fila următoare
+Previous tab	Fila anterioară
+Move tab left	Mută fila la stânga
+Move tab right	Mută fila la dreapta
+Maximize pane	Maximizează panoul
+Restore pane	Restaurează panoul
+Even out panes	Egalizează panourile
+Command palette	Paletă de comenzi
+Type a command	Tastează o comandă
+Quit	Ieșire
+Restart inalterm	Repornește inalterm
+Restart to update to {version}	Repornește pentru actualizarea la {version}
+Running programs keep running	Programele care rulează continuă să ruleze
+Open a shell	Deschide un shell
+Open a new tab with	Deschide o filă nouă cu
+Show or hide the file tree	Arată sau ascunde arborele de fișiere
+Toggle file tree	Comută arborele de fișiere
+Focus file tree	Focalizează arborele de fișiere
+Bigger font	Mărește fontul
+Smaller font	Micșorează fontul
+Reset font size	Resetează dimensiunea fontului
+Zoom in	Mărește
+Zoom out	Micșorează
+Reset zoom	Resetează zoom-ul
+Keyboard shortcuts	Scurtături de tastatură
+Default shell…	Shell implicit…
+Select theme…	Alege tema…
+Select icon theme…	Alege tema de pictograme…
+Select a theme (arrows preview it)	Alege o temă (săgețile previzualizează)
+Select an icon theme	Alege o temă de pictograme
+Browse more themes…	Mai multe teme…
+Browse more icon themes…	Mai multe teme de pictograme…
+Built-in icons	Pictograme integrate
+current	curent
+default	implicit
+back	înapoi
+move	mută
+run	rulează
+No results	Niciun rezultat
+Nothing matches "{q}"	Niciun rezultat pentru „{q}”
+Shell	Shell
+Shells	Shell-uri
+Looking for shells…	Se caută shell-uri…
+Copy	Copiază
+Copied	Copiat
+Paste	Lipește
+Clear	Curăță
+Clear terminal	Curăță terminalul
+Select all	Selectează tot
+Find	Caută
+Find in terminal	Caută în terminal
+Next match	Rezultatul următor
+Previous match	Rezultatul anterior
+Close find	Închide căutarea
+Scroll to top	Derulează sus
+Scroll to bottom	Derulează jos
+Restart	Repornește
+Restart shell	Repornește shell-ul
+Process exited	Proces încheiat
+Process exited with code {code}	Proces încheiat (cod {code})
+Could not start {shell}	Nu s-a putut porni {shell}
+Ready	Gata
+OK	OK
+Files	Fișiere
+Explorer	Explorer
+Open	Deschide
+Open folder	Deschide dosar
+Open in terminal	Deschide în terminal
+Open terminal here	Deschide terminalul aici
+Insert path	Inserează calea
+Insert path in terminal	Inserează calea în terminal
+Copy path	Copiază calea
+Copy relative path	Copiază calea relativă
+Open in File Explorer	Deschide în Explorer
+Reveal in File Explorer	Arată în Explorer
+Open in rustyfiles	Deschide în rustyfiles
+Reveal in rustyfiles	Arată în rustyfiles
+New file	Fișier nou
+New folder	Folder nou
+Rename	Redenumește
+Delete	Șterge
+Refresh	Reîmprospătează
+Collapse all	Restrânge tot
+Show hidden files	Arată fișierele ascunse
+Hide hidden files	Ascunde fișierele ascunse
+Loading…	Se încarcă…
+This folder is empty	Acest folder este gol
+Can't read this folder	Nu se poate citi acest folder
+Couldn't create it	Nu s-a putut crea
+Couldn't rename	Nu s-a putut redenumi
+Couldn't open it	Nu s-a putut deschide
+Couldn't move it to the Recycle Bin	Nu s-a putut muta la Coșul de reciclare
+Something with this name is already here	Există deja un element cu acest nume
+Windows doesn't allow this name	Windows nu permite acest nume
+Settings	Setări
+Look	Aspect
+Appearance	Aspect
+Theme	Temă
+Themes	Teme
+Colour mode	Mod culoare
+Light or dark for rustyfiles' look; Black works over every backdrop	Luminos sau întunecat pentru rustyfiles; Negru funcționează pe orice fundal
+Backdrop	Fundal
+What shows through the window. HyperGlass is rustyfiles' live glass	Ce se vede prin fereastră. HyperGlass este sticla live din rustyfiles
+Tint	Nuanță
+How much colour lies over the backdrop	Câtă culoare acoperă fundalul
+From rustyfiles	Din rustyfiles
+Terminal opacity	Opacitate terminal
+How much the terminal covers the backdrop	Cât de mult acoperă terminalul fundalul
+Accent	Accent
+Cursor, selection and highlights, over any theme	Cursor, selecție și evidențieri pe orice temă
+The theme's	Al temei
+Icon theme	Temă pictograme
+Icon themes	Teme pictograme
+File tree icons	Pictograme arbore fișiere
+Animations	Animații
+Follow rustyfiles	Urmează rustyfiles
+Follow Windows	Urmează Windows
+System	Sistem
+Light	Luminos
+Dark	Întunecat
+Black	Negru
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	Acrilic
+Solid	Solid
+On	Pornit
+Off	Oprit
+Automatic	Automat
+Font	Font
+Font size	Dimensiune font
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= și Ctrl+- modifică un singur terminal
+Line height	Înălțime linie
+Font weight	Grosime font
+Bold text is heavier by as much	Textul aldin devine la fel de gros
+Light weight	Subțire
+Normal	Normal
+Medium	Mediu
+Semibold	Semialdin
+Bold	Aldin
+Cursor	Cursor
+Bar	Bară
+Block	Bloc
+Underline	Subliniat
+Blinking cursor	Cursor intermitent
+Copy on select	Copiază la selecție
+Default shell	Shell implicit
+What a new tab starts	Ce pornește o filă nouă
+Scrollback	Istoric
+Lines each terminal keeps	Linii păstrate de fiecare terminal
+File tree	Arbore fișiere
+Open at start	Deschide la pornire
+Otherwise the logo or Ctrl+Shift+B opens it	Altfel îl deschide logo-ul sau Ctrl+Shift+B
+Follow the terminal's folder	Urmărește folderul terminalului
+Dimmed when shown	Estompate când sunt afișate
+Language	Limbă
+Open settings.toml	Deschide settings.toml
+Open the themes folder	Deschide folderul de teme
+rustyfiles' look	aspect rustyfiles
+Use rustyfiles' look	Folosește aspectul rustyfiles
+Yours	Ale tale
+Built in	Integrate
+Built-in	Integrat
+From extensions	Din extensii
+Get more themes from Zed's library	Mai multe teme din biblioteca Zed
+New theme	Temă nouă
+Edit theme	Editează tema
+My theme	Tema mea
+Untitled	Fără titlu
+Theme name	Nume temă
+Save theme	Salvează tema
+Cancel	Anulează
+Click again to delete	Apasă din nou pentru ștergere
+The theme could not be saved:	Tema nu a putut fi salvată:
+Window	Fereastră
+Background	Fundal
+Panels	Panouri
+Text	Text
+Muted text	Text discret
+Lines	Linii
+Selection	Selecție
+ANSI colours, normal and bright	Culori ANSI, normale și intense
+Hue	Nuanță
+Saturation	Saturație
+Lightness	Luminozitate
+Contrast	Contrast
+hard to read	greu de citit
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	Salvat ca fișier temă Zed în folderul de teme.
+Extensions	Extensii
+Themes and icon themes from Zed's extension library	Teme și pictograme din biblioteca Zed
+Search	Caută
+Search themes and icon themes	Caută teme și pictograme
+Refresh the library	Actualizează biblioteca
+Updating the library…	Se actualizează biblioteca…
+Updated {when}	Actualizat {when}
+Offline	Offline
+Install	Instalează
+Installed	Instalat
+In use	Activ
+Installing… {pct}%	Se instalează… {pct}%
+Uninstall	Dezinstalează
+Remove	Elimină
+Removing…	Se elimină…
+Apply	Aplică
+Update to {version}	Actualizează la {version}
+Failed	Eșuat
+Retry	Reîncearcă
+Try again	Încearcă din nou
+Icons	Pictograme
+themes and icons	teme și pictograme
+by {author}	de {author}
+{n} downloads	{n} descărcări
+No description.	Fără descriere.
+Show more ({n})	Arată mai multe ({n})
+Nothing here yet	Nimic aici încă
+No matches for “{query}”	Niciun rezultat pentru „{query}”
+Try another word, or look in the other tab.	Încearcă alt cuvânt sau verifică cealaltă filă.
+Install a theme from the Themes tab and it shows up here.	Instalează o temă din fila Teme și va apărea aici.
+Zed's library is out of reach	Biblioteca Zed inaccesibilă
+Check the connection and try again. Installed themes keep working.	Verifică conexiunea și încearcă din nou. Temele instalate continuă să funcționeze.
+Can't reach Zed's library; showing the list saved {when}.	Biblioteca Zed indisponibilă; lista salvată {when}.
+inalterm's own night and day themes. Always here, even offline.	Temele integrate de noapte și de zi ale inalterm. Mereu disponibile, chiar și offline.
+just now	chiar acum
+{n} min ago	acum {n} min
+{n} h ago	acum {n} h
+{n} days ago	acum {n} zile
+text	text

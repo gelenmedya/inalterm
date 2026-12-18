@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	Terminál
+New terminal	Nový terminál
+New tab	Nová karta
+NEW TAB	NOVÁ KARTA
+New tab options	Možnosti nové karty
+New tab with…	Nová karta s…
+New tab: {shell}	Nová karta: {shell}
+New window	Nové okno
+New window as administrator	Nové okno jako správce
+Administrator: 	Správce: 
+Close	Zavřít
+close	zavřít
+Close tab	Zavřít kartu
+Close pane	Zavřít panel
+Rename tab…	Přejmenovat kartu…
+Rename tab	Přejmenovat kartu
+Use the program's title	Použít název programu
+Name this tab “{name}”	Pojmenovat tuto kartu „{name}“
+A name for this tab (empty: the program's title)	Název této karty (prázdné: název programu)
+Split right	Rozdělit vpravo
+Split left	Rozdělit vlevo
+Split down	Rozdělit dolů
+Split up	Rozdělit nahoru
+Focus pane on the left	Zaměřit levý panel
+Focus pane on the right	Zaměřit pravý panel
+Focus pane above	Zaměřit horní panel
+Focus pane below	Zaměřit dolní panel
+Next tab	Další karta
+Previous tab	Předchozí karta
+Move tab left	Posunout kartu vlevo
+Move tab right	Posunout kartu vpravo
+Maximize pane	Maximalizovat panel
+Restore pane	Obnovit panel
+Even out panes	Vyrovnat panely
+Command palette	Paleta příkazů
+Type a command	Zadejte příkaz
+Quit	Ukončit
+Restart inalterm	Restartovat inalterm
+Restart to update to {version}	Restartovat pro aktualizaci na {version}
+Running programs keep running	Spuštěné programy poběží dál
+Open a shell	Otevřít shell
+Open a new tab with	Otevřít novou kartu s
+Show or hide the file tree	Zobrazit nebo skrýt strom souborů
+Toggle file tree	Přepnout strom souborů
+Focus file tree	Zaměřit strom souborů
+Bigger font	Zvětšit písmo
+Smaller font	Zmenšit písmo
+Reset font size	Obnovit velikost písma
+Zoom in	Přiblížit
+Zoom out	Oddálit
+Reset zoom	Obnovit přiblížení
+Keyboard shortcuts	Klávesové zkratky
+Default shell…	Výchozí shell…
+Select theme…	Vybrat motiv…
+Select icon theme…	Vybrat motiv ikon…
+Select a theme (arrows preview it)	Vyberte motiv (šipky ukážou náhled)
+Select an icon theme	Vyberte motiv ikon
+Browse more themes…	Procházet další motivy…
+Browse more icon themes…	Procházet další motivy ikon…
+Built-in icons	Vestavěné ikony
+current	aktuální
+default	výchozí
+back	zpět
+move	pohyb
+run	spustit
+No results	Žádné výsledky
+Nothing matches "{q}"	Nic neodpovídá „{q}“
+Shell	Shell
+Shells	Shelly
+Looking for shells…	Hledání shellů…
+Copy	Kopírovat
+Copied	Zkopírováno
+Paste	Vložit
+Clear	Vymazat
+Clear terminal	Vyčistit terminál
+Select all	Vybrat vše
+Find	Hledat
+Find in terminal	Hledat v terminálu
+Next match	Další shoda
+Previous match	Předchozí shoda
+Close find	Zavřít hledání
+Scroll to top	Posunout nahoru
+Scroll to bottom	Posunout dolů
+Restart	Restartovat
+Restart shell	Restartovat shell
+Process exited	Proces ukončen
+Process exited with code {code}	Proces ukončen (kód {code})
+Could not start {shell}	Nelze spustit {shell}
+Ready	Připraveno
+OK	OK
+Files	Soubory
+Explorer	Průzkumník
+Open	Otevřít
+Open folder	Otevřít složku
+Open in terminal	Otevřít v terminálu
+Open terminal here	Otevřít terminál zde
+Insert path	Vložit cestu
+Insert path in terminal	Vložit cestu do terminálu
+Copy path	Kopírovat cestu
+Copy relative path	Kopírovat relativní cestu
+Open in File Explorer	Otevřít v Průzkumníku
+Reveal in File Explorer	Zobrazit v Průzkumníku
+Open in rustyfiles	Otevřít v rustyfiles
+Reveal in rustyfiles	Zobrazit v rustyfiles
+New file	Nový soubor
+New folder	Nová složka
+Rename	Přejmenovat
+Delete	Smazat
+Refresh	Obnovit
+Collapse all	Sbalit vše
+Show hidden files	Zobrazit skryté soubory
+Hide hidden files	Skrýt skryté soubory
+Loading…	Načítání…
+This folder is empty	Tato složka je prázdná
+Can't read this folder	Nelze načíst složku
+Couldn't create it	Nelze vytvořit
+Couldn't rename	Nelze přejmenovat
+Couldn't open it	Nelze otevřít
+Couldn't move it to the Recycle Bin	Nelze přesunout do Koše
+Something with this name is already here	Položka s tímto názvem již existuje
+Windows doesn't allow this name	Windows tento název nepovoluje
+Settings	Nastavení
+Look	Vzhled
+Appearance	Vzhled
+Theme	Motiv
+Themes	Motivy
+Colour mode	Barevný režim
+Light or dark for rustyfiles' look; Black works over every backdrop	Světlý nebo tmavý pro rustyfiles; Černý funguje na každém pozadí
+Backdrop	Pozadí
+What shows through the window. HyperGlass is rustyfiles' live glass	Co prosvítá oknem. HyperGlass je živé sklo z rustyfiles
+Tint	Odstín
+How much colour lies over the backdrop	Síla barvy nad pozadím
+From rustyfiles	Z rustyfiles
+Terminal opacity	Průhlednost terminálu
+How much the terminal covers the backdrop	Jak moc terminál překrývá pozadí
+Accent	Akcent
+Cursor, selection and highlights, over any theme	Kurzor, výběr a zvýraznění nad každým motivem
+The theme's	Z motivu
+Icon theme	Motiv ikon
+Icon themes	Motivy ikon
+File tree icons	Ikony stromu souborů
+Animations	Animace
+Follow rustyfiles	Podle rustyfiles
+Follow Windows	Podle Windows
+System	Systém
+Light	Světlý
+Dark	Tmavý
+Black	Černý
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	Akryl
+Solid	Plný
+On	Zap.
+Off	Vyp.
+Automatic	Automaticky
+Font	Písmo
+Font size	Velikost písma
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= a Ctrl+- mění jeden terminál
+Line height	Výška řádku
+Font weight	Tloušťka písma
+Bold text is heavier by as much	Tučný text zesílí stejným poměrem
+Light weight	Tenké
+Normal	Normální
+Medium	Střední
+Semibold	Polotučné
+Bold	Tučné
+Cursor	Kurzor
+Bar	Čára
+Block	Blok
+Underline	Podtržítko
+Blinking cursor	Blikající kurzor
+Copy on select	Kopírovat při výběru
+Default shell	Výchozí shell
+What a new tab starts	Co spouští nová karta
+Scrollback	Historie
+Lines each terminal keeps	Počet řádků v historii
+File tree	Strom souborů
+Open at start	Otevřít při spuštění
+Otherwise the logo or Ctrl+Shift+B opens it	Jinak jej otevře logo nebo Ctrl+Shift+B
+Follow the terminal's folder	Sledovat složku terminálu
+Dimmed when shown	Ztlumené při zobrazení
+Language	Jazyk
+Open settings.toml	Otevřít settings.toml
+Open the themes folder	Otevřít složku motivů
+rustyfiles' look	vzhled rustyfiles
+Use rustyfiles' look	Použít vzhled rustyfiles
+Yours	Vlastní
+Built in	Vestavěné
+Built-in	Vestavěný
+From extensions	Z rozšíření
+Get more themes from Zed's library	Další motivy z knihovny Zed
+New theme	Nový motiv
+Edit theme	Upravit motiv
+My theme	Můj motiv
+Untitled	Bez názvu
+Theme name	Název motivu
+Save theme	Uložit motiv
+Cancel	Zrušit
+Click again to delete	Klikněte znovu pro smazání
+The theme could not be saved:	Motiv se nepodařilo uložit:
+Window	Okno
+Background	Pozadí
+Panels	Panely
+Text	Text
+Muted text	Tlumený text
+Lines	Řádky
+Selection	Výběr
+ANSI colours, normal and bright	Barvy ANSI, normální a jasné
+Hue	Odstín
+Saturation	Sytost
+Lightness	Světlost
+Contrast	Kontrast
+hard to read	špatně čitelné
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	Uloženo jako motiv Zed ve složce motivů.
+Extensions	Rozšíření
+Themes and icon themes from Zed's extension library	Motivy a ikony z knihovny Zed
+Search	Hledat
+Search themes and icon themes	Hledat motivy a ikony
+Refresh the library	Obnovit knihovnu
+Updating the library…	Aktualizace knihovny…
+Updated {when}	Aktualizováno {when}
+Offline	Offline
+Install	Instalovat
+Installed	Nainstalováno
+In use	Aktivní
+Installing… {pct}%	Instalace… {pct}%
+Uninstall	Odinstalovat
+Remove	Odebrat
+Removing…	Odebírání…
+Apply	Použít
+Update to {version}	Aktualizovat na {version}
+Failed	Selhalo
+Retry	Zkusit znovu
+Try again	Zkusit znovu
+Icons	Ikony
+themes and icons	motivy a ikony
+by {author}	autor: {author}
+{n} downloads	{n} stažení
+No description.	Bez popisu.
+Show more ({n})	Zobrazit více ({n})
+Nothing here yet	Zatím nic
+No matches for “{query}”	Žádné shody pro „{query}“
+Try another word, or look in the other tab.	Zkuste jiné slovo nebo jinou kartu.
+Install a theme from the Themes tab and it shows up here.	Nainstalujte motiv na kartě Motivy a objeví se zde.
+Zed's library is out of reach	Knihovna Zed nedostupná
+Check the connection and try again. Installed themes keep working.	Zkontrolujte připojení a zkuste znovu. Nainstalované motivy dál fungují.
+Can't reach Zed's library; showing the list saved {when}.	Knihovna Zed nedostupná; uložený seznam z {when}.
+inalterm's own night and day themes. Always here, even offline.	Vestavěné noční a denní motivy inalterm. Vždy dostupné, i offline.
+just now	právě teď
+{n} min ago	před {n} min
+{n} h ago	před {n} h
+{n} days ago	před {n} dny
+text	text

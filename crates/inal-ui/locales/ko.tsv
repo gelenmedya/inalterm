@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	터미널
+New terminal	새 터미널
+New tab	새 탭
+NEW TAB	새 탭
+New tab options	새 탭 옵션
+New tab with…	다음으로 새 탭…
+New tab: {shell}	새 탭: {shell}
+New window	새 창
+New window as administrator	관리자 권한으로 새 창 열기
+Administrator: 	관리자: 
+Close	닫기
+close	닫기
+Close tab	탭 닫기
+Close pane	창 분할 닫기
+Rename tab…	탭 이름 바꾸기…
+Rename tab	탭 이름 바꾸기
+Use the program's title	프로그램 제목 사용
+Name this tab “{name}”	이 탭 이름을 “{name}”(으)로 지정
+A name for this tab (empty: the program's title)	이 탭의 이름 (비우면 프로그램 제목 사용)
+Split right	오른쪽으로 분할
+Split left	왼쪽으로 분할
+Split down	아래로 분할
+Split up	위로 분할
+Focus pane on the left	왼쪽 창 포커스
+Focus pane on the right	오른쪽 창 포커스
+Focus pane above	위쪽 창 포커스
+Focus pane below	아래쪽 창 포커스
+Next tab	다음 탭
+Previous tab	이전 탭
+Move tab left	탭 왼쪽으로 이동
+Move tab right	탭 오른쪽으로 이동
+Maximize pane	창 최대화
+Restore pane	창 복원
+Even out panes	창 크기 균등화
+Command palette	명령 팔레트
+Type a command	명령 입력
+Quit	종료
+Restart inalterm	inalterm 다시 시작
+Restart to update to {version}	{version}(으)로 업데이트하기 위해 다시 시작
+Running programs keep running	실행 중인 프로그램은 계속 유지됩니다
+Open a shell	셸 열기
+Open a new tab with	새 탭 열기
+Show or hide the file tree	파일 트리 표시 또는 숨기기
+Toggle file tree	파일 트리 전환
+Focus file tree	파일 트리 포커스
+Bigger font	글꼴 크게
+Smaller font	글꼴 작게
+Reset font size	글꼴 크기 초기화
+Zoom in	확대
+Zoom out	축소
+Reset zoom	확대/축소 재설정
+Keyboard shortcuts	키보드 단축키
+Default shell…	기본 셸…
+Select theme…	테마 선택…
+Select icon theme…	아이콘 테마 선택…
+Select a theme (arrows preview it)	테마 선택 (방향키로 미리보기)
+Select an icon theme	아이콘 테마 선택
+Browse more themes…	더 많은 테마 찾아보기…
+Browse more icon themes…	더 많은 아이콘 테마 찾아보기…
+Built-in icons	기본 아이콘
+current	현재
+default	기본값
+back	뒤로
+move	이동
+run	실행
+No results	결과 없음
+Nothing matches "{q}"	“{q}”과(와) 일치하는 항목이 없습니다
+Shell	셸
+Shells	셸
+Looking for shells…	셸 검색 중…
+Copy	복사
+Copied	복사됨
+Paste	붙여넣기
+Clear	지우기
+Clear terminal	터미널 지우기
+Select all	모두 선택
+Find	찾기
+Find in terminal	터미널에서 찾기
+Next match	다음 일치
+Previous match	이전 일치
+Close find	찾기 닫기
+Scroll to top	맨 위로 스크롤
+Scroll to bottom	맨 아래로 스크롤
+Restart	재시작
+Restart shell	셸 재시작
+Process exited	프로세스 종료됨
+Process exited with code {code}	프로세스 종료됨 (코드 {code})
+Could not start {shell}	{shell}을(를) 시작할 수 없습니다
+Ready	준비됨
+OK	확인
+Files	파일
+Explorer	탐색기
+Open	열기
+Open folder	폴더 열기
+Open in terminal	터미널에서 열기
+Open terminal here	여기서 터미널 열기
+Insert path	경로 삽입
+Insert path in terminal	터미널에 경로 삽입
+Copy path	경로 복사
+Copy relative path	상대 경로 복사
+Open in File Explorer	파일 탐색기에서 열기
+Reveal in File Explorer	파일 탐색기에서 표시
+Open in rustyfiles	rustyfiles에서 열기
+Reveal in rustyfiles	rustyfiles에서 표시
+New file	새 파일
+New folder	새 폴더
+Rename	이름 바꾸기
+Delete	삭제
+Refresh	새로고침
+Collapse all	모두 접기
+Show hidden files	숨김 파일 표시
+Hide hidden files	숨김 파일 숨기기
+Loading…	불러오는 중…
+This folder is empty	이 폴더는 비어 있습니다
+Can't read this folder	이 폴더를 읽을 수 없습니다
+Couldn't create it	생성할 수 없습니다
+Couldn't rename	이름을 바꿀 수 없습니다
+Couldn't open it	열 수 없습니다
+Couldn't move it to the Recycle Bin	휴지통으로 이동할 수 없습니다
+Something with this name is already here	같은 이름의 항목이 이미 있습니다
+Windows doesn't allow this name	Windows에서 허용하지 않는 이름입니다
+Settings	설정
+Look	외관
+Appearance	모양
+Theme	테마
+Themes	테마
+Colour mode	색상 모드
+Light or dark for rustyfiles' look; Black works over every backdrop	rustyfiles 라이트/다크 모드; 블랙은 모든 배경에서 작동
+Backdrop	배경
+What shows through the window. HyperGlass is rustyfiles' live glass	창 뒤 배경 효과 (HyperGlass는 rustyfiles 라이브 글래스)
+Tint	색조
+How much colour lies over the backdrop	배경 위 색상 강도
+From rustyfiles	rustyfiles에서
+Terminal opacity	터미널 불투명도
+How much the terminal covers the backdrop	터미널이 배경을 덮는 정도
+Accent	강조색
+Cursor, selection and highlights, over any theme	모든 테마에 적용되는 커서, 선택 영역 및 강조색
+The theme's	테마 기본
+Icon theme	아이콘 테마
+Icon themes	아이콘 테마
+File tree icons	파일 트리 아이콘
+Animations	애니메이션
+Follow rustyfiles	rustyfiles 따르기
+Follow Windows	Windows 따르기
+System	시스템
+Light	라이트
+Dark	다크
+Black	블랙
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	아크릴
+Solid	불투명
+On	켜기
+Off	끄기
+Automatic	자동
+Font	글꼴
+Font size	글꼴 크기
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= 및 Ctrl+-로 개별 터미널 크기 조절
+Line height	줄 높이
+Font weight	글꼴 굵기
+Bold text is heavier by as much	굵은 글씨도 같은 비율로 더 굵어집니다
+Light weight	가늘게
+Normal	보통
+Medium	중간
+Semibold	약간 굵게
+Bold	굵게
+Cursor	커서
+Bar	막대
+Block	블록
+Underline	밑줄
+Blinking cursor	커서 깜박임
+Copy on select	선택 시 복사
+Default shell	기본 셸
+What a new tab starts	새 탭에서 시작할 셸
+Scrollback	스크롤 기록
+Lines each terminal keeps	각 터미널이 유지하는 줄 수
+File tree	파일 트리
+Open at start	시작 시 열기
+Otherwise the logo or Ctrl+Shift+B opens it	그렇지 않으면 로고나 Ctrl+Shift+B로 열기
+Follow the terminal's folder	터미널 폴더 따라가기
+Dimmed when shown	표시 시 흐리게
+Language	언어
+Open settings.toml	settings.toml 열기
+Open the themes folder	테마 폴더 열기
+rustyfiles' look	rustyfiles 스타일
+Use rustyfiles' look	rustyfiles 스타일 사용
+Yours	사용자
+Built in	기본 제공
+Built-in	기본 제공
+From extensions	확장에서
+Get more themes from Zed's library	Zed 라이브러리에서 테마 더 보기
+New theme	새 테마
+Edit theme	테마 편집
+My theme	내 테마
+Untitled	제목 없음
+Theme name	테마 이름
+Save theme	테마 저장
+Cancel	취소
+Click again to delete	삭제하려면 다시 클릭
+The theme could not be saved:	테마를 저장할 수 없습니다:
+Window	창
+Background	배경
+Panels	패널
+Text	텍스트
+Muted text	흐린 텍스트
+Lines	줄
+Selection	선택
+ANSI colours, normal and bright	ANSI 색상 (기본 및 밝음)
+Hue	색조
+Saturation	채도
+Lightness	명도
+Contrast	대비
+hard to read	읽기 어려움
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	테마 폴더에 Zed 테마 파일로 저장됩니다.
+Extensions	확장 프로그램
+Themes and icon themes from Zed's extension library	Zed 확장 라이브러리의 테마 및 아이콘
+Search	검색
+Search themes and icon themes	테마 및 아이콘 검색
+Refresh the library	라이브러리 새로고침
+Updating the library…	라이브러리 업데이트 중…
+Updated {when}	{when} 업데이트됨
+Offline	오프라인
+Install	설치
+Installed	설치됨
+In use	사용 중
+Installing… {pct}%	설치 중… {pct}%
+Uninstall	제거
+Remove	제거
+Removing…	제거 중…
+Apply	적용
+Update to {version}	{version}(으)로 업데이트
+Failed	실패
+Retry	다시 시도
+Try again	다시 시도
+Icons	아이콘
+themes and icons	테마 및 아이콘
+by {author}	제작: {author}
+{n} downloads	{n}회 다운로드
+No description.	설명 없음.
+Show more ({n})	더 보기 ({n})
+Nothing here yet	아직 항목이 없습니다
+No matches for “{query}”	“{query}” 검색 결과 없음
+Try another word, or look in the other tab.	다른 검색어를 시도하거나 다른 탭을 확인하세요.
+Install a theme from the Themes tab and it shows up here.	테마 탭에서 테마를 설치하면 여기에 표시됩니다.
+Zed's library is out of reach	Zed 라이브러리에 연결할 수 없음
+Check the connection and try again. Installed themes keep working.	연결을 확인하고 다시 시도하세요. 설치된 테마는 계속 작동합니다.
+Can't reach Zed's library; showing the list saved {when}.	Zed 라이브러리에 연결할 수 없어 {when}에 저장된 목록을 표시합니다.
+inalterm's own night and day themes. Always here, even offline.	inalterm 기본 다크 및 라이트 테마입니다. 오프라인에서도 사용할 수 있습니다.
+just now	방금 전
+{n} min ago	{n}분 전
+{n} h ago	{n}시간 전
+{n} days ago	{n}일 전
+text	텍스트

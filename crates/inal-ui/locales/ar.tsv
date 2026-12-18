@@ -1,0 +1,254 @@
+inalterm	inalterm
+Terminal	الطرفية
+New terminal	طرفية جديدة
+New tab	تبويب جديد
+NEW TAB	تبويب جديد
+New tab options	خيارات التبويب الجديد
+New tab with…	تبويب جديد باستخدام…
+New tab: {shell}	تبويب جديد: {shell}
+New window	نافذة جديدة
+New window as administrator	نافذة جديدة كمسؤول
+Administrator: 	مسؤول: 
+Close	إغلاق
+close	إغلاق
+Close tab	إغلاق التبويب
+Close pane	إغلاق الجزء
+Rename tab…	إعادة تسمية التبويب…
+Rename tab	إعادة تسمية التبويب
+Use the program's title	استخدام عنوان البرنامج
+Name this tab “{name}”	تسمية هذا التبويب «{name}»
+A name for this tab (empty: the program's title)	اسم لهذا التبويب (فارغ: عنوان البرنامج)
+Split right	تقسيم لليمين
+Split left	تقسيم لليسار
+Split down	تقسيم للأسفل
+Split up	تقسيم للأعلى
+Focus pane on the left	التركيز على الجزء الأيسر
+Focus pane on the right	التركيز على الجزء الأيمن
+Focus pane above	التركيز على الجزء العلوي
+Focus pane below	التركيز على الجزء السفلي
+Next tab	التبويب التالي
+Previous tab	التبويب السابق
+Move tab left	نقل التبويب يساراً
+Move tab right	نقل التبويب يميناً
+Maximize pane	تكبير الجزء
+Restore pane	استعادة الجزء
+Even out panes	موازنة الأجزاء
+Command palette	لوحة الأوامر
+Type a command	اكتب أمراً
+Quit	خروج
+Restart inalterm	إعادة تشغيل inalterm
+Restart to update to {version}	إعادة التشغيل للتحديث إلى {version}
+Running programs keep running	تستمر البرامج قيد التشغيل دون انقطاع
+Open a shell	فتح صدفة
+Open a new tab with	فتح تبويب جديد باستخدام
+Show or hide the file tree	إظهار أو إخفاء شجرة الملفات
+Toggle file tree	إظهار/إخفاء شجرة الملفات
+Focus file tree	التركيز على شجرة الملفات
+Bigger font	تكبير الخط
+Smaller font	تصغير الخط
+Reset font size	إعادة تعيين حجم الخط
+Zoom in	تكبير
+Zoom out	تصغير
+Reset zoom	إعادة تعيين التكبير
+Keyboard shortcuts	اختصارات لوحة المفاتيح
+Default shell…	الصدفة الافتراضية…
+Select theme…	اختر سمة…
+Select icon theme…	اختر سمة أيقونات…
+Select a theme (arrows preview it)	اختر سمة (الأسهم للمعاينة)
+Select an icon theme	اختر سمة أيقونات
+Browse more themes…	تصفح المزيد من السمات…
+Browse more icon themes…	تصفح المزيد من سمات الأيقونات…
+Built-in icons	أيقونات مدمجة
+current	حالي
+default	افتراضي
+back	رجوع
+move	تنقل
+run	تشغيل
+No results	لا توجد نتائج
+Nothing matches "{q}"	لا يوجد ما يطابق «{q}»
+Shell	الصدفة
+Shells	الصدفات
+Looking for shells…	جارٍ البحث عن الصدفات…
+Copy	نسخ
+Copied	تم النسخ
+Paste	لصق
+Clear	مسح
+Clear terminal	مسح الطرفية
+Select all	تحديد الكل
+Find	بحث
+Find in terminal	بحث في الطرفية
+Next match	التطابق التالي
+Previous match	التطابق السابق
+Close find	إغلاق البحث
+Scroll to top	التمرير للأعلى
+Scroll to bottom	التمرير للأسفل
+Restart	إعادة تشغيل
+Restart shell	إعادة تشغيل الصدفة
+Process exited	انتهت العملية
+Process exited with code {code}	انتهت العملية (الرمز {code})
+Could not start {shell}	تعذر تشغيل {shell}
+Ready	جاهز
+OK	موافق
+Files	الملفات
+Explorer	المستكشف
+Open	فتح
+Open folder	فتح مجلد
+Open in terminal	فتح في الطرفية
+Open terminal here	فتح الطرفية هنا
+Insert path	إدراج المسار
+Insert path in terminal	إدراج المسار في الطرفية
+Copy path	نسخ المسار
+Copy relative path	نسخ المسار النسبي
+Open in File Explorer	فتح في مستكشف الملفات
+Reveal in File Explorer	إظهار في مستكشف الملفات
+Open in rustyfiles	فتح في rustyfiles
+Reveal in rustyfiles	إظهار في rustyfiles
+New file	ملف جديد
+New folder	مجلد جديد
+Rename	إعادة التسمية
+Delete	حذف
+Refresh	تحديث
+Collapse all	طي الكل
+Show hidden files	إظهار الملفات المخفية
+Hide hidden files	إخفاء الملفات المخفية
+Loading…	جارٍ التحميل…
+This folder is empty	هذا المجلد فارغ
+Can't read this folder	تعذر قراءة هذا المجلد
+Couldn't create it	تعذر الإنشاء
+Couldn't rename	تعذر إعادة التسمية
+Couldn't open it	تعذر الفتح
+Couldn't move it to the Recycle Bin	تعذر النقل إلى سلة المحذوفات
+Something with this name is already here	يوجد عنصر بهذا الاسم بالفعل
+Windows doesn't allow this name	لا يسمح Windows بهذا الاسم
+Settings	الإعدادات
+Look	المظهر
+Appearance	المظهر
+Theme	السمة
+Themes	السمات
+Colour mode	وضع الألوان
+Light or dark for rustyfiles' look; Black works over every backdrop	فاتح أو داكن لمظهر rustyfiles؛ الأسود يعمل مع كل الخلفيات
+Backdrop	الخلفية
+What shows through the window. HyperGlass is rustyfiles' live glass	ما يظهر خلف النافذة. HyperGlass هو زجاج rustyfiles المباشر
+Tint	الصبغة
+How much colour lies over the backdrop	قوة اللون فوق الخلفية
+From rustyfiles	من rustyfiles
+Terminal opacity	شفافية الطرفية
+How much the terminal covers the backdrop	مدى تغطية الطرفية للخلفية
+Accent	اللون المميز
+Cursor, selection and highlights, over any theme	المؤشر والتحديد والتمييز فوق أي سمة
+The theme's	من السمة
+Icon theme	سمة الأيقونات
+Icon themes	سمات الأيقونات
+File tree icons	أيقونات شجرة الملفات
+Animations	الحركات
+Follow rustyfiles	اتباع rustyfiles
+Follow Windows	اتباع Windows
+System	النظام
+Light	فاتح
+Dark	داكن
+Black	أسود
+HyperGlass	HyperGlass
+Mica	Mica
+Acrylic	أكريليك
+Solid	مصمت
+On	تشغيل
+Off	إيقاف
+Automatic	تلقائي
+Font	الخط
+Font size	حجم الخط
+Ctrl+= and Ctrl+- change one terminal	Ctrl+= و Ctrl+- يغيران طرفية واحدة
+Line height	ارتفاع السطر
+Font weight	سماكة الخط
+Bold text is heavier by as much	يزداد ثقل النص العريض بنفس المقدار
+Light weight	خفيف
+Normal	عادي
+Medium	متوسط
+Semibold	شبه عريض
+Bold	عريض
+Cursor	المؤشر
+Bar	شريط
+Block	مربع
+Underline	تسطير
+Blinking cursor	مؤشر وامض
+Copy on select	نسخ عند التحديد
+Default shell	الصدفة الافتراضية
+What a new tab starts	ما يبدأ به التبويب الجديد
+Scrollback	السجل
+Lines each terminal keeps	عدد الأسطر المحفوظة لكل طرفية
+File tree	شجرة الملفات
+Open at start	فتح عند البدء
+Otherwise the logo or Ctrl+Shift+B opens it	وإلا يفتحها الشعار أو Ctrl+Shift+B
+Follow the terminal's folder	متابعة مجلد الطرفية
+Dimmed when shown	باهتة عند العرض
+Language	اللغة
+Open settings.toml	فتح settings.toml
+Open the themes folder	فتح مجلد السمات
+rustyfiles' look	مظهر rustyfiles
+Use rustyfiles' look	استخدام مظهر rustyfiles
+Yours	الخاصة بك
+Built in	مدمجة
+Built-in	مدمج
+From extensions	من الإضافات
+Get more themes from Zed's library	المزيد من السمات من مكتبة Zed
+New theme	سمة جديدة
+Edit theme	تعديل السمة
+My theme	سمتي
+Untitled	بدون عنوان
+Theme name	اسم السمة
+Save theme	حفظ السمة
+Cancel	إلغاء
+Click again to delete	انقر مجدداً للحذف
+The theme could not be saved:	تعذر حفظ السمة:
+Window	النافذة
+Background	الخلفية
+Panels	الأجزاء
+Text	نص
+Muted text	نص خافت
+Lines	الخطوط
+Selection	التحديد
+ANSI colours, normal and bright	ألوان ANSI العادية والساطعة
+Hue	درجة اللون
+Saturation	التشبع
+Lightness	السطوع
+Contrast	التباين
+hard to read	صعب القراءة
+Saved as a Zed theme file in the themes folder: share it, or open it in Zed.	تُحفظ كملف سمة Zed في مجلد السمات: شاركها أو افتحها في Zed.
+Extensions	الإضافات
+Themes and icon themes from Zed's extension library	سمات وأيقونات من مكتبة إضافات Zed
+Search	بحث
+Search themes and icon themes	البحث في السمات والأيقونات
+Refresh the library	تحديث المكتبة
+Updating the library…	جارٍ تحديث المكتبة…
+Updated {when}	تم التحديث {when}
+Offline	غير متصل
+Install	تثبيت
+Installed	مثبت
+In use	قيد الاستخدام
+Installing… {pct}%	جارٍ التثبيت… {pct}%
+Uninstall	إلغاء التثبيت
+Remove	إزالة
+Removing…	جارٍ الإزالة…
+Apply	تطبيق
+Update to {version}	تحديث إلى {version}
+Failed	فشل
+Retry	إعادة المحاولة
+Try again	حاول مجدداً
+Icons	الأيقونات
+themes and icons	السمات والأيقونات
+by {author}	بواسطة {author}
+{n} downloads	{n} تنزيل
+No description.	لا يوجد وصف.
+Show more ({n})	عرض المزيد ({n})
+Nothing here yet	لا يوجد شيء هنا بعد
+No matches for “{query}”	لا توجد نتائج لـ «{query}»
+Try another word, or look in the other tab.	جرّب كلمة أخرى أو ابحث في التبويب الآخر.
+Install a theme from the Themes tab and it shows up here.	ثبت سمة من تبويب السمات لتظهر هنا.
+Zed's library is out of reach	مكتبة Zed غير متاحة
+Check the connection and try again. Installed themes keep working.	تحقق من الاتصال وحاول مجدداً. السمات المثبتة تستمر بالعمل.
+Can't reach Zed's library; showing the list saved {when}.	تعذر الوصول لمكتبة Zed؛ عرض القائمة المحفوظة {when}.
+inalterm's own night and day themes. Always here, even offline.	سمات inalterm الليلية والنهارية المدمجة. متوفرة دائماً حتى دون اتصال.
+just now	الآن
+{n} min ago	منذ {n} د
+{n} h ago	منذ {n} س
+{n} days ago	منذ {n} أيام
+text	نص
