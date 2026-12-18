@@ -156,4 +156,8 @@ pub static TR: &[(&str, &str)] = &[
     ("Paste", "Yapıştır"),
     ("Select all", "Tümünü seç"),
     ("Quit", "Çık"),
+    ("Install WSL shell integration", "WSL kabuk entegrasyonunu kur"),
+    ("WSL shell integration", "WSL kabuk entegrasyonu"),
+    ("Adds OSC 7 folder tracking & OSC 133 prompt marks to zsh/bash", "zsh/bash için OSC 7 klasör takibi ve OSC 133 komut işaretlerini kurar"),
+    ("Install for {distro}", "{distro} için kur"),
 ];

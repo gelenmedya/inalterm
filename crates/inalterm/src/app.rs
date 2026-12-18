@@ -275,7 +275,35 @@ impl Workspace {
     }
 
     fn new_terminal(&mut self, shell: Option<ShellProfile>, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Box<dyn PaneItem> {
-        let cwd = cwd.or_else(|| self.active_terminal(cx).and_then(|t| t.read(cx).cwd()));
+        let resolved_shell = shell.clone().or_else(|| inal_term::pick_shell(&Settings::get(cx).default_shell));
+        let target_is_wsl = resolved_shell.as_ref().is_some_and(|s| s.id == "wsl" || s.id.starts_with("wsl:"));
+        let target_wsl_distro = resolved_shell
+            .as_ref()
+            .and_then(|s| s.id.strip_prefix("wsl:"))
+            .map(|d| d.to_ascii_lowercase());
+        let cwd = cwd.or_else(|| {
+            let active = self.active_terminal(cx)?;
+            let inherited = active.read(cx).cwd()?;
+            let lower = inherited.to_string_lossy().to_ascii_lowercase();
+            let inherited_wsl_distro = lower
+                .strip_prefix(r"\\wsl.localhost\")
+                .or_else(|| lower.strip_prefix(r"\\wsl$\"))
+                .and_then(|rest| rest.split('\\').next());
+            if target_is_wsl {
+                // Starting WSL from a Windows shell opens in Linux home (~) instead of /mnt/c/...
+                // Only inherit the directory when splitting/duplicating the same WSL distribution.
+                if inherited_wsl_distro.is_some() && inherited_wsl_distro == target_wsl_distro.as_deref() {
+                    Some(inherited)
+                } else {
+                    None
+                }
+            } else if inherited_wsl_distro.is_some() {
+                // Do not pass a \\wsl.localhost\<distro>\... UNC path to PowerShell/cmd/Git Bash.
+                None
+            } else {
+                Some(inherited)
+            }
+        });
         let (item, made) = make_terminal(SpawnOptions { shell, cwd, ..Default::default() }, window, cx);
         self.adopt(made, window, cx);
         item
@@ -488,6 +516,13 @@ impl Workspace {
                 cx.notify();
             }
             TerminalEvent::OpenPath(p) => self.open_file(p, cx),
+            TerminalEvent::Prompt => {
+                // Windows' ReadDirectoryChangesW does not reliably notify on \\wsl.localhost (Plan 9),
+                // so refresh the file tree automatically whenever a WSL command returns to the prompt.
+                if is_active && self.state.sidebar_open && term.read(cx).is_wsl() {
+                    self.tree.update(cx, |tree, cx| tree.refresh(cx));
+                }
+            }
         }
     }
 
@@ -1382,6 +1417,7 @@ fn command_rows(cx: &App) -> Vec<Row> {
         Row::new(t!("Clear terminal"), IconName::Eraser, a(Box::new(term::Clear))).keywords("cls clear scrollback"),
         Row::new(t!("Scroll to top"), IconName::ArrowUpToLine, a(Box::new(term::ScrollToTop))),
         Row::new(t!("Scroll to bottom"), IconName::ArrowDownToLine, a(Box::new(term::ScrollToBottom))),
+        Row::new(t!("Install WSL shell integration"), IconName::SquareTerminal, a(Box::new(keys::InstallWslIntegration))).keywords("wsl kali ubuntu zsh bash osc 7 133"),
         Row::new(t!("Restart shell"), IconName::RotateCcw, a(Box::new(term::Restart))).keywords("restart respawn"),
         Row::new(t!("Restart inalterm"), IconName::RefreshCw, a(Box::new(keys::Restart))).keywords("restart inalterm relaunch reload keep running programs sessions"),
         Row::new(t!("Quit"), IconName::Power, a(Box::new(keys::Quit))).keywords("exit close app"),
@@ -1496,6 +1532,20 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &inal_term::actions::Find, window, cx| this.with_terminal(window, cx, |t, cx| t.toggle_find(cx))))
             .on_action(cx.listener(|this, _: &inal_term::actions::Clear, window, cx| this.with_terminal(window, cx, |t, cx| t.clear(cx))))
             .on_action(cx.listener(|this, _: &inal_term::actions::Restart, window, cx| this.with_terminal(window, cx, |t, cx| t.restart(cx))))
+            .on_action(cx.listener(|this, _: &keys::InstallWslIntegration, _, cx| {
+                let distro: Option<String> = this
+                    .active_terminal(cx)
+                    .and_then(|t| t.read(cx).wsl_distro().map(|s| s.to_string()))
+                    .or_else(|| shells::list(cx).iter().find_map(|s| s.id.strip_prefix("wsl:").map(|d| d.to_string())));
+                cx.background_executor()
+                    .spawn(async move {
+                        match inal_term::install_wsl_integration(distro.as_deref()) {
+                            Ok(msg) => log::info!("WSL shell integration installed: {msg}"),
+                            Err(err) => log::warn!("WSL shell integration failed: {err}"),
+                        }
+                    })
+                    .detach();
+            }))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
                 if this.resizing_sidebar {
                     if e.pressed_button != Some(MouseButton::Left) {

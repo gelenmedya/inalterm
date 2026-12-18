@@ -78,6 +78,8 @@ pub struct SettingsPage {
     accent_input: Entity<InputState>,
     /// Texts to put in the fields at the next frame (setting one needs the window).
     pending: Vec<(Entity<InputState>, String)>,
+    /// Status message from the last WSL shell integration install attempt.
+    wsl_status: Option<(bool, SharedString)>,
     _subs: Vec<Subscription>,
 }
 
@@ -172,6 +174,7 @@ impl SettingsPage {
             hex_input,
             accent_input,
             pending: Vec::new(),
+            wsl_status: None,
             _subs: subs,
         }
     }
@@ -1275,6 +1278,60 @@ impl Render for SettingsPage {
             |s, v| s.scrollback = v.parse().unwrap_or(10_000),
             cx,
         );
+        let wsl_distros: Vec<String> = shells::list(cx)
+            .iter()
+            .filter_map(|sh| sh.id.strip_prefix("wsl:").map(|d| d.to_string()))
+            .collect();
+        let wsl_integration = (!wsl_distros.is_empty()).then(|| {
+            let mut btns = div().flex().flex_wrap().items_center().justify_end().gap(px(6.));
+            for (idx, distro) in wsl_distros.into_iter().enumerate() {
+                let label = inal_ui::i18n::fill(t!("Install for {distro}"), &[("distro", &distro)]);
+                let d_name = distro.clone();
+                btns = btns.child(
+                    div()
+                        .id(("wsl-install", idx))
+                        .px(px(10.))
+                        .py(px(5.))
+                        .rounded(px(7.))
+                        .bg(p.tile_bg)
+                        .border_1()
+                        .border_color(p.divider)
+                        .text_xs()
+                        .text_color(p.text)
+                        .cursor_pointer()
+                        .hover(|st| st.bg(p.hover).border_color(p.accent))
+                        .child(label)
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            let target = d_name.clone();
+                            let task = cx.background_executor().spawn(async move {
+                                inal_term::install_wsl_integration(Some(&target))
+                            });
+                            cx.spawn(async move |this, cx| {
+                                let res = task.await;
+                                let _ = this.update(cx, |this, cx| {
+                                    this.wsl_status = Some(match res {
+                                        Ok(msg) => (true, msg.into()),
+                                        Err(err) => (false, err.into()),
+                                    });
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
+                        })),
+                );
+            }
+            div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(6.))
+                .child(btns)
+                .when_some(self.wsl_status.clone(), |d, (ok, msg)| {
+                    let col = if ok { Hsla { h: 145.0 / 360.0, s: 0.55, l: 0.52, a: 1.0 } } else { p.danger };
+                    d.child(div().text_xs().text_color(col).child(msg))
+                })
+                .into_any_element()
+        });
 
         // ---- file tree, language ----
         let follow = self.switch("follow", s.follow_cwd, |s| s.follow_cwd = !s.follow_cwd, cx);
@@ -1302,7 +1359,7 @@ impl Render for SettingsPage {
             r(self, t!("Icon theme"), Some(t!("File tree icons")), icon_chips),
             r(self, t!("Animations"), None, animations),
         ];
-        let terminal_rows = vec![
+        let mut terminal_rows = vec![
             r(self, t!("Font"), None, font_chips),
             r(self, t!("Font size"), Some(t!("Ctrl+= and Ctrl+- change one terminal")), font_size),
             r(self, t!("Line height"), None, line_height),
@@ -1313,6 +1370,14 @@ impl Render for SettingsPage {
             r(self, t!("Default shell"), Some(t!("What a new tab starts")), shell_chips),
             r(self, t!("Scrollback"), Some(t!("Lines each terminal keeps")), scrollback),
         ];
+        if let Some(wsl_ctrl) = wsl_integration {
+            terminal_rows.push(r(
+                self,
+                t!("WSL shell integration"),
+                Some(t!("Adds OSC 7 folder tracking & OSC 133 prompt marks to zsh/bash")),
+                wsl_ctrl,
+            ));
+        }
         let tree_rows = vec![
             r(self, t!("Open at start"), Some(t!("Otherwise the logo or Ctrl+Shift+B opens it")), tree_at_start),
             r(self, t!("Follow the terminal's folder"), None, follow),

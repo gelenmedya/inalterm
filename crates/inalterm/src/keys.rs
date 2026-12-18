@@ -43,6 +43,8 @@ gpui_kit::actions!(
         Restart,
         /// Applies the downloaded update and restarts; running programs keep running.
         RestartToUpdate,
+        /// Installs OSC 7 + OSC 133 shell integration into WSL's ~/.zshrc and ~/.bashrc.
+        InstallWslIntegration,
     ]
 );
 

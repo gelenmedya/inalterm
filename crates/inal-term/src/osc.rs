@@ -21,6 +21,8 @@ const MAX_CSI: usize = 64;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Found {
     Cwd(PathBuf),
+    /// A Unix path reported by OSC 7 / 1337 that does not map to a Windows drive (e.g. `/home/kali/ctf` in WSL).
+    LinuxCwd(String),
     Notify { title: String, body: String },
     Status(status::Report),
     StatusQuery,
@@ -150,6 +152,8 @@ impl OscScanner {
         let Ok(text) = std::str::from_utf8(&self.buf) else { return };
         if let Some(path) = parse_cwd_osc(text) {
             found(Found::Cwd(path));
+        } else if let Some(linux) = parse_linux_cwd_osc(text) {
+            found(Found::LinuxCwd(linux));
         } else if let Some(rest) = text.strip_prefix("99;") {
             let rest = rest.to_string();
             if let Some(n) = self.kitty_part(&rest) {
@@ -222,6 +226,25 @@ fn finish_csi(params: &[u8], fin: u8, found: &mut impl FnMut(Found)) {
         }
         b'q' if params == b">" || params == b">0" => found(Found::XtVersion),
         _ => {}
+    }
+}
+
+/// Extracts a raw Unix absolute path from OSC 7 or OSC 1337 when it is not a Windows drive or `/mnt/<drive>` path
+/// (used to track WSL Linux directories like `/home/kali/ctf` as `\\wsl.localhost\<distro>\...`).
+pub fn parse_linux_cwd_osc(body: &str) -> Option<String> {
+    let raw = if let Some(rest) = body.strip_prefix("7;") {
+        let rest = rest.strip_prefix("file://")?;
+        let slash = rest.find('/')?;
+        percent_decode(&rest[slash..])
+    } else if let Some(rest) = body.strip_prefix("1337;CurrentDir=") {
+        rest.trim().to_string()
+    } else {
+        return None;
+    };
+    if raw.starts_with('/') && normalize(&raw).is_none() {
+        Some(raw)
+    } else {
+        None
     }
 }
 
@@ -345,7 +368,7 @@ pub fn normalize(path: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, OscScanner, parse_cwd_osc};
+    use super::{Found, OscScanner, parse_cwd_osc, parse_linux_cwd_osc};
     use std::path::PathBuf;
 
     fn found(chunks: &[&[u8]]) -> Vec<Found> {
@@ -412,6 +435,8 @@ mod tests {
         assert_eq!(parse_cwd_osc("7;file:///C:/Users/x"), Some(PathBuf::from("C:\\Users\\x")));
         assert_eq!(parse_cwd_osc("7;file://pc/mnt/d/src"), Some(PathBuf::from("D:\\src")));
         assert_eq!(parse_cwd_osc("7;file://pc/home/me"), None);
+        assert_eq!(parse_linux_cwd_osc("7;file://kali/home/kali/ctf"), Some("/home/kali/ctf".into()));
+        assert_eq!(parse_linux_cwd_osc("7;file://pc/mnt/d/src"), None);
         assert_eq!(parse_cwd_osc("1337;CurrentDir=C:\\x"), Some(PathBuf::from("C:\\x")));
         assert_eq!(parse_cwd_osc("9;9;C:\\"), Some(PathBuf::from("C:\\")));
     }

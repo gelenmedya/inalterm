@@ -202,7 +202,8 @@ impl TerminalView {
 
         let shell = opts.shell.clone().or_else(|| pick_shell(&Settings::get(cx).default_shell));
         let title: SharedString = shell.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| t!("Terminal").to_string()).into();
-        let cwd = opts.cwd.clone().filter(|p| p.is_dir()).or_else(home_dir);
+        let is_wsl = shell.as_ref().is_some_and(|s| s.id == "wsl" || s.id.starts_with("wsl:"));
+        let cwd = opts.cwd.clone().filter(|p| p.is_dir()).or_else(|| (!is_wsl).then(home_dir).flatten());
         let name = opts.name.clone().filter(|n| !n.trim().is_empty()).map(SharedString::from);
         let focus_handle = cx.focus_handle();
         let subs = vec![
@@ -325,6 +326,16 @@ impl TerminalView {
         self.shell.as_ref()
     }
 
+    /// Whether this terminal runs inside WSL.
+    pub fn is_wsl(&self) -> bool {
+        self.shell.as_ref().is_some_and(|s| s.id == "wsl" || s.id.starts_with("wsl:"))
+    }
+
+    /// The WSL distribution name when known (e.g. `"kali-linux"` for `"wsl:kali-linux"`).
+    pub fn wsl_distro(&self) -> Option<&str> {
+        self.shell.as_ref().and_then(|s| s.id.strip_prefix("wsl:")).filter(|d| !d.is_empty())
+    }
+
     /// The grid's columns and rows as last laid out (`None` before the first paint).
     pub fn grid_size(&self) -> Option<(usize, usize)> {
         self.geometry.map(|g| (g.cols, g.rows))
@@ -395,15 +406,19 @@ impl TerminalView {
             self.paste(&text, cx);
             return;
         }
+        let is_wsl = self.is_wsl();
         match crate::clip::read_other() {
-            Some(crate::clip::Other::Files(paths)) => self.paste(&crate::clip::quote_paths(&paths), cx),
+            Some(crate::clip::Other::Files(paths)) => self.paste(&crate::clip::quote_paths_for(&paths, is_wsl), cx),
             Some(image) => {
                 let started = Instant::now();
                 let task = cx.background_executor().spawn(async move { crate::clip::save_png(image) });
                 cx.spawn(async move |this, cx| match task.await {
                     Ok(path) => {
                         log::info!("pasted image saved in {:?}: {}", started.elapsed(), path.display());
-                        let _ = this.update(cx, |this, cx| this.paste(&crate::clip::quote_paths(&[path]), cx));
+                        let _ = this.update(cx, |this, cx| {
+                            let wsl = this.is_wsl();
+                            this.paste(&crate::clip::quote_paths_for(&[path], wsl), cx);
+                        });
                     }
                     Err(e) => log::warn!("could not paste the image: {e}"),
                 })
@@ -632,6 +647,21 @@ impl TerminalView {
                     cx.emit(TerminalEvent::CwdChanged(path));
                 }
             }
+            EngineEvent::LinuxCwd(linux_path) => {
+                if let Some(distro) = self.wsl_distro() {
+                    let rel = linux_path.trim_start_matches('/').replace('/', "\\");
+                    let unc = if rel.is_empty() {
+                        PathBuf::from(format!(r"\\wsl.localhost\{distro}"))
+                    } else {
+                        PathBuf::from(format!(r"\\wsl.localhost\{distro}\{rel}"))
+                    };
+                    if self.cwd.as_ref() != Some(&unc) {
+                        self.cwd = Some(unc.clone());
+                        self.hover_cache = None;
+                        cx.emit(TerminalEvent::CwdChanged(unc));
+                    }
+                }
+            }
             EngineEvent::Notify { title, body } => cx.emit(TerminalEvent::Notify { title, body }),
             EngineEvent::Status(report) => {
                 self.status.apply(report);
@@ -642,6 +672,9 @@ impl TerminalView {
                 if self.status.summary().is_some_and(|r| matches!(r.state, crate::status::State::Working | crate::status::State::Blocked)) {
                     self.status.expire();
                     cx.emit(TerminalEvent::StatusChanged);
+                }
+                if self.is_wsl() {
+                    cx.emit(TerminalEvent::Prompt);
                 }
             }
             EngineEvent::Term(event) => match event {

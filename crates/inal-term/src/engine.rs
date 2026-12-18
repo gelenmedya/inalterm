@@ -25,6 +25,8 @@ pub enum EngineEvent {
     Term(Event),
     /// The shell reported its working folder (OSC 7 / OSC 9;9).
     Cwd(PathBuf),
+    /// The shell reported a Unix working folder that does not map to a Windows drive (e.g. `/home/kali` in WSL).
+    LinuxCwd(String),
     /// OSC 9 / OSC 777 notification.
     Notify { title: String, body: String },
     /// OSC 7501 program status report.
@@ -600,6 +602,9 @@ mod win {
         let found = |found: Found, quiet: bool| match found {
             Found::Cwd(path) => {
                 let _ = tx.unbounded_send(EngineEvent::Cwd(path));
+            }
+            Found::LinuxCwd(path) => {
+                let _ = tx.unbounded_send(EngineEvent::LinuxCwd(path));
             }
             Found::Notify { title, body } => {
                 if !quiet {
