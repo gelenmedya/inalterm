@@ -9,6 +9,7 @@
 //! - [`paths`]: inalterm's data folder
 
 pub mod i18n;
+mod i18n_ar;
 mod i18n_tr;
 mod i18n_zh;
 pub mod icons;

@@ -1282,7 +1282,7 @@ impl Render for SettingsPage {
         let hidden = self.switch("hidden", s.show_hidden, |s| s.show_hidden = !s.show_hidden, cx);
         let language = self.segmented(
             "language",
-            &[("inherit", t!("Automatic")), ("en", "English"), ("tr", "Türkçe"), ("zh", "中文")],
+            &[("inherit", t!("Automatic")), ("en", "English"), ("tr", "Türkçe"), ("zh", "中文"), ("ar", "العربية")],
             &s.language,
             |s, v| {
                 s.language = v.into();

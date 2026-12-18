@@ -1,12 +1,12 @@
-//! Interface language: English (the source texts), Turkish and Simplified Chinese.
+//! Interface language: English (the source texts), Turkish, Simplified Chinese and Arabic.
 //!
 //! Code writes English: `t!("New terminal")` returns the text in the active language. Turkish texts live in tables
 //! keyed by the English text; each crate adds its own with `i18n::add_turkish(&[("New terminal", "Yeni terminal")])`
 //! at start (inal-ui's are added by `init`). A text without a translation shows in English.
 //!
 //! The language comes from inalterm's "language" setting, else `--lang` (rustyfiles passes "system", "tr", "en" or a
-//! locale such as "tr-TR"), else Windows' UI language. Chinese texts are one table for every crate (`i18n_zh`).
-//! Anything but Turkish and Chinese is English.
+//! locale such as "tr-TR"), else Windows' UI language. Chinese and Arabic texts live in one table per language across
+//! every crate (`i18n_zh`, `i18n_ar`). Anything else is English.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -17,6 +17,7 @@ pub enum Lang {
     En,
     Tr,
     Zh,
+    Ar,
 }
 
 static LANG: AtomicU8 = AtomicU8::new(0);
@@ -31,6 +32,7 @@ pub fn parse_tag(tag: &str) -> Option<Lang> {
     Some(match t.split(['-', '_']).next() {
         Some("tr") => Lang::Tr,
         Some("zh") => Lang::Zh,
+        Some("ar") => Lang::Ar,
         _ => Lang::En,
     })
 }
@@ -55,6 +57,7 @@ pub fn lang() -> Lang {
     match LANG.load(Ordering::Relaxed) {
         v if v == Lang::Tr as u8 => Lang::Tr,
         v if v == Lang::Zh as u8 => Lang::Zh,
+        v if v == Lang::Ar as u8 => Lang::Ar,
         _ => Lang::En,
     }
 }
@@ -71,10 +74,12 @@ pub fn tr(key: &'static str) -> &'static str {
         Lang::En => key,
         Lang::Tr => TURKISH.read().ok().and_then(|m| m.get(key).copied()).unwrap_or(key),
         Lang::Zh => CHINESE.get(key).copied().unwrap_or(key),
+        Lang::Ar => ARABIC.get(key).copied().unwrap_or(key),
     }
 }
 
 static CHINESE: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| crate::i18n_zh::ZH.iter().copied().collect());
+static ARABIC: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| crate::i18n_ar::AR.iter().copied().collect());
 
 /// Puts values into a text's `{name}` placeholders.
 pub fn fill(text: &str, args: &[(&str, &str)]) -> String {
@@ -109,6 +114,9 @@ mod tests {
 
     #[test]
     fn tags() {
+        assert_eq!(parse_tag("ar"), Some(Lang::Ar));
+        assert_eq!(parse_tag("ar-SA"), Some(Lang::Ar));
+        assert_eq!(parse_tag("ar_EG"), Some(Lang::Ar));
         assert_eq!(parse_tag("zh-CN"), Some(Lang::Zh));
         assert_eq!(parse_tag("zh_Hans"), Some(Lang::Zh));
         assert_eq!(parse_tag("tr"), Some(Lang::Tr));
