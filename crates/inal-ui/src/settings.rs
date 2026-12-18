@@ -70,6 +70,10 @@ pub struct Settings {
     pub sound_on_notify: bool,
     /// Only play notification sounds when the window or tab is not active.
     pub sound_only_background: bool,
+    /// Show a context menu on right-click in the terminal (false copies selection or pastes).
+    pub right_click_menu: bool,
+    /// Ask for confirmation before closing a tab with a running process or active agent.
+    pub confirm_close_busy: bool,
 }
 
 impl Default for Settings {
@@ -103,6 +107,8 @@ impl Default for Settings {
             sound_on_waiting: true,
             sound_on_notify: true,
             sound_only_background: false,
+            right_click_menu: true,
+            confirm_close_busy: true,
         }
     }
 }
