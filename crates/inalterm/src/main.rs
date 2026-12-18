@@ -61,7 +61,7 @@ fn main() {
     }
     // Velopack's install hooks, and a downloaded update applied before anything opens (see update.rs)
     update::startup();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,gpui::text_system=error")).init();
     let args = args::parse(std::env::args().skip(1));
     let theme_arg = args.theme.as_deref().map(ThemePref::from_setting);
     // rustyfiles' and inalterm's settings, the theme folder and the accent: small files read once before the window
