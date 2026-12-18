@@ -100,6 +100,8 @@ pub struct TerminalView {
     title: SharedString,
     /// A name the user gave the tab: shown in place of the program's title until cleared.
     name: Option<SharedString>,
+    /// Optional accent colour tag set by the user for this tab.
+    tab_color: Option<Hsla>,
     cwd: Option<PathBuf>,
     font_size: Option<f32>,
 
@@ -237,6 +239,7 @@ impl TerminalView {
             shell,
             title,
             name,
+            tab_color: None,
             cwd,
             font_size: None,
             engine: None,
@@ -302,6 +305,34 @@ impl TerminalView {
     /// The name the user gave the tab, if any.
     pub fn name(&self) -> Option<SharedString> {
         self.name.clone()
+    }
+
+    /// Optional user colour tag for this tab.
+    pub fn tab_color(&self) -> Option<Hsla> {
+        self.tab_color
+    }
+
+    /// Sets or clears this tab's user colour tag.
+    pub fn set_tab_color(&mut self, color: Option<Hsla>, cx: &mut Context<Self>) {
+        if self.tab_color != color {
+            self.tab_color = color;
+            cx.emit(TerminalEvent::TitleChanged);
+            cx.notify();
+        }
+    }
+
+    /// Whether a full-screen program or agent appears to be actively running inside this terminal.
+    pub fn is_busy(&self) -> bool {
+        if self.exited.is_some() {
+            return false;
+        }
+        self.mode().contains(TermMode::ALT_SCREEN)
+            || matches!(self.activity(), Some(Activity::Working(_) | Activity::Waiting))
+    }
+
+    /// Short human-readable label of what is running when `is_busy()` is true.
+    pub fn busy_label(&self) -> SharedString {
+        self.title()
     }
 
     /// Gives the tab a name of its own (kept whatever title the program sets); empty or `None` goes back to the
@@ -1297,13 +1328,17 @@ impl TerminalView {
         }
         match e.button {
             MouseButton::Right => {
-                // copy when there is a selection, else paste (as Windows Terminal does)
-                if self.copy(cx) {
-                    if let Some(engine) = &self.engine {
-                        engine.term.lock().selection = None;
-                    }
+                if Settings::get(cx).right_click_menu {
+                    cx.emit(TerminalEvent::ContextMenu(e.position));
                 } else {
-                    self.paste_clipboard(cx);
+                    // copy when there is a selection, else paste (as Windows Terminal does)
+                    if self.copy(cx) {
+                        if let Some(engine) = &self.engine {
+                            engine.term.lock().selection = None;
+                        }
+                    } else {
+                        self.paste_clipboard(cx);
+                    }
                 }
                 cx.notify();
             }

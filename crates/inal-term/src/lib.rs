@@ -112,6 +112,8 @@ pub enum TerminalEvent {
     StatusChanged,
     /// The user ctrl-clicked a path in the output.
     OpenPath(PathBuf),
+    /// Right-click in the terminal when `Settings::right_click_menu` is enabled (window coordinates).
+    ContextMenu(gpui_kit::Point<gpui_kit::Pixels>),
 }
 
 /// What a terminal's tab shows about the program in it.

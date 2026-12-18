@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use inal_panes::{PaneGroup, PaneGroupEvent, PaneItem, SplitDirection};
+use inal_panes::{ItemId, PaneGroup, PaneGroupEvent, PaneId, PaneItem, SplitDirection};
 use inal_term::{ShellProfile, SpawnOptions, TerminalEvent, TerminalView};
 use inal_tree::{FileTree, FileTreeEvent, IconProvider};
 use inal_ui::icons::{IconName, icon, names};
@@ -31,7 +31,49 @@ const SIDEBAR_MIN: f32 = 160.;
 const SIDEBAR_MAX: f32 = 560.;
 const STATUS_HEIGHT: f32 = 24.;
 const MENU_W: f32 = 268.;
+const CTX_MENU_W: f32 = 236.;
 const MENU_OPEN: Spring = Spring::new(28.0, 0.78);
+
+/// Preset tab colour tags shown in the tab context menu.
+const TAB_COLORS: [u32; 6] = [0x4CC2FF, 0x5CCB5F, 0xF2C14E, 0xFF8C42, 0xFF5D73, 0xA78BFA];
+
+/// What a right-click context menu was opened on.
+enum ContextTarget {
+    Terminal(WeakEntity<TerminalView>),
+    Tab { pane: PaneId, item: ItemId },
+}
+
+/// A right-click context menu for a terminal or a tab.
+struct ContextMenu {
+    at: Point<Pixels>,
+    target: ContextTarget,
+    appear: Motion,
+    closing: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+enum ToastKind {
+    Info,
+    Success,
+    Error,
+}
+
+/// An in-app notification toast shown at the bottom-right corner.
+struct Toast {
+    id: u64,
+    title: SharedString,
+    body: SharedString,
+    kind: ToastKind,
+    target_term: Option<WeakEntity<TerminalView>>,
+}
+
+/// A busy tab waiting for the user to confirm closing it.
+struct PendingClose {
+    pane: PaneId,
+    item: ItemId,
+    label: SharedString,
+}
 
 /// A terminal of this window: the host the pane shows and the terminal inside it.
 struct Term {
@@ -59,6 +101,10 @@ pub struct Workspace {
     /// Where the keyboard was before the palette opened.
     palette_return: Option<FocusHandle>,
     menu: Option<ShellMenu>,
+    ctx_menu: Option<ContextMenu>,
+    toasts: Vec<Toast>,
+    next_toast_id: u64,
+    pending_close: Option<PendingClose>,
     /// The title bar's chevron, for placing the menu under it.
     chevron_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     chevron_turn: Motion,
@@ -193,6 +239,10 @@ impl Workspace {
             palette: None,
             palette_return: None,
             menu: None,
+            ctx_menu: None,
+            toasts: Vec::new(),
+            next_toast_id: 1,
+            pending_close: None,
             chevron_bounds: Rc::default(),
             chevron_turn: Motion::at(springs::LIVELY, 0.),
             logo_turn: Motion::at(springs::BOUNCY, if state.sidebar_open { 1. } else { 0. }),
@@ -422,9 +472,18 @@ impl Workspace {
             }
             PaneGroupEvent::NewTabRequested { .. } => self.open_terminal(None, None, window, cx),
             PaneGroupEvent::NewTabMenu { position, .. } => self.open_menu(*position, cx),
+            PaneGroupEvent::TabContextMenu { pane, item, position } => {
+                self.open_ctx_menu(*position, ContextTarget::Tab { pane: *pane, item: *item }, cx);
+            }
             PaneGroupEvent::CloseRequested { pane, item } => {
                 let (pane, item) = (*pane, *item);
-                self.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
+                let label = self
+                    .terminal_for_item(pane, item, cx)
+                    .map(|t| t.read(cx).busy_label())
+                    .unwrap_or_else(|| t!("Terminal").into());
+                self.pending_close = Some(PendingClose { pane, item, label });
+                self.focus_handle.focus(window, cx);
+                cx.notify();
             }
             PaneGroupEvent::LayoutChanged => self.save_soon(cx),
             PaneGroupEvent::RenameRequested => self.rename_tab(window, cx),
@@ -465,7 +524,7 @@ impl Workspace {
                 cx.notify();
             }
             TerminalEvent::Exited(_) => cx.notify(),
-            TerminalEvent::Bell | TerminalEvent::Notify { .. } => {
+            TerminalEvent::Bell => {
                 let window_active = window.is_window_active();
                 if !(is_active && window_active) {
                     term.update(cx, |t, cx| t.set_attention(cx));
@@ -473,6 +532,18 @@ impl Workspace {
                 if !window_active {
                     self.flash(window);
                 }
+                cx.notify();
+            }
+            TerminalEvent::Notify { title, body } => {
+                let window_active = window.is_window_active();
+                if !(is_active && window_active) {
+                    term.update(cx, |t, cx| t.set_attention(cx));
+                }
+                if !window_active {
+                    self.flash(window);
+                }
+                let toast_title: SharedString = if title.is_empty() { term.read(cx).title() } else { title.clone().into() };
+                self.push_toast(toast_title, body.clone(), ToastKind::Info, Some(term.downgrade()), cx);
                 cx.notify();
             }
             TerminalEvent::StatusChanged => {
@@ -488,6 +559,9 @@ impl Workspace {
                 cx.notify();
             }
             TerminalEvent::OpenPath(p) => self.open_file(p, cx),
+            TerminalEvent::ContextMenu(pos) => {
+                self.open_ctx_menu(*pos, ContextTarget::Terminal(term.downgrade()), cx);
+            }
         }
     }
 
@@ -755,7 +829,574 @@ impl Workspace {
 
     fn pick_from_menu(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(cx);
+        self.close_ctx_menu(cx);
         self.open_shell(&id, window, cx);
+    }
+
+    fn open_ctx_menu(&mut self, at: Point<Pixels>, target: ContextTarget, cx: &mut Context<Self>) {
+        self.close_menu(cx);
+        self.close_ctx_menu(cx);
+        self.clock.tick(Instant::now());
+        let now = self.clock.now();
+        let mut appear = Motion::at(MENU_OPEN, 0.);
+        appear.set_target(1., now, Theme::get(cx).animate());
+        self.ctx_menu = Some(ContextMenu { at, target, appear, closing: false });
+        cx.notify();
+    }
+
+    fn close_ctx_menu(&mut self, cx: &mut Context<Self>) {
+        let animate = Theme::get(cx).animate();
+        let now = self.clock.now();
+        if let Some(m) = &mut self.ctx_menu
+            && !m.closing
+        {
+            m.closing = true;
+            let v = m.appear.value(now).clamp(0., 1.);
+            m.appear = Motion::at(springs::SNAPPY, v);
+            m.appear.set_target(0., now, animate);
+            cx.notify();
+        }
+    }
+
+    fn push_toast(
+        &mut self,
+        title: impl Into<SharedString>,
+        body: impl Into<SharedString>,
+        kind: ToastKind,
+        target_term: Option<WeakEntity<TerminalView>>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.next_toast_id;
+        self.next_toast_id += 1;
+        self.toasts.push(Toast {
+            id,
+            title: title.into(),
+            body: body.into(),
+            kind,
+            target_term,
+        });
+        if self.toasts.len() > 3 {
+            self.toasts.remove(0);
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            let _ = this.update(cx, |ws, cx| ws.dismiss_toast(id, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        let before = self.toasts.len();
+        self.toasts.retain(|t| t.id != id);
+        if self.toasts.len() != before {
+            cx.notify();
+        }
+    }
+
+    fn activate_terminal(&mut self, term: &Entity<TerminalView>, window: &mut Window, cx: &mut Context<Self>) {
+        let host_id = self
+            .live_terms()
+            .find(|(_, t)| t == term)
+            .map(|(h, _)| h.entity_id());
+        if let Some(id) = host_id {
+            self.activate_view(id, window, cx);
+        }
+    }
+
+    /// Finds the `TerminalView` for a pane tab item, if that tab hosts a terminal.
+    fn terminal_for_item(&self, pane: PaneId, item: ItemId, cx: &App) -> Option<Entity<TerminalView>> {
+        let view_id = self
+            .panes
+            .read(cx)
+            .pane_items(pane)
+            .into_iter()
+            .find(|(id, _)| *id == item)
+            .map(|(_, p)| p.view().entity_id())?;
+        self.live_terms().find(|(h, _)| h.entity_id() == view_id).map(|(_, t)| t)
+    }
+
+    fn render_ctx_menu(&mut self, now: f64, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.ctx_menu.as_ref()?;
+        let v = menu.appear.value(now);
+        if menu.closing && (v <= 0.02 || !menu.appear.running(now)) {
+            self.ctx_menu = None;
+            return None;
+        }
+        if menu.appear.running(now) {
+            window.request_animation_frame();
+        }
+        let at = menu.at;
+        let p = *Theme::get(cx).palette();
+        let fade = v.clamp(0., 1.);
+
+        enum Entry {
+            Sep,
+            ColorRow(WeakEntity<TerminalView>),
+            Item {
+                id: &'static str,
+                label: &'static str,
+                icon: IconName,
+                keys: Option<&'static str>,
+                enabled: bool,
+                danger: bool,
+                run: Rc<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>,
+            },
+        }
+
+        fn item(
+            id: &'static str,
+            label: &'static str,
+            ic: IconName,
+            keys: Option<&'static str>,
+            enabled: bool,
+            danger: bool,
+            f: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
+        ) -> Entry {
+            Entry::Item { id, label, icon: ic, keys, enabled, danger, run: Rc::new(f) }
+        }
+
+        let entries: Vec<Entry> = match &menu.target {
+            ContextTarget::Terminal(weak) => {
+                let weak = weak.clone();
+                let has_sel = weak.upgrade().is_some_and(|t| t.read(cx).has_selection());
+                let w_copy = weak.clone();
+                let w_paste = weak.clone();
+                let w_sel = weak.clone();
+                let w_find = weak.clone();
+                let w_clear = weak.clone();
+                let w_restart = weak.clone();
+                vec![
+                    item("ctx-copy", t!("Copy"), names::COPY, Some("ctrl-shift-c"), has_sel, false, move |_, _, cx| {
+                        if let Some(t) = w_copy.upgrade() {
+                            t.update(cx, |t, cx| {
+                                t.copy(cx);
+                            });
+                        }
+                    }),
+                    item("ctx-paste", t!("Paste"), names::PASTE, Some("ctrl-shift-v"), true, false, move |_, _, cx| {
+                        if let Some(t) = w_paste.upgrade() {
+                            t.update(cx, |t, cx| t.paste_clipboard(cx));
+                        }
+                    }),
+                    item("ctx-select-all", t!("Select all"), IconName::TextCursorInput, None, true, false, move |_, _, cx| {
+                        if let Some(t) = w_sel.upgrade() {
+                            t.update(cx, |t, cx| t.select_all(cx));
+                        }
+                    }),
+                    Entry::Sep,
+                    item("ctx-find", t!("Find in terminal"), names::SEARCH, Some(hints::FIND), true, false, move |_, _, cx| {
+                        if let Some(t) = w_find.upgrade() {
+                            t.update(cx, |t, cx| t.toggle_find(cx));
+                        }
+                    }),
+                    item("ctx-clear", t!("Clear terminal"), IconName::Eraser, None, true, false, move |_, _, cx| {
+                        if let Some(t) = w_clear.upgrade() {
+                            t.update(cx, |t, cx| t.clear(cx));
+                        }
+                    }),
+                    Entry::Sep,
+                    item("ctx-split-right", t!("Split right"), names::SPLIT_RIGHT, Some(hints::SPLIT_RIGHT), true, false, |ws, window, cx| {
+                        ws.split(SplitDirection::Right, window, cx);
+                    }),
+                    item("ctx-split-down", t!("Split down"), names::SPLIT_DOWN, Some(hints::SPLIT_DOWN), true, false, |ws, window, cx| {
+                        ws.split(SplitDirection::Down, window, cx);
+                    }),
+                    item("ctx-restart", t!("Restart shell"), IconName::RotateCcw, None, true, false, move |_, _, cx| {
+                        if let Some(t) = w_restart.upgrade() {
+                            t.update(cx, |t, cx| t.restart(cx));
+                        }
+                    }),
+                ]
+            }
+            ContextTarget::Tab { pane, item: tab_item } => {
+                let (pane, tab_item) = (*pane, *tab_item);
+                let term = self.terminal_for_item(pane, tab_item, cx);
+                let is_term = term.is_some();
+                let pane_items = self.panes.read(cx).pane_items(pane);
+                let tab_count = pane_items.len();
+                let pos = pane_items.iter().position(|(id, _)| *id == tab_item);
+                let has_right = pos.is_some_and(|i| i + 1 < tab_count);
+                let has_others = tab_count > 1;
+                let dup_shell = term.as_ref().and_then(|t| t.read(cx).shell().cloned());
+                let dup_cwd = term.as_ref().and_then(|t| t.read(cx).cwd());
+                let weak_term = term.as_ref().map(|t| t.downgrade());
+                let mut list = vec![
+                    item("ctx-tab-new", t!("New tab"), names::NEW_TERMINAL, Some(hints::NEW_TAB), true, false, move |ws, window, cx| {
+                        ws.panes.update(cx, |p, cx| p.activate_pane(pane, window, cx));
+                        ws.open_terminal(None, None, window, cx);
+                    }),
+                ];
+                if is_term {
+                    list.push(item("ctx-tab-dup", t!("Duplicate tab"), IconName::Copy, None, true, false, move |ws, window, cx| {
+                        ws.panes.update(cx, |p, cx| p.activate_pane(pane, window, cx));
+                        ws.open_terminal(dup_shell.clone(), dup_cwd.clone(), window, cx);
+                    }));
+                    if let Some(wt_col) = weak_term.clone() {
+                        list.push(item("ctx-tab-rename", t!("Rename tab…"), IconName::TextCursorInput, None, true, false, move |ws, window, cx| {
+                            ws.panes.update(cx, |p, cx| p.select_tab(pane, tab_item, window, cx));
+                            ws.rename_tab(window, cx);
+                        }));
+                        list.push(Entry::ColorRow(wt_col));
+                    }
+                }
+                list.push(Entry::Sep);
+                list.push(item("ctx-tab-split-r", t!("Split right"), names::SPLIT_RIGHT, Some(hints::SPLIT_RIGHT), true, false, move |ws, window, cx| {
+                    ws.panes.update(cx, |p, cx| p.activate_pane(pane, window, cx));
+                    ws.split(SplitDirection::Right, window, cx);
+                }));
+                list.push(item("ctx-tab-split-d", t!("Split down"), names::SPLIT_DOWN, Some(hints::SPLIT_DOWN), true, false, move |ws, window, cx| {
+                    ws.panes.update(cx, |p, cx| p.activate_pane(pane, window, cx));
+                    ws.split(SplitDirection::Down, window, cx);
+                }));
+                if let Some(wt) = weak_term {
+                    list.push(item("ctx-tab-restart", t!("Restart shell"), IconName::RotateCcw, None, true, false, move |_, _, cx| {
+                        if let Some(t) = wt.upgrade() {
+                            t.update(cx, |t, cx| t.restart(cx));
+                        }
+                    }));
+                }
+                list.push(Entry::Sep);
+                list.push(item("ctx-tab-close", t!("Close tab"), names::CLOSE, Some(hints::CLOSE), true, true, move |ws, window, cx| {
+                    ws.panes.update(cx, |p, cx| p.close_item(pane, tab_item, false, window, cx));
+                }));
+                list.push(item("ctx-tab-close-others", t!("Close other tabs"), IconName::X, None, has_others, false, move |ws, window, cx| {
+                    ws.panes.update(cx, |p, cx| p.close_other_items(pane, tab_item, window, cx));
+                }));
+                list.push(item("ctx-tab-close-right", t!("Close tabs to the right"), IconName::ArrowRight, None, has_right, false, move |ws, window, cx| {
+                    ws.panes.update(cx, |p, cx| p.close_items_right_of(pane, tab_item, window, cx));
+                }));
+                list
+            }
+        };
+
+        let est_h: f32 = 10.
+            + entries
+                .iter()
+                .map(|e| match e {
+                    Entry::Sep => 9.,
+                    Entry::ColorRow(_) => 32.,
+                    Entry::Item { .. } => 30.,
+                })
+                .sum::<f32>();
+
+        let mut rows = div().flex().flex_col().p(px(5.));
+        for entry in entries {
+            match entry {
+                Entry::Sep => {
+                    rows = rows.child(div().h(px(1.)).my(px(4.)).mx(px(6.)).bg(p.divider));
+                }
+                Entry::ColorRow(wt) => {
+                    let cur = wt.upgrade().and_then(|t| t.read(cx).tab_color());
+                    let mut swatches = div().h(px(32.)).px(px(9.)).flex().items_center().gap(px(7.));
+                    for (ci, hex) in TAB_COLORS.into_iter().enumerate() {
+                        let col: Hsla = rgb(hex).into();
+                        let active = cur.is_some_and(|c| (c.h - col.h).abs() < 0.02);
+                        let wt = wt.clone();
+                        swatches = swatches.child(
+                            div()
+                                .id(("ctx-tab-col", ci))
+                                .size(px(16.))
+                                .rounded_full()
+                                .bg(col)
+                                .border_2()
+                                .border_color(if active { p.text } else { Hsla::transparent_black() })
+                                .cursor_pointer()
+                                .hover(|s| s.opacity(0.85))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.close_ctx_menu(cx);
+                                    if let Some(t) = wt.upgrade() {
+                                        t.update(cx, |t, cx| t.set_tab_color(Some(col), cx));
+                                    }
+                                })),
+                        );
+                    }
+                    let wt_clear = wt.clone();
+                    swatches = swatches.child(
+                        div()
+                            .id("ctx-tab-col-clear")
+                            .ml_auto()
+                            .size(px(18.))
+                            .rounded(px(5.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(p.hover))
+                            .tooltip(|window, cx| inal_ui::widgets::tooltip(t!("Clear colour").into(), None, window, cx))
+                            .child(icon(IconName::X, px(11.), p.text_tertiary))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.close_ctx_menu(cx);
+                                if let Some(t) = wt_clear.upgrade() {
+                                    t.update(cx, |t, cx| t.set_tab_color(None, cx));
+                                }
+                            })),
+                    );
+                    rows = rows.child(swatches);
+                }
+                Entry::Item { id, label, icon: ic, keys: k, enabled, danger, run } => {
+                    let fg = if !enabled {
+                        p.text_tertiary
+                    } else if danger {
+                        p.danger
+                    } else {
+                        p.text
+                    };
+                    let ic_col = if !enabled {
+                        p.text_tertiary
+                    } else if danger {
+                        p.danger
+                    } else {
+                        p.text_secondary
+                    };
+                    rows = rows.child(
+                        div()
+                            .id(id)
+                            .h(px(30.))
+                            .px(px(9.))
+                            .flex()
+                            .items_center()
+                            .gap(px(9.))
+                            .rounded(px(7.))
+                            .text_xs()
+                            .text_color(fg)
+                            .when(!enabled, |d| d.opacity(0.5))
+                            .when(enabled, |d| {
+                                d.cursor_pointer()
+                                    .hover(move |s| s.bg(p.hover))
+                                    .active(move |s| s.bg(p.pressed))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.close_ctx_menu(cx);
+                                        run(this, window, cx);
+                                    }))
+                            })
+                            .child(icon(ic, px(13.), ic_col))
+                            .child(div().flex_1().min_w_0().truncate().child(label))
+                            .when_some(k, |d, k| {
+                                d.child(div().flex_none().text_color(p.text_tertiary).child(inal_ui::widgets::kbd_hint(k)))
+                            }),
+                    );
+                }
+            }
+        }
+
+        let viewport = window.viewport_size();
+        let vw = f32::from(viewport.width);
+        let vh = f32::from(viewport.height);
+        let x = f32::from(at.x).min((vw - CTX_MENU_W - 8.).max(8.)).max(8.);
+        let y = f32::from(at.y).min((vh - est_h - 8.).max(8.)).max(8.) - (1. - v) * 6.;
+        let shadow = BoxShadow {
+            color: Hsla { a: 0.3 * fade, ..gpui_kit::black() },
+            offset: point(px(0.), px(12.)),
+            blur_radius: px(32.),
+            spread_radius: px(-6.),
+            inset: false,
+        };
+        let panel = div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(CTX_MENU_W))
+            .opacity(fade)
+            .flex()
+            .flex_col()
+            .rounded(px(11.))
+            .bg(p.card_bg)
+            .border_1()
+            .border_color(p.border)
+            .shadow(vec![shadow])
+            .text_color(p.text)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .child(rows);
+        Some(
+            div()
+                .id("ctx-menu-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_ctx_menu(cx)))
+                .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.close_ctx_menu(cx)))
+                .child(panel)
+                .into_any_element(),
+        )
+    }
+
+    fn render_toasts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.toasts.is_empty() {
+            return None;
+        }
+        let p = *Theme::get(cx).palette();
+        let shadow = BoxShadow {
+            color: Hsla { a: 0.28, ..gpui_kit::black() },
+            offset: point(px(0.), px(10.)),
+            blur_radius: px(28.),
+            spread_radius: px(-6.),
+            inset: false,
+        };
+        let mut stack = div()
+            .absolute()
+            .right(px(14.))
+            .bottom(px(STATUS_HEIGHT + 12.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .w(px(320.));
+        for toast in &self.toasts {
+            let id = toast.id;
+            let dot_color = match toast.kind {
+                ToastKind::Info => p.accent,
+                ToastKind::Success => Hsla { h: 145.0 / 360.0, s: 0.55, l: 0.52, a: 1.0 },
+                ToastKind::Error => p.danger,
+            };
+            let target_term = toast.target_term.clone();
+            let clickable = target_term.is_some();
+            stack = stack.child(
+                div()
+                    .id(("toast", id as usize))
+                    .occlude()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .rounded(px(10.))
+                    .bg(p.card_bg)
+                    .border_1()
+                    .border_color(p.border)
+                    .shadow(vec![shadow.clone()])
+                    .flex()
+                    .items_start()
+                    .gap(px(10.))
+                    .when(clickable, |d| {
+                        d.cursor_pointer().hover(|s| s.border_color(p.accent)).on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(t) = target_term.as_ref().and_then(|w| w.upgrade()) {
+                                this.activate_terminal(&t, window, cx);
+                            }
+                            this.dismiss_toast(id, cx);
+                        }))
+                    })
+                    .child(div().mt(px(5.)).size(px(7.)).flex_none().rounded_full().bg(dot_color))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).truncate().child(toast.title.clone()))
+                            .when(!toast.body.is_empty(), |d| {
+                                d.child(div().text_xs().text_color(p.text_secondary).truncate().child(toast.body.clone()))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id(("toast-close", id as usize))
+                            .size(px(20.))
+                            .flex_none()
+                            .rounded(px(5.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(p.hover))
+                            .child(icon(IconName::X, px(11.), p.text_tertiary))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, _, cx| this.dismiss_toast(id, cx))),
+                    ),
+            );
+        }
+        Some(stack.into_any_element())
+    }
+
+    fn render_close_confirm(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pending = self.pending_close.as_ref()?;
+        let (pane, item, label) = (pending.pane, pending.item, pending.label.clone());
+        let p = *Theme::get(cx).palette();
+        let shadow = BoxShadow {
+            color: Hsla { a: 0.35, ..gpui_kit::black() },
+            offset: point(px(0.), px(16.)),
+            blur_radius: px(42.),
+            spread_radius: px(-8.),
+            inset: false,
+        };
+        let msg = inal_ui::i18n::fill(t!("\"{name}\" is still running. Close this tab anyway?"), &[("name", &label)]);
+        Some(
+            div()
+                .id("close-confirm-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(Hsla { a: 0.28, ..gpui_kit::black() })
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                    this.pending_close = None;
+                    this.focus_terminal(window, cx);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .w(px(360.))
+                        .p(px(18.))
+                        .rounded(px(12.))
+                        .bg(p.card_bg)
+                        .border_1()
+                        .border_color(p.border)
+                        .shadow(vec![shadow])
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t!("Close running tab?")))
+                        .child(div().text_xs().text_color(p.text_secondary).child(msg))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .id("close-confirm-cancel")
+                                        .px(px(12.))
+                                        .py(px(6.))
+                                        .rounded(px(7.))
+                                        .bg(p.content_bg)
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .text_xs()
+                                        .text_color(p.text)
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(p.hover))
+                                        .child(t!("Cancel"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.pending_close = None;
+                                            this.focus_terminal(window, cx);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .id("close-confirm-ok")
+                                        .px(px(12.))
+                                        .py(px(6.))
+                                        .rounded(px(7.))
+                                        .bg(p.danger)
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(gpui_kit::white())
+                                        .cursor_pointer()
+                                        .hover(|s| s.opacity(0.9))
+                                        .child(t!("Close tab"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.pending_close = None;
+                                            this.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     // ---- backdrop --------------------------------------------------------------------------------------------------
@@ -1441,6 +2082,9 @@ impl Render for Workspace {
         let title_bar = self.render_title_bar(now, window, cx);
         let status_bar = self.render_status_bar(cx);
         let menu = self.render_menu(now, window, cx);
+        let ctx_menu = self.render_ctx_menu(now, window, cx);
+        let toasts = self.render_toasts(cx);
+        let close_confirm = self.render_close_confirm(cx);
         div()
             .id("workspace")
             .key_context(keys::CONTEXT)
@@ -1452,6 +2096,31 @@ impl Render for Workspace {
             .bg(window_bg)
             .font_family(ui_font)
             .text_color(p.text)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                if let Some(pending) = this.pending_close.as_ref() {
+                    let (pane, item) = (pending.pane, pending.item);
+                    match e.keystroke.key.as_str() {
+                        "escape" => {
+                            this.pending_close = None;
+                            this.focus_terminal(window, cx);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                        "enter" => {
+                            this.pending_close = None;
+                            this.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
+                if this.ctx_menu.as_ref().is_some_and(|m| !m.closing) && e.keystroke.key == "escape" {
+                    this.close_ctx_menu(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(|this, _: &keys::NewTab, window, cx| this.open_terminal(None, None, window, cx)))
             .on_action(cx.listener(|this, _: &keys::ClosePane, window, cx| this.panes.update(cx, |p, cx| p.close_active(window, cx))))
             .on_action(cx.listener(|this, _: &keys::CloseSplit, window, cx| this.panes.update(cx, |p, cx| p.close_active_pane(window, cx))))
@@ -1465,6 +2134,15 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &keys::FocusDown, window, cx| this.focus_or_pass(SplitDirection::Down, window, cx)))
             .on_action(cx.listener(|this, _: &keys::NextTab, window, cx| this.panes.update(cx, |p, cx| p.activate_next_tab(window, cx))))
             .on_action(cx.listener(|this, _: &keys::PrevTab, window, cx| this.panes.update(cx, |p, cx| p.activate_prev_tab(window, cx))))
+            .on_action(cx.listener(|this, _: &keys::Tab1, window, cx| this.panes.update(cx, |p, cx| p.activate_tab(0, window, cx))))
+            .on_action(cx.listener(|this, _: &keys::Tab2, window, cx| this.panes.update(cx, |p, cx| p.activate_tab(1, window, cx))))
+            .on_action(cx.listener(|this, _: &keys::Tab3, window, cx| this.panes.update(cx, |p, cx| p.activate_tab(2, window, cx))))
+            .on_action(cx.listener(|this, _: &keys::Tab4, window, cx| this.panes.update(cx, |p, cx| p.activate_tab(3, window, cx))))
+            .on_action(cx.listener(|this, _: &keys::Tab5, window, cx| this.panes.update(cx, |p, cx| p.activate_tab(4, window, cx))))
+            .on_action(cx.listener(|this, _: &keys::Tab6, window, cx| this.panes.update(cx, |p, cx| p.activate_tab(5, window, cx))))
+            .on_action(cx.listener(|this, _: &keys::Tab7, window, cx| this.panes.update(cx, |p, cx| p.activate_tab(6, window, cx))))
+            .on_action(cx.listener(|this, _: &keys::Tab8, window, cx| this.panes.update(cx, |p, cx| p.activate_tab(7, window, cx))))
+            .on_action(cx.listener(|this, _: &keys::Tab9, window, cx| this.panes.update(cx, |p, cx| p.activate_tab(8, window, cx))))
             .on_action(cx.listener(|this, _: &keys::MoveTabLeft, _, cx| this.panes.update(cx, |p, cx| p.move_active_tab(-1, cx))))
             .on_action(cx.listener(|this, _: &keys::MoveTabRight, _, cx| this.panes.update(cx, |p, cx| p.move_active_tab(1, cx))))
             .on_action(cx.listener(|this, _: &keys::ToggleZoom, _, cx| this.panes.update(cx, |p, cx| p.toggle_zoom(cx))))
@@ -1573,7 +2251,10 @@ impl Render for Workspace {
                     .child(div().flex_1().min_w_0().h_full().child(self.panes.clone())),
             )
             .child(status_bar)
+            .when_some(toasts, |d, t| d.child(t))
             .when_some(menu, |d, m| d.child(m))
+            .when_some(ctx_menu, |d, m| d.child(m))
+            .when_some(close_confirm, |d, c| d.child(c))
             .when_some(self.palette.clone(), |d, palette| d.child(palette))
     }
 }

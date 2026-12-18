@@ -56,6 +56,10 @@ pub struct Settings {
     pub accent: String,
     /// How much colour lies over a see-through backdrop, 0..=100 (rustyfiles' "surface wash"); -1 follows rustyfiles.
     pub tint: i32,
+    /// Show a context menu on right-click in the terminal (false copies selection or pastes).
+    pub right_click_menu: bool,
+    /// Ask for confirmation before closing a tab with a running process or active agent.
+    pub confirm_close_busy: bool,
 }
 
 impl Default for Settings {
@@ -83,6 +87,8 @@ impl Default for Settings {
             zed_icon_theme: String::new(),
             accent: String::new(),
             tint: -1,
+            right_click_menu: true,
+            confirm_close_busy: true,
         }
     }
 }

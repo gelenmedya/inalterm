@@ -57,6 +57,10 @@ pub trait PaneItem: 'static {
     fn badge(&self, _cx: &App) -> Option<TabBadge> {
         None
     }
+    /// Optional user colour tag used to tint the tab's background.
+    fn color(&self, _cx: &App) -> Option<Hsla> {
+        None
+    }
 }
 
 /// Claude's own colour, for Claude Code's star.
@@ -207,6 +211,8 @@ pub enum PaneGroupEvent {
     NewTabRequested { pane: PaneId },
     /// The "+" button's dropdown arrow: the app shows its new-tab menu (shells) at `position` (window coordinates).
     NewTabMenu { pane: PaneId, position: Point<Pixels> },
+    /// Right-click on a tab: the app shows a context menu for `item` in `pane` at `position` (window coordinates).
+    TabContextMenu { pane: PaneId, item: ItemId, position: Point<Pixels> },
     /// An item whose `can_close` said no was asked to close. The app asks the user, then calls
     /// `close_item(pane, item, true, ..)`.
     CloseRequested { pane: PaneId, item: ItemId },
@@ -262,6 +268,7 @@ struct Tab {
     title: SharedString,
     icon: Option<SharedString>,
     badge: Option<TabBadge>,
+    color: Option<Hsla>,
     /// Width in the bar at the last render (a closing tab folds from it).
     fit_w: f32,
     /// Offset after a reorder, springing back to 0.
@@ -279,6 +286,7 @@ impl Tab {
             title: item.title(cx),
             icon: item.icon(cx),
             badge: None,
+            color: item.color(cx),
             item: Some(item),
             fit_w: 0.0,
             slide: Motion::at(springs::SNAPPY, 0.0),
@@ -633,6 +641,31 @@ impl PaneGroup {
         self.close_pane(pane, false, window, cx);
     }
 
+    /// Closes every live tab in `pane` except `keep`.
+    pub fn close_other_items(&mut self, pane: PaneId, keep: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        let to_close: Vec<ItemId> = self
+            .pane(pane)
+            .map(|p| p.tabs.iter().filter(|t| t.live() && t.id != keep).map(|t| t.id).collect())
+            .unwrap_or_default();
+        for item in to_close {
+            self.close_item(pane, item, false, window, cx);
+        }
+    }
+
+    /// Closes every live tab to the right of `anchor` in `pane`.
+    pub fn close_items_right_of(&mut self, pane: PaneId, anchor: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        let to_close: Vec<ItemId> = self
+            .pane(pane)
+            .and_then(|p| {
+                let pos = p.tabs.iter().position(|t| t.id == anchor)?;
+                Some(p.tabs[pos + 1..].iter().filter(|t| t.live()).map(|t| t.id).collect())
+            })
+            .unwrap_or_default();
+        for item in to_close {
+            self.close_item(pane, item, false, window, cx);
+        }
+    }
+
     /// Moves the focus to the neighbouring pane in `dir` (by where the panes are on screen).
     /// Moves to the pane in direction `dir`. False when there is none that way (the key can go to the terminal).
     pub fn focus_direction(&mut self, dir: SplitDirection, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -800,7 +833,7 @@ impl PaneGroup {
         }
     }
 
-    fn select_tab(&mut self, pane: PaneId, item: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn select_tab(&mut self, pane: PaneId, item: ItemId, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now();
         let animate = Theme::get(cx).animate();
         let was_active = pane == self.active;
@@ -1232,6 +1265,7 @@ impl PaneGroup {
                 t.title = item.title(cx);
                 t.icon = item.icon(cx);
                 t.badge = item.badge(cx);
+                t.color = item.color(cx);
             }
         }
         if self.panes[idx].tabs.iter().any(|t| t.badge.is_some_and(|b| b.animating())) {
@@ -1424,7 +1458,14 @@ impl PaneGroup {
                 .text_size(px(LABEL))
                 .text_color(fg)
                 .opacity(if dragging == Some(t.id) { 0.35 } else { op })
-                .when(!selected && !ghost, |d| d.hover(move |s| s.bg(p.hover)))
+                .when_some(t.color, |d, c| {
+                    let bg = Hsla { a: if selected { 0.24 } else { 0.14 }, ..c };
+                    let hover_bg = Hsla { a: 0.24, ..c };
+                    d.bg(bg)
+                        .when(selected, |d| d.border_1().border_color(Hsla { a: 0.65, ..c }))
+                        .when(!selected && !ghost, |d| d.hover(move |s| s.bg(hover_bg)))
+                })
+                .when(t.color.is_none() && !selected && !ghost, |d| d.hover(move |s| s.bg(p.hover)))
                 .when_some(t.badge, |d, b| d.child(b.element(p.accent, p.danger, DONE_GREEN, p.text_secondary)))
                 .when(t.badge.is_none(), |d| {
                     d.when_some(t.icon.clone(), |d, path| {
@@ -1466,6 +1507,13 @@ impl PaneGroup {
                     .on_mouse_down(
                         MouseButton::Middle,
                         cx.listener(move |this, _, window, cx| this.close_item(id, item, false, window, cx)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |_, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            cx.emit(PaneGroupEvent::TabContextMenu { pane: id, item, position: e.position });
+                        }),
                     );
                 let dragged = DraggedTab {
                     group,
