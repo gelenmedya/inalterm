@@ -36,6 +36,7 @@ mod vt_tests;
 
 use std::path::PathBuf;
 
+pub use osc::ProgressState;
 pub use shells::{ShellProfile, detect_shells, pick_shell};
 pub use view::TerminalView;
 pub use clip::paste_dir;
@@ -110,6 +111,8 @@ pub enum TerminalEvent {
     Notify { title: String, body: String },
     /// The program's status (OSC 7501) changed: see `TerminalView::activity`.
     StatusChanged,
+    /// The OSC 9;4 progress bar state changed: see `TerminalView::progress`.
+    ProgressChanged,
     /// The user ctrl-clicked a path in the output.
     OpenPath(PathBuf),
 }

@@ -27,6 +27,8 @@ pub enum EngineEvent {
     Cwd(PathBuf),
     /// OSC 9 / OSC 777 notification.
     Notify { title: String, body: String },
+    /// OSC 9;4 progress bar state.
+    Progress(crate::osc::ProgressState),
     /// OSC 7501 program status report.
     Status(crate::status::Report),
     /// OSC 133;A: a prompt started (ends `working` and `blocked` status records).
@@ -605,6 +607,9 @@ mod win {
                 if !quiet {
                     let _ = tx.unbounded_send(EngineEvent::Notify { title, body });
                 }
+            }
+            Found::Progress(state) => {
+                let _ = tx.unbounded_send(EngineEvent::Progress(state));
             }
             Found::Status(r) => {
                 let _ = tx.unbounded_send(EngineEvent::Status(r));

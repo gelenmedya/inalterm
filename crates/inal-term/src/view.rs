@@ -26,7 +26,7 @@ use crate::engine::{Engine, EngineEvent, GridSize, Launch};
 use crate::layout::{self, GridLayout};
 use crate::links::{self, Candidate};
 use crate::shells::{ShellProfile, launch_command, pick_shell};
-use crate::{Activity, SpawnOptions, TerminalEvent, actions, keys, mouse};
+use crate::{Activity, ProgressState, SpawnOptions, TerminalEvent, actions, keys, mouse};
 
 /// Space between the view's edge and the grid.
 pub(crate) const PAD_X: f32 = 12.0;
@@ -160,6 +160,8 @@ pub struct TerminalView {
     status_seen: Option<Instant>,
     /// A bell or notification not looked at yet.
     attention: Option<Instant>,
+    /// OSC 9;4 progress bar state.
+    progress: ProgressState,
     find: Option<FindState>,
     find_gen: u64,
 
@@ -285,6 +287,7 @@ impl TerminalView {
             status: Default::default(),
             status_seen: None,
             attention: None,
+            progress: ProgressState::None,
             find: None,
             find_gen: 0,
             _subs: subs,
@@ -443,7 +446,18 @@ impl TerminalView {
             State::Error => (fade() > 0.0).then(|| Activity::Error { fade: fade() }),
             State::Idle => None,
         });
-        from_status.or(self.attention.map(|since| Activity::Attention { since }))
+        let from_progress = match self.progress {
+            ProgressState::None => None,
+            ProgressState::Normal(p) | ProgressState::Paused(p) => Some(Activity::Working(Some(p))),
+            ProgressState::Indeterminate => Some(Activity::Working(None)),
+            ProgressState::Error(_) => Some(Activity::Error { fade: 1.0 }),
+        };
+        from_status.or(from_progress).or(self.attention.map(|since| Activity::Attention { since }))
+    }
+
+    /// The latest OSC 9;4 progress bar state.
+    pub fn progress(&self) -> ProgressState {
+        self.progress
     }
 
     /// Whether the program reporting its status is Claude Code (its OSC 7501 `app`, else the title it set).
@@ -490,6 +504,7 @@ impl TerminalView {
         let size = self.engine.as_ref().map(|e| e.size());
         self.engine = None;
         self._events = None;
+        self.progress = ProgressState::None;
         self.exited = None;
         self.exit_reported = false;
         self.spawn_error = None;
@@ -638,7 +653,18 @@ impl TerminalView {
                 self.status_seen = None;
                 cx.emit(TerminalEvent::StatusChanged);
             }
+            EngineEvent::Progress(state) => {
+                if self.progress != state {
+                    self.progress = state;
+                    cx.emit(TerminalEvent::ProgressChanged);
+                    cx.notify();
+                }
+            }
             EngineEvent::Prompt => {
+                if self.progress != ProgressState::None {
+                    self.progress = ProgressState::None;
+                    cx.emit(TerminalEvent::ProgressChanged);
+                }
                 if self.status.summary().is_some_and(|r| matches!(r.state, crate::status::State::Working | crate::status::State::Blocked)) {
                     self.status.expire();
                     cx.emit(TerminalEvent::StatusChanged);
