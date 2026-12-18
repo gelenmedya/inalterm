@@ -13,6 +13,7 @@ mod keys;
 mod palette;
 mod settings_page;
 mod shells;
+mod sound;
 mod state;
 mod update;
 

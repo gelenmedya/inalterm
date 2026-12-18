@@ -23,7 +23,7 @@ use inal_ui::motion::{Clock, Motion, springs};
 use inal_ui::{Settings, TerminalColors, Theme, t};
 use inal_zed::{Draft, Role, Swatch, ThemeEntry};
 
-use crate::shells;
+use crate::{shells, sound};
 
 pub enum SettingsEvent {
     OpenExtensions,
@@ -1044,6 +1044,7 @@ fn width_key(key: &'static str) -> &'static str {
         "animations" => "animations-w",
         "cursor" => "cursor-w",
         "scrollback" => "scrollback-w",
+        "sound" => "sound-w",
         "language" => "language-w",
         "font-weight" => "font-weight-w",
         _ => "other-w",
@@ -1313,6 +1314,64 @@ impl Render for SettingsPage {
             r(self, t!("Default shell"), Some(t!("What a new tab starts")), shell_chips),
             r(self, t!("Scrollback"), Some(t!("Lines each terminal keeps")), scrollback),
         ];
+        // ---- notifications & sounds ----
+        let sound_preset_seg = self.segmented(
+            "sound",
+            &[
+                ("off", t!("Off")),
+                ("chime", t!("Chime")),
+                ("ping", t!("Ping")),
+                ("bell", t!("Bell")),
+                ("system", t!("System")),
+            ],
+            &s.notification_sound,
+            |s, v| {
+                s.notification_sound = v.into();
+                sound::play(v, sound::Cue::Done);
+            },
+            cx,
+        );
+        let test_preset = s.notification_sound.clone();
+        let sound_enabled = s.notification_sound != "off";
+        let sound_control = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(sound_preset_seg)
+            .when(sound_enabled, |d| {
+                d.child(
+                    div()
+                        .id("sound-test")
+                        .h(px(30.))
+                        .px(px(10.))
+                        .rounded(px(7.))
+                        .bg(p.tile_bg)
+                        .border_1()
+                        .border_color(p.divider)
+                        .flex()
+                        .items_center()
+                        .text_xs()
+                        .text_color(p.text_secondary)
+                        .cursor_pointer()
+                        .hover(|st| st.bg(p.hover).text_color(p.text))
+                        .child(t!("Test"))
+                        .on_click(move |_, _, _| sound::play(&test_preset, sound::Cue::Done)),
+                )
+            })
+            .into_any_element();
+        let sound_done = self.switch("sound-done", s.sound_on_done, |s| s.sound_on_done = !s.sound_on_done, cx);
+        let sound_waiting = self.switch("sound-waiting", s.sound_on_waiting, |s| s.sound_on_waiting = !s.sound_on_waiting, cx);
+        let sound_notify = self.switch("sound-notify", s.sound_on_notify, |s| s.sound_on_notify = !s.sound_on_notify, cx);
+        let sound_bg = self.switch("sound-bg", s.sound_only_background, |s| s.sound_only_background = !s.sound_only_background, cx);
+
+        let mut notification_rows = vec![r(self, t!("Notification sound"), Some(t!("Played for agent alerts and terminal bells")), sound_control)];
+        if sound_enabled {
+            notification_rows.push(r(self, t!("Agent finished"), Some(t!("When an agent completes or fails a task")), sound_done));
+            notification_rows.push(r(self, t!("Agent waiting"), Some(t!("When an agent needs input or approval")), sound_waiting));
+            notification_rows.push(r(self, t!("Terminal bell & notifications"), Some(t!("BEL and OSC 9 / 777 / 99 notifications")), sound_notify));
+            notification_rows.push(r(self, t!("Only in background"), Some(t!("Mute when the tab and window are active")), sound_bg));
+        }
+
         let tree_rows = vec![
             r(self, t!("Open at start"), Some(t!("Otherwise the logo or Ctrl+Shift+B opens it")), tree_at_start),
             r(self, t!("Follow the terminal's folder"), None, follow),
@@ -1320,7 +1379,7 @@ impl Render for SettingsPage {
         ];
         let language_rows = vec![r(self, t!("Language"), None, language)];
 
-        let titles = [t!("Look"), t!("Terminal"), t!("File tree"), t!("Language")];
+        let titles = [t!("Look"), t!("Terminal"), t!("Notifications"), t!("File tree"), t!("Language")];
         let section = |ix: usize, top: Vec<AnyElement>, rows: Vec<AnyElement>| {
             div()
                 .id(("section", ix))
@@ -1343,8 +1402,9 @@ impl Render for SettingsPage {
         let sections = vec![
             section(0, vec![specimen, themes], look_rows),
             section(1, vec![], terminal_rows),
-            section(2, vec![], tree_rows),
-            section(3, vec![], language_rows),
+            section(2, vec![], notification_rows),
+            section(3, vec![], tree_rows),
+            section(4, vec![], language_rows),
         ];
 
         // ---- the nav rail ----

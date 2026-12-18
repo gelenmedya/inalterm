@@ -24,7 +24,7 @@ use crate::items::{PageItem, Saved, TermHost, TerminalItem, parse_key, typed_pat
 use crate::keys::{self, hints};
 use crate::palette::{Cmd, Mode, Palette, PaletteEvent, Row};
 use crate::settings_page::{SettingsEvent, SettingsPage};
-use crate::shells;
+use crate::{shells, sound};
 use crate::state::{self, State};
 
 const SIDEBAR_MIN: f32 = 160.;
@@ -33,10 +33,22 @@ const STATUS_HEIGHT: f32 = 24.;
 const MENU_W: f32 = 268.;
 const MENU_OPEN: Spring = Spring::new(28.0, 0.78);
 
+/// Snapshot of a terminal tab saved when it closes so `ReopenTab` can bring it back.
+#[derive(Clone, Debug)]
+struct ClosedTab {
+    shell: Option<ShellProfile>,
+    cwd: Option<PathBuf>,
+    name: Option<String>,
+}
+
 /// A terminal of this window: the host the pane shows and the terminal inside it.
 struct Term {
     host: WeakEntity<TermHost>,
     term: WeakEntity<TerminalView>,
+    /// Last agent status cue that triggered a sound (prevents repeating for the same state).
+    last_cue: Option<sound::Cue>,
+    /// Live metadata snapshot kept up to date so closing the tab can push it to `closed_tabs`.
+    snapshot: ClosedTab,
 }
 
 /// The new-tab menu (the shells), open below the title bar's "+" or where a tab bar's arrow was clicked.
@@ -51,6 +63,8 @@ pub struct Workspace {
     panes: Entity<PaneGroup>,
     tree: Entity<FileTree>,
     terms: Vec<Term>,
+    /// Recently closed terminal tabs (most recent last) for `ReopenTab`.
+    closed_tabs: Vec<ClosedTab>,
     /// The terminal last active (what the title bar, status bar and file tree follow while a page is active).
     current: Option<WeakEntity<TerminalView>>,
     settings_page: WeakEntity<SettingsPage>,
@@ -78,6 +92,8 @@ pub struct Workspace {
     glass_look: Option<([u8; 5], bool)>,
     /// When the taskbar button was last flashed for a terminal (at most every few seconds).
     last_flash: Option<Instant>,
+    /// When a notification sound was last played (rate-limited).
+    last_sound: Option<Instant>,
     save_task: Option<Task<()>>,
     focus_handle: FocusHandle,
     _subs: Vec<Subscription>,
@@ -187,6 +203,7 @@ impl Workspace {
             panes,
             tree,
             terms: Vec::new(),
+            closed_tabs: Vec::new(),
             current: None,
             settings_page: WeakEntity::new_invalid(),
             extensions_page: WeakEntity::new_invalid(),
@@ -207,6 +224,7 @@ impl Workspace {
             title_animating: false,
             glass_look: None,
             last_flash: None,
+            last_sound: None,
             save_task: None,
             focus_handle: cx.focus_handle(),
             _subs: subs,
@@ -261,7 +279,20 @@ impl Workspace {
         match made {
             Made::Term(host, term) => {
                 cx.subscribe_in(&term, window, Self::on_terminal).detach();
-                self.terms.push(Term { host: host.downgrade(), term: term.downgrade() });
+                let snapshot = {
+                    let t = term.read(cx);
+                    ClosedTab {
+                        shell: t.shell().cloned(),
+                        cwd: t.cwd(),
+                        name: t.name().map(|n| n.to_string()),
+                    }
+                };
+                self.terms.push(Term {
+                    host: host.downgrade(),
+                    term: term.downgrade(),
+                    last_cue: None,
+                    snapshot,
+                });
             }
             Made::Settings(page) => {
                 cx.subscribe_in(&page, window, |this, _, e: &SettingsEvent, window, cx| match e {
@@ -352,8 +383,39 @@ impl Workspace {
     }
 
     /// Follows a change of the active tab: the file tree, the window's title.
+    fn prune_closed_terms(&mut self) {
+        let mut i = 0;
+        while i < self.terms.len() {
+            if self.terms[i].term.upgrade().is_none() {
+                let removed = self.terms.remove(i);
+                self.closed_tabs.push(removed.snapshot);
+                if self.closed_tabs.len() > 20 {
+                    self.closed_tabs.remove(0);
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.prune_closed_terms();
+        let Some(tab) = self.closed_tabs.pop() else { return };
+        let item = self.new_terminal(tab.shell, tab.cwd, window, cx);
+        if let Some(name) = tab.name
+            && let Some(last) = self.terms.last().and_then(|e| e.term.upgrade())
+        {
+            last.update(cx, |t, cx| t.set_name(Some(name.clone()), cx));
+            if let Some(entry) = self.terms.last_mut() {
+                entry.snapshot.name = Some(name);
+            }
+        }
+        self.panes.update(cx, |p, cx| p.add_tab(item, window, cx));
+        self.sync_active(window, cx);
+    }
+
     fn sync_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.terms.retain(|t| t.term.upgrade().is_some());
+        self.prune_closed_terms();
         let Some(term) = self.active_terminal(cx) else { return };
         let changed = self.current.as_ref().and_then(|w| w.upgrade()).is_none_or(|c| c != term);
         self.current = Some(term.downgrade());
@@ -426,7 +488,10 @@ impl Workspace {
                 let (pane, item) = (*pane, *item);
                 self.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
             }
-            PaneGroupEvent::LayoutChanged => self.save_soon(cx),
+            PaneGroupEvent::LayoutChanged => {
+                self.prune_closed_terms();
+                self.save_soon(cx);
+            }
             PaneGroupEvent::RenameRequested => self.rename_tab(window, cx),
         }
     }
@@ -450,12 +515,21 @@ impl Workspace {
         let is_active = self.active_terminal(cx).is_some_and(|t| &t == term);
         match e {
             TerminalEvent::TitleChanged => {
+                let term_id = term.entity_id();
+                let name = term.read(cx).name().map(|n| n.to_string());
+                if let Some(entry) = self.terms.iter_mut().find(|t| t.term.entity_id() == term_id) {
+                    entry.snapshot.name = name;
+                }
                 if is_active {
                     self.refresh_title(window, cx);
                 }
                 cx.notify();
             }
             TerminalEvent::CwdChanged(cwd) => {
+                let term_id = term.entity_id();
+                if let Some(entry) = self.terms.iter_mut().find(|t| t.term.entity_id() == term_id) {
+                    entry.snapshot.cwd = Some(cwd.clone());
+                }
                 // the layout keeps each terminal's folder
                 self.save_soon(cx);
                 if is_active {
@@ -473,14 +547,33 @@ impl Workspace {
                 if !window_active {
                     self.flash(window);
                 }
+                self.play_cue(sound::Cue::Notify, is_active, window, cx);
                 cx.notify();
             }
             TerminalEvent::StatusChanged => {
                 // a program that waits for the user or finished while the window is elsewhere
                 use inal_term::Activity;
-                let wants_look = matches!(term.read(cx).activity(), Some(Activity::Waiting | Activity::Done { fade: 1.0 } | Activity::Error { fade: 1.0 }));
+                let activity = term.read(cx).activity();
+                let wants_look = matches!(activity, Some(Activity::Waiting | Activity::Done { fade: 1.0 } | Activity::Error { fade: 1.0 }));
                 if wants_look && !window.is_window_active() {
                     self.flash(window);
+                }
+                let cue = match activity {
+                    Some(Activity::Waiting) => Some(sound::Cue::Waiting),
+                    Some(Activity::Done { fade }) if fade >= 0.99 => Some(sound::Cue::Done),
+                    Some(Activity::Error { fade }) if fade >= 0.99 => Some(sound::Cue::Error),
+                    _ => None,
+                };
+                let term_id = term.entity_id();
+                let mut should_play = false;
+                if let Some(entry) = self.terms.iter_mut().find(|t| t.term.entity_id() == term_id)
+                    && entry.last_cue != cue
+                {
+                    entry.last_cue = cue;
+                    should_play = cue.is_some();
+                }
+                if should_play && let Some(cue) = cue {
+                    self.play_cue(cue, is_active, window, cx);
                 }
                 if is_active {
                     self.refresh_title(window, cx);
@@ -489,6 +582,29 @@ impl Workspace {
             }
             TerminalEvent::OpenPath(p) => self.open_file(p, cx),
         }
+    }
+
+    fn play_cue(&mut self, cue: sound::Cue, is_active: bool, window: &Window, cx: &App) {
+        let s = Settings::get(cx);
+        if s.notification_sound == "off" {
+            return;
+        }
+        if s.sound_only_background && is_active && window.is_window_active() {
+            return;
+        }
+        let enabled = match cue {
+            sound::Cue::Done | sound::Cue::Error => s.sound_on_done,
+            sound::Cue::Waiting => s.sound_on_waiting,
+            sound::Cue::Notify => s.sound_on_notify,
+        };
+        if !enabled {
+            return;
+        }
+        if self.last_sound.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) {
+            return;
+        }
+        self.last_sound = Some(Instant::now());
+        sound::play(&s.notification_sound, cue);
     }
 
     /// A file from the tree or a ctrl-click: in `$EDITOR` (typed into the active terminal) when that is set, else
@@ -1348,6 +1464,7 @@ fn command_rows(cx: &App) -> Vec<Row> {
     }
     rows.extend([
         Row::new(t!("New window"), IconName::AppWindow, a(Box::new(keys::NewWindow))).keys(hints::NEW_WINDOW),
+        Row::new(t!("Reopen closed tab"), IconName::RotateCcw, a(Box::new(keys::ReopenTab))).keys(hints::REOPEN_TAB).keywords("reopen undo closed tab"),
         Row::new(t!("New window as administrator"), IconName::AppWindow, a(Box::new(keys::NewAdminWindow))).keywords("admin administrator elevated runas sudo yönetici"),
         Row::new(t!("Split right"), names::SPLIT_RIGHT, a(Box::new(keys::SplitRight))).keys(hints::SPLIT_RIGHT).keywords("split pane vertical"),
         Row::new(t!("Split down"), names::SPLIT_DOWN, a(Box::new(keys::SplitDown))).keys(hints::SPLIT_DOWN).keywords("split pane horizontal"),
@@ -1453,6 +1570,7 @@ impl Render for Workspace {
             .font_family(ui_font)
             .text_color(p.text)
             .on_action(cx.listener(|this, _: &keys::NewTab, window, cx| this.open_terminal(None, None, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::ReopenTab, window, cx| this.reopen_closed_tab(window, cx)))
             .on_action(cx.listener(|this, _: &keys::ClosePane, window, cx| this.panes.update(cx, |p, cx| p.close_active(window, cx))))
             .on_action(cx.listener(|this, _: &keys::CloseSplit, window, cx| this.panes.update(cx, |p, cx| p.close_active_pane(window, cx))))
             .on_action(cx.listener(|this, _: &keys::SplitRight, window, cx| this.split(SplitDirection::Right, window, cx)))

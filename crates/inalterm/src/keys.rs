@@ -8,6 +8,7 @@ gpui_kit::actions!(
     inalterm,
     [
         NewTab,
+        ReopenTab,
         NewWindow,
         ClosePane,
         CloseSplit,
@@ -52,6 +53,7 @@ pub fn bind_keys(cx: &mut App) {
     let c = Some(CONTEXT);
     cx.bind_keys([
         KeyBinding::new("ctrl-shift-t", NewTab, c),
+        KeyBinding::new("ctrl-shift-r", ReopenTab, c),
         KeyBinding::new("ctrl-shift-n", NewWindow, c),
         KeyBinding::new("ctrl-shift-w", ClosePane, c),
         KeyBinding::new("ctrl-w", ClosePane, c),
@@ -98,6 +100,7 @@ pub fn bind_keys(cx: &mut App) {
 /// The key text for a binding as shown in tooltips and the palette (gpui's spelling, `widgets::kbd_hint` draws it).
 pub mod hints {
     pub const NEW_TAB: &str = "ctrl-shift-t";
+    pub const REOPEN_TAB: &str = "ctrl-shift-r";
     pub const NEW_WINDOW: &str = "ctrl-shift-n";
     pub const CLOSE: &str = "ctrl-shift-w";
     pub const SPLIT_RIGHT: &str = "alt-shift-=";
