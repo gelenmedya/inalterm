@@ -26,6 +26,8 @@ pub enum Found {
     StatusQuery,
     /// OSC 133;A: a shell prompt starts.
     Prompt,
+    /// OSC 133;B: a shell prompt ends (command input starts).
+    PromptEnd,
     Win32Input(bool),
     XtVersion,
 }
@@ -165,6 +167,8 @@ impl OscScanner {
             }
         } else if text == "133;A" || text.starts_with("133;A;") {
             found(Found::Prompt);
+        } else if text == "133;B" || text.starts_with("133;B;") {
+            found(Found::PromptEnd);
         }
     }
 }

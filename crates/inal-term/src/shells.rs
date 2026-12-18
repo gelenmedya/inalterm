@@ -234,9 +234,10 @@ pub(crate) fn launch_command(profile: &ShellProfile, cwd: Option<&std::path::Pat
 const PS_HOOK: &str = r#"$global:__inalterm_prompt = $function:prompt
 function global:prompt {
     $l = $executionContext.SessionState.Path.CurrentLocation
+    $e = [char]27
     $o = ''
-    if ($l.Provider.Name -eq 'FileSystem') { $o = "$([char]27)]9;9;`"$($l.ProviderPath)`"$([char]27)\" }
-    $o + (& $global:__inalterm_prompt)
+    if ($l.Provider.Name -eq 'FileSystem') { $o = "$e]9;9;`"$($l.ProviderPath)`"$e\" }
+    $o + (& $global:__inalterm_prompt) + "$e]133;B$e\"
 }"#;
 
 /// PowerShell's `-EncodedCommand`: base64 of the UTF-16LE text. No quoting to get wrong.

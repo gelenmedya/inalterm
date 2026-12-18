@@ -31,6 +31,8 @@ pub enum EngineEvent {
     Status(crate::status::Report),
     /// OSC 133;A: a prompt started (ends `working` and `blocked` status records).
     Prompt,
+    /// OSC 133;B: a prompt ended at `(abs_line, col)` where user command input starts.
+    PromptEnd { abs_line: usize, col: usize },
 }
 
 /// What the view and the PTY reader share.
@@ -597,6 +599,7 @@ mod win {
         let mut raw_log = std::env::var_os("INALTERM_PTY_LOG")
             .and_then(|p| std::fs::OpenOptions::new().append(true).create(true).open(p).ok());
 
+        let saw_prompt_end = std::cell::Cell::new(false);
         let found = |found: Found, quiet: bool| match found {
             Found::Cwd(path) => {
                 let _ = tx.unbounded_send(EngineEvent::Cwd(path));
@@ -611,6 +614,9 @@ mod win {
             }
             Found::Prompt => {
                 let _ = tx.unbounded_send(EngineEvent::Prompt);
+            }
+            Found::PromptEnd => {
+                saw_prompt_end.set(true);
             }
             Found::Win32Input(on) => shared.win32_input.store(on, Ordering::Relaxed),
             // answered before the parser's replies of this chunk: a program sends these before its DA1
@@ -631,6 +637,12 @@ mod win {
             scanner.feed(&replay, |f| found(f, true));
             let mut t = term.lock();
             parser.advance(&mut *t, &replay);
+            if saw_prompt_end.replace(false) {
+                let grid = t.grid();
+                let abs_line = (grid.history_size() as i32 + grid.cursor.point.line.0).max(0) as usize;
+                let col = grid.cursor.point.column.0;
+                let _ = tx.unbounded_send(EngineEvent::PromptEnd { abs_line, col });
+            }
             if parser.sync_bytes_count() > 0 {
                 parser.stop_sync(&mut *t);
             }
@@ -660,6 +672,12 @@ mod win {
                     let mut t = term.lock();
                     let got = Instant::now();
                     parser.advance(&mut *t, &chunk);
+                    if saw_prompt_end.replace(false) {
+                        let grid = t.grid();
+                        let abs_line = (grid.history_size() as i32 + grid.cursor.point.line.0).max(0) as usize;
+                        let col = grid.cursor.point.column.0;
+                        let _ = tx.unbounded_send(EngineEvent::PromptEnd { abs_line, col });
+                    }
                     send_replies(&t, &shared, &write);
                     drop(t);
                     let held = parser.sync_bytes_count();
