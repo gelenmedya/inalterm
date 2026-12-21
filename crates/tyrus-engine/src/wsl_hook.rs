@@ -14,11 +14,17 @@ use std::sync::OnceLock;
 /// as `//wsl.localhost/<distribution>/...`. Outside WSL (Git Bash) the folder is printed as the shell has it.
 pub const REPORT: &str = r#"case "$PWD" in /mnt/[a-z]|/mnt/[a-z]/*) printf '\033]9;9;%s\033\\' "$PWD";; *) printf '\033]9;9;%s\033\\' "${WSL_DISTRO_NAME:+//wsl.localhost/$WSL_DISTRO_NAME}$PWD";; esac"#;
 
+/// Once-guarded POSIX snippet that exposes `tyrus-ctl` on `$PATH` inside WSL (delegating to `$TYRUS_CTL`) so both
+/// interactive commands and child AI agents/MCP processes can run `tyrus-ctl` directly without knowing its Windows path.
+/// Skipped if a native `tyrus-ctl` is already on `$PATH`.
+pub const CTL_SHIM: &str = r#"if [ -n "${TYRUS_CTL:-}" ] && ! command -v tyrus-ctl >/dev/null 2>&1; then __tb="${XDG_RUNTIME_DIR:-/tmp}/tyrus-bin-$(id -u)"; mkdir -p "$__tb" 2>/dev/null && printf '#!/bin/sh\nexec "${TYRUS_CTL:?}" "$@"\n' > "$__tb/tyrus-ctl" && chmod +x "$__tb/tyrus-ctl" 2>/dev/null && export PATH="$__tb:$PATH"; fi"#;
+
 fn zshenv() -> String {
     format!(
-        "# Written by Tyrus: reports the folder to the terminal, then leaves zsh to your own files.\n\
+        "# Written by Tyrus: reports the folder to the terminal and exposes tyrus-ctl on PATH, then leaves zsh to your own files.\n\
          unset ZDOTDIR\n\
          [[ -f ~/.zshenv ]] && source ~/.zshenv\n\
+         {CTL_SHIM}\n\
          if [[ -o interactive ]]; then\n\
          \x20 __tyrus_report_cwd() {{ {REPORT} }}\n\
          \x20 typeset -ga precmd_functions\n\
@@ -31,13 +37,13 @@ fn zshenv() -> String {
 fn zdotdir() -> Option<&'static Path> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = tyrus_ui::paths::data_dir().join("shell").join("zsh");
+        let dir = tyrus_proto::paths::data_dir().join("shell").join("zsh");
         let file = dir.join(".zshenv");
         let text = zshenv();
         if std::fs::read_to_string(&file).is_ok_and(|t| t == text) {
             return Some(dir);
         }
-        match tyrus_ui::paths::write_atomic(&file, text.as_bytes()) {
+        match tyrus_proto::paths::write_atomic(&file, text.as_bytes()) {
             Ok(()) => Some(dir),
             Err(e) => {
                 log::warn!("the zsh hook could not be written: {e}");
@@ -58,12 +64,18 @@ fn build(zdotdir: Option<&Path>, wslenv: Option<&str>, prompt_command: bool) -> 
     // /u: only on the way into WSL; /p: a path, translated
     let mut pass: Vec<String> = wslenv.unwrap_or_default().split(':').filter(|v| !v.is_empty()).map(String::from).collect();
     if !prompt_command {
-        out.push(("PROMPT_COMMAND".to_string(), REPORT.to_string()));
+        out.push(("PROMPT_COMMAND".to_string(), format!("{CTL_SHIM}; {REPORT}")));
     }
     pass.push("PROMPT_COMMAND/u".into());
     if let Some(dir) = zdotdir {
         out.push(("ZDOTDIR".into(), dir.to_string_lossy().into_owned()));
         pass.push("ZDOTDIR/pu".into());
+    }
+    // Forward Tyrus terminal identity & IPC metadata into WSL shells
+    for entry in ["TYRUS_ID/u", "TYRUS_SESSION/u", "TYRUS_CTL/pu", "TYRUS_META/pu"] {
+        if !pass.iter().any(|p| p == entry) {
+            pass.push(entry.into());
+        }
     }
     out.push(("WSLENV".into(), pass.join(":")));
     out
@@ -77,10 +89,10 @@ mod tests {
     fn the_users_wslenv_is_kept() {
         let env = build(Some(Path::new(r"C:\d\zsh")), Some("GOPATH/l::X"), false);
         assert!(env.contains(&("ZDOTDIR".into(), r"C:\d\zsh".into())));
-        assert!(env.contains(&("WSLENV".into(), "GOPATH/l:X:PROMPT_COMMAND/u:ZDOTDIR/pu".into())));
+        assert!(env.contains(&("WSLENV".into(), "GOPATH/l:X:PROMPT_COMMAND/u:ZDOTDIR/pu:TYRUS_ID/u:TYRUS_SESSION/u:TYRUS_CTL/pu:TYRUS_META/pu".into())));
         assert!(env.iter().any(|(k, _)| k == "PROMPT_COMMAND"));
         let env = build(None, None, true);
-        assert_eq!(env, vec![("WSLENV".to_string(), "PROMPT_COMMAND/u".to_string())]);
+        assert_eq!(env, vec![("WSLENV".to_string(), "PROMPT_COMMAND/u:TYRUS_ID/u:TYRUS_SESSION/u:TYRUS_CTL/pu:TYRUS_META/pu".to_string())]);
     }
 
     #[cfg(windows)]

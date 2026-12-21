@@ -117,6 +117,134 @@ pub fn cell_style(cell: &Cell, overrides: &Colors, theme: &TerminalColors) -> (C
     (style, bg)
 }
 
+/// Same as [`cell_style`] for a compact viewport cell received from `tyrus-daemon`.
+pub fn compact_cell_style(cell: &tyrus_proto::CompactCell, overrides: &Colors, theme: &TerminalColors) -> (CellStyle, Option<Hsla>) {
+    let flags = Flags::from_bits_truncate(cell.flags);
+    let fg_c = crate::remote::to_ansi_color(cell.fg);
+    let bg_c = crate::remote::to_ansi_color(cell.bg);
+    let mut fg = colors::foreground(fg_c, flags, overrides, theme);
+    let mut bg = colors::background(bg_c, overrides, theme);
+    if flags.contains(Flags::INVERSE) {
+        let new_fg = bg.unwrap_or(theme.background);
+        bg = Some(fg);
+        fg = new_fg;
+    }
+    let underline = if flags.contains(Flags::DOUBLE_UNDERLINE) {
+        Underline::Double
+    } else if flags.contains(Flags::UNDERCURL) {
+        Underline::Curly
+    } else if flags.contains(Flags::DOTTED_UNDERLINE) {
+        Underline::Dotted
+    } else if flags.contains(Flags::DASHED_UNDERLINE) {
+        Underline::Dashed
+    } else if flags.contains(Flags::UNDERLINE) {
+        Underline::Single
+    } else {
+        Underline::None
+    };
+    let underline_color = if underline == Underline::None {
+        None
+    } else {
+        cell.underline_color
+            .map(|c| colors::foreground(crate::remote::to_ansi_color(c), Flags::empty(), overrides, theme))
+    };
+    let style = CellStyle {
+        fg,
+        bold: flags.contains(Flags::BOLD),
+        italic: flags.contains(Flags::ITALIC),
+        underline,
+        underline_color,
+        strike: flags.contains(Flags::STRIKEOUT),
+    };
+    (style, bg)
+}
+
+/// Lays out a remote viewport cache (`RemoteGrid`) into the exact same [`GridLayout`] used for local terminals.
+pub fn build_from_remote(grid: &crate::remote::RemoteGrid, rows: usize, theme: &TerminalColors, out: &mut GridLayout) {
+    out.clear();
+    let cols = grid.cols;
+    let overrides = &grid.overrides;
+    let blank = tyrus_proto::CompactCell::blank();
+    for (r, line) in grid.lines.iter().enumerate().take(rows) {
+        let r = r as u16;
+        let mut run: Option<Run> = None;
+        let mut pending_blanks: u16 = 0;
+        let mut bg_run: Option<Bg> = None;
+
+        for c in 0..cols {
+            let cell = line.get(c).unwrap_or(&blank);
+            let col = c as u16;
+            let flags = Flags::from_bits_truncate(cell.flags);
+            let (style, bg) = compact_cell_style(cell, overrides, theme);
+
+            match (bg, bg_run.as_mut()) {
+                (Some(color), Some(b)) if b.color == color && b.col + b.cells == col => b.cells += 1,
+                (Some(color), _) => {
+                    if let Some(b) = bg_run.take() {
+                        out.bgs.push(b);
+                    }
+                    bg_run = Some(Bg { row: r, col, cells: 1, color });
+                }
+                (None, _) => {
+                    if let Some(b) = bg_run.take() {
+                        out.bgs.push(b);
+                    }
+                }
+            }
+
+            if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let ch = if cell.c == '\t' { ' ' } else { cell.c };
+            let hidden = flags.contains(Flags::HIDDEN);
+            let decorated = style.underline != Underline::None || style.strike;
+            if (ch == ' ' || ch == '\0' || hidden) && !decorated {
+                if run.is_some() {
+                    pending_blanks += 1;
+                }
+                continue;
+            }
+
+            if let Some(shape) = boxdraw::shape_of(ch) {
+                flush(&mut run, &mut pending_blanks, out);
+                out.shapes.push(ShapeCell { row: r, col, shape, color: style.fg });
+                continue;
+            }
+
+            let ch = if hidden || ch == '\0' { ' ' } else { ch };
+            let wide = flags.contains(Flags::WIDE_CHAR);
+            let joins = !wide
+                && run.as_ref().is_some_and(|run| {
+                    run.style == style && run.cells < u16::MAX / 2 && run.col + run.cells + pending_blanks == col
+                });
+            if joins {
+                let run = run.as_mut().unwrap();
+                for _ in 0..pending_blanks {
+                    run.text.push(' ');
+                }
+                run.cells += pending_blanks + 1;
+                pending_blanks = 0;
+                run.text.push(ch);
+            } else {
+                flush(&mut run, &mut pending_blanks, out);
+                let mut text = String::with_capacity(if wide { 8 } else { 32 });
+                text.push(ch);
+                run = Some(Run { row: r, col, cells: if wide { 2 } else { 1 }, text, style });
+            }
+            if !cell.zerowidth.is_empty() {
+                run.as_mut().unwrap().text.push_str(&cell.zerowidth);
+            }
+            if wide {
+                flush(&mut run, &mut pending_blanks, out);
+            }
+        }
+        flush(&mut run, &mut pending_blanks, out);
+        if let Some(b) = bg_run.take() {
+            out.bgs.push(b);
+        }
+    }
+}
+
 /// Lays out `rows` lines starting at grid line `top` (negative lines are the scrollback) into `out`.
 pub fn build<T>(term: &Term<T>, top: i32, rows: usize, theme: &TerminalColors, out: &mut GridLayout) {
     out.clear();

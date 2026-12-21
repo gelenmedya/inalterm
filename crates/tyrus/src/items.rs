@@ -105,6 +105,12 @@ impl PaneItem for TerminalItem {
         self.term(cx).read(cx).focus_handle(cx)
     }
 
+    fn can_close(&self, cx: &App) -> bool {
+        // Remote daemon terminals route explicit tab closes through `CloseRequested` so the app tells the daemon to
+        // terminate that shell (while window detach leaves it alive).
+        !self.term(cx).read(cx).is_remote()
+    }
+
     fn persist_id(&self, cx: &App) -> Option<String> {
         // an editor is not started again with the window
         if self.host.read(cx).file.is_some() {
@@ -124,6 +130,7 @@ pub fn terminal_key(shell: &str, cwd: Option<&Path>) -> String {
 #[derive(Debug, PartialEq)]
 pub enum Saved {
     Terminal { shell: String, cwd: Option<PathBuf> },
+    DaemonTerminal { id: u32 },
     Settings,
     Extensions,
 }
@@ -133,6 +140,10 @@ pub fn parse_key(key: &str) -> Option<Saved> {
         "settings" => return Some(Saved::Settings),
         "extensions" => return Some(Saved::Extensions),
         _ => {}
+    }
+    if let Some(rest) = key.strip_prefix("daemon|") {
+        let id = rest.parse::<u32>().ok()?;
+        return Some(Saved::DaemonTerminal { id });
     }
     let mut parts = key.splitn(3, '|');
     (parts.next()? == "terminal").then_some(())?;
@@ -182,6 +193,8 @@ mod tests {
         assert_eq!(parse_key(&k), Some(Saved::Terminal { shell: "wsl:Ubuntu".into(), cwd: Some(PathBuf::from(r"C:\a b\c")) }));
         assert_eq!(parse_key(&terminal_key("", None)), Some(Saved::Terminal { shell: String::new(), cwd: None }));
         assert_eq!(parse_key("settings"), Some(Saved::Settings));
+        assert_eq!(parse_key("daemon|42"), Some(Saved::DaemonTerminal { id: 42 }));
+        assert_eq!(parse_key("daemon|notanumber"), None);
         assert_eq!(parse_key("nonsense"), None);
     }
 }

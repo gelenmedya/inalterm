@@ -171,6 +171,34 @@ impl Store {
     pub fn summary(&self) -> Option<&Record> {
         self.records.values().max_by_key(|(r, t)| (r.state, *t)).map(|(r, _)| r)
     }
+
+    /// Summary converted into the wire [`tyrus_proto::StatusInfo`] representation.
+    pub fn summary_info(&self) -> tyrus_proto::StatusInfo {
+        match self.summary() {
+            Some(r) => tyrus_proto::StatusInfo {
+                state: match r.state {
+                    State::Idle => tyrus_proto::StatusKind::Idle,
+                    State::Working => tyrus_proto::StatusKind::Working,
+                    State::Blocked => tyrus_proto::StatusKind::Waiting,
+                    State::Done => tyrus_proto::StatusKind::Done,
+                    State::Error => tyrus_proto::StatusKind::Error,
+                },
+                progress: r.progress,
+                kind: r.kind.clone(),
+                app: r.app.clone(),
+                title: r.title.clone(),
+                msg: r.msg.clone(),
+            },
+            None => tyrus_proto::StatusInfo {
+                state: tyrus_proto::StatusKind::Idle,
+                progress: None,
+                kind: None,
+                app: None,
+                title: None,
+                msg: None,
+            },
+        }
+    }
 }
 
 #[cfg(test)]

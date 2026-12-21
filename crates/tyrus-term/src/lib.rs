@@ -1,48 +1,37 @@
-//! tyrus-term: the terminal engine and its GPUI view.
-//!
-//! - [`engine`](crate::engine): alacritty_terminal's grid and parser, fed from the PTY on a background thread (ConPTY,
-//!   created by `conpty` on Windows, with the environment `env` builds); events reach the view through one channel and
-//!   a burst of output repaints once.
-//! - `TerminalView`: keys (xterm encoding, IME through an input handler), mouse (selection, reports for TUI programs),
-//!   smooth scrolling, a gliding and softly blinking cursor, find, links under ctrl.
-//! - `TerminalElement`: draws the grid as merged background rectangles and shaped text runs (no element per cell),
-//!   box drawing as rectangles on the pixel grid. An idle terminal asks for no frames.
-//!
-//! Working-folder tracking: the shell reports its folder with OSC 7 or OSC 9;9 (read off the PTY output before the
-//! parser, see `osc`). Tyrus sets that up where it can be done cleanly (see `shells::launch_command`): a prompt
-//! wrapper for PowerShell, `PROMPT` for cmd, `PROMPT_COMMAND` for Git Bash; `wsl_hook` for the shells inside WSL.
+//! tyrus-term: the terminal GPUI view (`TerminalView`) supporting both zero-double-emulation
+//! `tyrus-daemon` attachment (`RemoteClient` + viewport-only `RemoteGrid`) and local `tyrus-engine` fallback.
 
 mod boxdraw;
 mod clip;
 mod colors;
-#[cfg(windows)]
-mod conpty;
 mod editor;
 mod element;
-mod engine;
-mod env;
 mod keys;
 mod layout;
 mod links;
 mod mouse;
-mod osc;
-mod shells;
-mod status;
+mod remote;
 mod view;
 #[cfg(test)]
 mod vt_tests;
-mod wsl_hook;
+
+// Re-export headless engine modules from `tyrus-engine`
+pub use tyrus_engine::engine;
+pub use tyrus_engine::env;
+pub use tyrus_engine::osc;
+pub use tyrus_engine::shells;
+pub use tyrus_engine::status;
+pub use tyrus_engine::wsl_hook;
 
 use std::path::PathBuf;
 
+pub use clip::paste_dir;
 pub use editor::{Command, NO_EDITOR, editor_command};
 pub use shells::{ShellProfile, detect_shells, pick_shell};
 pub use view::TerminalView;
-pub use clip::paste_dir;
 
 /// Terminal actions, for the command palette and key bindings ("Terminal" key context, with "AltScreen" while a
-/// full-screen program runs). The app binds copy, paste and find; the fixed keys (ctrl-c with a selection, ctrl-insert,
-/// shift-insert, shift-pageup...) work without it.
+/// full-screen program runs).
 pub mod actions {
     gpui_kit::actions!(
         terminal,
@@ -78,13 +67,19 @@ pub struct SpawnOptions {
     pub env: Vec<(String, String)>,
     /// Run this instead of the shell (an editor: see [`editor_command`]).
     pub command: Option<Command>,
-    /// The tab's name, whatever the program calls itself.
+    /// Fixed tab title (used for editor tabs).
     pub title: Option<String>,
+    /// Optional human-assigned name (`backend`, `reviewer`, ...).
+    pub name: Option<String>,
+    /// If `Some(session)`, create and host the terminal inside `tyrus-daemon` for persistence & agent IPC.
+    pub daemon_session: Option<String>,
+    /// If `Some(id)`, attach directly to an already-running terminal `id` inside `daemon_session`.
+    pub attach_id: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TerminalEvent {
-    /// `title()` changed (the shell set it, or the program running in it).
+    /// `title()` or display name changed.
     TitleChanged,
     /// The shell reported a new working folder (OSC 7 / OSC 9;9).
     CwdChanged(PathBuf),

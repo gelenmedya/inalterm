@@ -25,8 +25,18 @@ const FOREIGN_EXACT: &[&str] = &[
 ];
 const FOREIGN_PREFIX: &[&str] = &["ALACRITTY_", "WEZTERM_", "KITTY_", "VSCODE_", "ITERM_", "KONSOLE_", "GHOSTTY_"];
 
-/// Tyrus's own development variables: never passed down.
+/// Tyrus's own development variables: never inherited from the parent process.
 const OWN_PREFIX: &str = "TYRUS_";
+
+/// Explicit terminal-identity and IPC variables that `extra` IS allowed to inject into child shells.
+const OWN_ALLOWLIST: &[&str] = &[
+    "TYRUS_ID",
+    "TYRUS_SESSION",
+    "TYRUS_CTL",
+    "TYRUS_META",
+    "TYRUS_SOCKET",
+    "TYRUS_TOKEN",
+];
 
 fn upper(k: &OsString) -> String {
     k.to_string_lossy().to_ascii_uppercase()
@@ -34,6 +44,10 @@ fn upper(k: &OsString) -> String {
 
 fn is_own(key: &str) -> bool {
     key.starts_with(OWN_PREFIX)
+}
+
+pub fn is_allowed_tyrus_var(key: &str) -> bool {
+    OWN_ALLOWLIST.iter().any(|k| k.eq_ignore_ascii_case(key))
 }
 
 fn is_foreign(key: &str) -> bool {
@@ -63,12 +77,46 @@ pub fn child_env(
         map.insert(upper(&k), (k, v));
     }
     for (k, v) in extra {
-        if k.is_empty() || is_own(&k.to_ascii_uppercase()) {
+        let u = k.to_ascii_uppercase();
+        if k.is_empty() || (is_own(&u) && !is_allowed_tyrus_var(&u)) {
             continue;
         }
-        map.insert(k.to_ascii_uppercase(), (k.into(), v.into()));
+        map.insert(u, (k.into(), v.into()));
     }
     map.into_values().collect()
+}
+
+/// Prepends `dirs` to the child's `PATH` entry (skipping directories already present, preserving the fresh registry
+/// `PATH` on Windows and inheriting `PATH` on Unix).
+pub fn prepend_path(vars: &mut Vec<(OsString, OsString)>, dirs: &[std::path::PathBuf]) {
+    if dirs.is_empty() {
+        return;
+    }
+    let idx = vars.iter().position(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case("PATH"));
+    let existing: Vec<std::path::PathBuf> = idx
+        .map(|i| std::env::split_paths(&vars[i].1).collect())
+        .unwrap_or_default();
+    let mut merged: Vec<std::path::PathBuf> = Vec::with_capacity(dirs.len() + existing.len());
+    let same = |a: &std::path::Path, b: &std::path::Path| {
+        if cfg!(windows) {
+            a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+        } else {
+            a == b
+        }
+    };
+    for d in dirs {
+        if !merged.iter().any(|m| same(m, d)) && !existing.iter().any(|e| same(e, d)) {
+            merged.push(d.clone());
+        }
+    }
+    merged.extend(existing);
+    if let Ok(joined) = std::env::join_paths(&merged) {
+        if let Some(i) = idx {
+            vars[i].1 = joined;
+        } else {
+            vars.push((OsString::from("PATH"), joined));
+        }
+    }
 }
 
 /// The variables as a CreateProcess environment block (UTF-16, `name=value\0` each, an extra `\0` at the end).
@@ -182,6 +230,36 @@ mod tests {
         assert_eq!(get(&env, "VSCODE_INJECTION"), None);
         assert_eq!(get(&env, "TYRUS_CONFIG_DIR"), None);
         assert_eq!(get(&env, "TERM_PROGRAM"), Some("tyrus"));
+    }
+
+    #[test]
+    fn allowed_tyrus_identity_vars_pass_through_extra_but_not_inherited() {
+        let fresh = vars(&[("Path", "C:\\w"), ("TYRUS_ID", "999"), ("TYRUS_TYPE", "evil")]);
+        let env = child_env(
+            Some(fresh),
+            vec![],
+            &[
+                ("TYRUS_ID".into(), "2".into()),
+                ("TYRUS_SESSION".into(), "default".into()),
+                ("TYRUS_TYPE".into(), "blocked".into()),
+            ],
+        );
+        assert_eq!(get(&env, "TYRUS_ID"), Some("2"));
+        assert_eq!(get(&env, "TYRUS_SESSION"), Some("default"));
+        assert_eq!(get(&env, "TYRUS_TYPE"), None);
+    }
+
+    #[test]
+    fn prepend_path_keeps_existing_and_deduplicates() {
+        let mut env = vars(&[("Path", "/usr/bin:/bin")]);
+        super::prepend_path(
+            &mut env,
+            &[std::path::PathBuf::from("/opt/tyrus"), std::path::PathBuf::from("/usr/bin")],
+        );
+        let p = get(&env, "PATH").unwrap();
+        let parts: Vec<std::path::PathBuf> = std::env::split_paths(p).collect();
+        assert_eq!(parts[0], std::path::Path::new("/opt/tyrus"));
+        assert_eq!(parts.iter().filter(|d| d.as_path() == std::path::Path::new("/usr/bin")).count(), 1);
     }
 
     #[test]

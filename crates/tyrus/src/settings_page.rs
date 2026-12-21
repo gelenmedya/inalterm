@@ -102,6 +102,11 @@ pub struct SettingsPage {
     file_editor_input: Entity<InputState>,
     /// Texts to put in the fields at the next frame (setting one needs the window).
     pending: Vec<(Entity<InputState>, String)>,
+    /// Detected coding agents (native + WSL) and their Tyrus MCP connection state (`None` while scanning).
+    agents: Option<Vec<tyrus_proto::agents::AgentStatus>>,
+    /// Feedback shown under the agent list after connecting/disconnecting (restart hint or error).
+    agent_note: Option<(SharedString, bool)>,
+    agent_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -198,7 +203,7 @@ impl SettingsPage {
         let mut clock = Clock::new();
         clock.tick(Instant::now());
         let opened = clock.now();
-        Self {
+        let mut page = Self {
             focus_handle,
             scroll: ScrollHandle::new(),
             clock,
@@ -220,8 +225,210 @@ impl SettingsPage {
             default_dir_input,
             file_editor_input,
             pending: Vec::new(),
+            agents: None,
+            agent_note: None,
+            agent_task: None,
             _subs: subs,
+        };
+        page.scan_agents(cx);
+        page
+    }
+
+    fn scan_agents(&mut self, cx: &mut Context<Self>) {
+        self.agents = None;
+        let bg = cx.background_executor().spawn(async { tyrus_proto::agents::detect_agents() });
+        self.agent_task = Some(cx.spawn(async move |this, cx| {
+            let detected = bg.await;
+            let _ = this.update(cx, |this, cx| {
+                this.agents = Some(detected);
+                cx.notify();
+            });
+        }));
+    }
+
+    fn toggle_agent(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(agent) = self.agents.as_ref().and_then(|list| list.get(ix)).cloned() else { return };
+        let connect = !agent.connected;
+        let key = agent.unique_key();
+        let bg = cx.background_executor().spawn(async move {
+            if connect {
+                tyrus_proto::agents::connect_agent(&agent)
+            } else {
+                tyrus_proto::agents::disconnect_agent(&agent)
+            }
+        });
+        self.agent_task = Some(cx.spawn(async move |this, cx| {
+            let res = bg.await;
+            let _ = this.update(cx, |this, cx| {
+                match res {
+                    Ok(()) => {
+                        if let Some(list) = this.agents.as_mut()
+                            && let Some(item) = list.iter_mut().find(|a| a.unique_key() == key)
+                        {
+                            item.connected = connect;
+                        }
+                        this.agent_note = if connect {
+                            Some((t!("Restart open agent sessions to load the new Tyrus MCP tools").into(), false))
+                        } else {
+                            None
+                        };
+                    }
+                    Err(e) => {
+                        this.agent_note = Some((format!("{}: {e}", t!("Could not update config")).into(), true));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn agent_integrations_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = Theme::get(cx);
+        let p = *theme.palette();
+        let mono = theme.fonts.mono_family.clone();
+
+        let refresh_link = div()
+            .id("agents-refresh")
+            .text_xs()
+            .text_color(p.text_tertiary)
+            .cursor_pointer()
+            .hover(|s| s.text_color(p.accent).underline())
+            .child(t!("Refresh"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.agent_note = None;
+                this.scan_agents(cx);
+                cx.notify();
+            }));
+
+        let Some(agents) = &self.agents else {
+            return div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .text_xs()
+                .text_color(p.text_tertiary)
+                .child(t!("Looking for agents…"))
+                .into_any_element();
+        };
+
+        if agents.is_empty() {
+            return div()
+                .w_full()
+                .max_w(px(440.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text_tertiary)
+                        .child(t!("No supported agents found (Antigravity, Claude Code, Codex CLI, Gemini CLI, OpenCode).")),
+                )
+                .child(div().flex().justify_end().child(refresh_link))
+                .into_any_element();
         }
+
+        let mut col = div().w_full().max_w(px(440.)).flex().flex_col().gap(px(6.));
+        for (ix, a) in agents.iter().enumerate() {
+            let on = a.connected;
+            let scope_label = a.scope.label();
+            col = col.child(
+                div()
+                    .id(("agent-row", ix))
+                    .w_full()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .bg(p.tile_bg)
+                    .border_1()
+                    .border_color(if on { Hsla { a: 0.45, ..p.accent } } else { p.divider })
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).child(a.kind.display_name()))
+                                    .child(
+                                        div()
+                                            .px(px(6.))
+                                            .py(px(1.))
+                                            .rounded(px(4.))
+                                            .bg(p.hover)
+                                            .text_size(px(10.5))
+                                            .text_color(p.text_secondary)
+                                            .child(scope_label),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_family(mono.clone())
+                                    .text_color(p.text_tertiary)
+                                    .truncate()
+                                    .child(a.display_path.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(("agent-toggle", ix))
+                            .relative()
+                            .flex_none()
+                            .w(px(38.))
+                            .h(px(22.))
+                            .rounded_full()
+                            .bg(if on { p.accent } else { p.tile_hover })
+                            .border_1()
+                            .border_color(if on { p.accent } else { p.border })
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(2.))
+                                    .left(px(if on { 18. } else { 2. }))
+                                    .size(px(16.))
+                                    .rounded_full()
+                                    .bg(if on { p.accent_text } else { p.text_secondary })
+                                    .shadow(vec![BoxShadow {
+                                        color: Hsla { a: 0.25, ..black() },
+                                        offset: point(px(0.), px(1.)),
+                                        blur_radius: px(2.),
+                                        spread_radius: px(0.),
+                                        inset: false,
+                                    }]),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_agent(ix, cx))),
+                    ),
+            );
+        }
+
+        let footer = div()
+            .pt(px(2.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .when_some(self.agent_note.clone(), |d, (msg, is_err)| {
+                        d.text_color(if is_err { p.danger } else { p.text_secondary }).child(msg)
+                    }),
+            )
+            .child(refresh_link);
+
+        col.child(footer).into_any_element()
     }
 
     /// A spring kept per control (a pill's place, a knob's place), moved to `target`.
@@ -1353,6 +1560,7 @@ fn width_key(key: &'static str) -> &'static str {
         "animations" => "animations-w",
         "cursor" => "cursor-w",
         "scrollback" => "scrollback-w",
+        "on-close" => "on-close-w",
         "language" => "language-w",
         _ => "other-w",
     }
@@ -1573,6 +1781,15 @@ impl Render for SettingsPage {
             |s, v| s.scrollback = v.parse().unwrap_or(10_000),
             cx,
         );
+        let daemon = self.switch("daemon", s.daemon, |s| s.daemon = !s.daemon, cx);
+        let on_close = self.segmented(
+            "on-close",
+            &[("ask", t!("Ask")), ("detach", t!("Keep running")), ("quit", t!("Close all"))],
+            &s.on_close,
+            |s, v| s.on_close = v.into(),
+            cx,
+        );
+        let agent_integrations = self.agent_integrations_control(cx);
 
         // ---- file tree, language ----
         let follow = self.switch("follow", s.follow_cwd, |s| s.follow_cwd = !s.follow_cwd, cx);
@@ -1611,6 +1828,9 @@ impl Render for SettingsPage {
             r(self, t!("Default shell"), Some(t!("What a new tab starts")), shell_chips),
             r(self, t!("Starting directory"), Some(t!("Folder new terminals start in (e.g. $HOME, ~, /path or C:\\path)")), default_dir),
             r(self, t!("Scrollback"), Some(t!("Lines each terminal keeps")), scrollback),
+            r(self, t!("Background sessions"), Some(t!("Keep terminals alive in tyrus-daemon and enable agent IPC (tyrus-ctl / MCP)")), daemon),
+            r(self, t!("When closing window"), Some(t!("Only asks when a terminal or agent is still running")), on_close),
+            r(self, t!("Agent integrations (MCP)"), Some(t!("Let AI coding agents automatically find and message other Tyrus panes")), agent_integrations),
         ];
         let tree_rows = vec![
             r(self, t!("Open at start"), Some(t!("Otherwise the logo or its shortcut opens it")), tree_at_start),

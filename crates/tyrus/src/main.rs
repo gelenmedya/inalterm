@@ -4,6 +4,7 @@
 
 mod app;
 mod args;
+mod daemon;
 mod files;
 mod glass;
 mod i18n_tr;

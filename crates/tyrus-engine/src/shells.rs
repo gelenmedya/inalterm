@@ -31,11 +31,13 @@ impl ShellProfile {
 }
 
 /// A program on PATH.
+#[cfg(windows)]
 fn on_path(exe: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path).map(|d| d.join(exe)).find(|p| p.is_file())
 }
 
+#[cfg(windows)]
 fn first_file(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -139,6 +141,7 @@ fn wsl_distros() -> Vec<String> {
 }
 
 /// `wsl -l -q` prints UTF-16 (little endian), one name a line; Docker's internal distributions are left out.
+#[cfg(any(windows, test))]
 pub(crate) fn parse_wsl_list(bytes: &[u8]) -> Vec<String> {
     let text = if bytes.len() >= 2 && bytes.len().is_multiple_of(2) && bytes.iter().skip(1).step_by(2).filter(|b| **b == 0).count() * 2 >= bytes.len() / 2 {
         let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
@@ -188,7 +191,7 @@ pub fn pick_shell(id: &str) -> Option<ShellProfile> {
 /// - Git Bash: `PROMPT_COMMAND` prints OSC 9;9; `CHERE_INVOKING=1` keeps the login shell in the start folder.
 /// - WSL: `--cd <folder>` starts it in the folder; its hook comes with `wsl_hook::env`, set for every shell.
 /// - Nushell reports by itself (its `shell_integration` setting).
-pub(crate) fn launch_command(profile: &ShellProfile, cwd: Option<&std::path::Path>) -> (String, Vec<String>, Vec<(String, String)>) {
+pub fn launch_command(profile: &ShellProfile, cwd: Option<&std::path::Path>) -> (String, Vec<String>, Vec<(String, String)>) {
     let program = profile.program.to_string_lossy().into_owned();
     let mut args = profile.args.clone();
     let mut env: Vec<(String, String)> = vec![
@@ -230,7 +233,7 @@ pub(crate) fn launch_command(profile: &ShellProfile, cwd: Option<&std::path::Pat
 }
 
 /// A Linux path (or `~` / `~/...`) meant directly for `wsl.exe --cd`, not for Windows' `CreateProcessW`.
-pub(crate) fn is_wsl_linux_path(path: &std::path::Path) -> bool {
+pub fn is_wsl_linux_path(path: &std::path::Path) -> bool {
     let s = path.to_string_lossy();
     s == "~" || s.starts_with("~/") || s.starts_with('/')
 }
@@ -272,7 +275,7 @@ fn expand_env_vars(raw: &str) -> PathBuf {
 
 /// Resolves the `default_dir` setting for a shell (`$HOME`, `${HOME}`, `~`, `~/sub`, `/linux/path`, `%VAR%`, or a
 /// Windows path). Returns `None` if empty or not usable for the target shell.
-pub(crate) fn resolve_default_dir(raw: &str, wsl: bool, home: Option<&std::path::Path>) -> Option<PathBuf> {
+pub fn resolve_default_dir(raw: &str, wsl: bool, home: Option<&std::path::Path>) -> Option<PathBuf> {
     let s = raw.trim();
     if s.is_empty() {
         return None;
@@ -287,7 +290,7 @@ pub(crate) fn resolve_default_dir(raw: &str, wsl: bool, home: Option<&std::path:
             return Some(PathBuf::from(s));
         }
         let p = expand_env_vars(s);
-        return (tyrus_ui::wsl::is_wsl(&p) || p.is_dir()).then_some(p);
+        return (tyrus_proto::wsl::is_wsl(&p) || p.is_dir()).then_some(p);
     }
     if let Some(rest) = strip_home_prefix(s) {
         let h = home?;
@@ -301,7 +304,7 @@ pub(crate) fn resolve_default_dir(raw: &str, wsl: bool, home: Option<&std::path:
 /// The folder a WSL shell starts in, as `--cd` takes it. A Linux folder is given the Linux way: if it is gone wsl.exe
 /// then starts elsewhere instead of failing. A folder of another distribution means nothing in this one.
 fn wsl_start(id: &str, dir: &std::path::Path) -> String {
-    match tyrus_ui::wsl::split(dir) {
+    match tyrus_proto::wsl::split(dir) {
         Some((distro, linux)) if id == "wsl" || id.strip_prefix("wsl:").is_some_and(|d| d.eq_ignore_ascii_case(&distro)) => linux,
         Some(_) => "~".into(),
         None => dir.to_string_lossy().into_owned(),

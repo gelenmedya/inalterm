@@ -41,14 +41,14 @@ jobs:
           $crate = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           if ($v -ne $crate) { throw "tag $v but Cargo.toml says $crate" }
       - name: Build
-        run: cargo build --release --locked -p tyrus --target ${{ matrix.target }}
+        run: cargo build --release --locked -p tyrus -p tyrus-daemon -p tyrus-ctl --target ${{ matrix.target }}
       - name: Zip
         shell: pwsh
         run: |
           $v = '${{ github.ref_name }}'.TrimStart('v')
           $out = 'target/${{ matrix.target }}/release'
           New-Item -ItemType Directory pack | Out-Null
-          Copy-Item "$out/tyrus.exe", "$out/conpty.dll", "$out/OpenConsole.exe", LICENSE, README.md, THIRD-PARTY-NOTICES.md pack
+          Copy-Item "$out/tyrus.exe", "$out/tyrus-daemon.exe", "$out/tyrus-ctl.exe", "$out/conpty.dll", "$out/OpenConsole.exe", LICENSE, README.md, THIRD-PARTY-NOTICES.md pack
           $zip = "tyrus-$v-${{ matrix.arch }}.zip"
           Compress-Archive -Path pack/* -DestinationPath $zip
           # (one LF-ended line, the way `sha256sum -c` reads it)

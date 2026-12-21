@@ -47,6 +47,10 @@ pub struct Settings {
     pub copy_on_select: bool,
     /// Lines of history each terminal keeps.
     pub scrollback: u32,
+    /// Host terminals in the headless `tyrus-daemon` for session persistence and agent IPC (`tyrus-ctl` / MCP).
+    pub daemon: bool,
+    /// What happens when closing the last window while processes/agents are still running: "ask", "detach", or "quit".
+    pub on_close: String,
     /// The file tree is open when a window starts (off by default: the logo or its shortcut opens it).
     pub show_file_tree: bool,
     /// The file tree follows the active terminal's folder.
@@ -131,6 +135,8 @@ impl Default for Settings {
             cursor_blink: true,
             copy_on_select: true,
             scrollback: 10_000,
+            daemon: true,
+            on_close: "ask".into(),
             show_file_tree: false,
             follow_cwd: true,
             show_hidden: true,

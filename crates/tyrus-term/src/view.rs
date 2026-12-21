@@ -25,6 +25,7 @@ use crate::element::{CursorKind, CursorPaint, Frame, FrameCache, ShapedRun, Term
 use crate::engine::{Engine, EngineEvent, GridSize, Launch};
 use crate::layout::{self, GridLayout};
 use crate::links::{self, Candidate};
+use crate::remote::{RemoteClient, RemoteEvent, RemoteGrid};
 use crate::shells::{ShellProfile, launch_command, pick_shell};
 use crate::{Activity, SpawnOptions, TerminalEvent, actions, keys, mouse};
 
@@ -102,6 +103,17 @@ pub struct TerminalView {
     font_size: Option<f32>,
 
     engine: Option<Engine>,
+    /// Daemon-hosted terminal attachment (zero double emulation: no local VT parser or scrollback).
+    remote: Option<RemoteClient>,
+    remote_grid: Option<RemoteGrid>,
+    terminal_id: Option<u32>,
+    custom_name: Option<String>,
+    remote_selection: Option<(GridPoint, GridPoint)>,
+    remote_find_current: Option<tyrus_proto::SearchMatch>,
+    remote_find_visible: Vec<tyrus_proto::SearchMatch>,
+    remote_req_seq: u64,
+    remote_status: Option<tyrus_proto::StatusInfo>,
+    last_output_at: Instant,
     spawn_error: Option<String>,
     pending_input: Vec<u8>,
     exited: Option<Option<i32>>,
@@ -213,8 +225,12 @@ impl TerminalView {
         let focus_handle = cx.focus_handle();
         let subs = vec![
             cx.observe_global::<Theme>(|this, cx| {
+                let rgb = crate::colors::to_palette_rgb(&Theme::get(cx).terminal);
                 if let Some(e) = &this.engine {
-                    *e.shared.theme.lock().unwrap() = Some(Theme::get(cx).terminal);
+                    *e.shared.theme.lock().unwrap() = Some(rgb);
+                }
+                if let Some(r) = &this.remote {
+                    r.set_theme(rgb);
                 }
                 this.content_gen += 1;
                 cx.notify();
@@ -231,12 +247,14 @@ impl TerminalView {
         let fallback = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(400)).await;
             let _ = this.update(cx, |this, cx| {
-                if this.engine.is_none() && this.exited.is_none() && this.spawn_error.is_none() {
+                if !this.has_backend() && this.exited.is_none() && this.spawn_error.is_none() {
                     this.spawn_engine(GridSize { cols: 100, rows: 30 }, cx);
                 }
             });
         });
         let now = Instant::now();
+        let initial_name = opts.name.clone();
+        let initial_id = opts.attach_id;
         Self {
             focus_handle,
             opts,
@@ -245,6 +263,16 @@ impl TerminalView {
             cwd,
             font_size: None,
             engine: None,
+            remote: None,
+            remote_grid: None,
+            terminal_id: initial_id,
+            custom_name: initial_name,
+            remote_selection: None,
+            remote_find_current: None,
+            remote_find_visible: Vec::new(),
+            remote_req_seq: 0,
+            remote_status: None,
+            last_output_at: now,
             spawn_error: None,
             pending_input: Vec::new(),
             exited: None,
@@ -297,9 +325,65 @@ impl TerminalView {
 
     // ---- public API ------------------------------------------------------------------------------------------------
 
-    /// What the tab shows: the title the shell set, else the shell's name.
+    /// What the tab shows: custom name (`backend`, `reviewer`) when named, else `#id · title` for daemon terminals,
+    /// else the dynamic shell title.
     pub fn title(&self) -> SharedString {
+        if let Some(name) = &self.custom_name {
+            return name.clone().into();
+        }
+        if self.opts.title.is_none()
+            && let Some(id) = self.terminal_id
+        {
+            return format!("#{id} · {}", self.title).into();
+        }
         self.title.clone()
+    }
+
+    /// Stable daemon terminal ID (`1`, `2`, `3`, ...), if hosted by `tyrus-daemon`.
+    pub fn terminal_id(&self) -> Option<u32> {
+        self.terminal_id
+    }
+
+    /// Human-assigned custom name (`backend`, `reviewer`, ...), if set.
+    pub fn custom_name(&self) -> Option<&str> {
+        self.custom_name.as_deref()
+    }
+
+    /// Updates the displayed custom name (the workspace sends the rename RPC to the daemon).
+    pub fn set_custom_name(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        if self.custom_name != name {
+            self.custom_name = name;
+            cx.emit(TerminalEvent::TitleChanged);
+            cx.notify();
+        }
+    }
+
+    /// True if this terminal is attached to `tyrus-daemon` (persists across detach).
+    pub fn is_remote(&self) -> bool {
+        self.remote.is_some()
+    }
+
+    /// Heuristic for smart close guard: true if an agent or foreground TUI appears active.
+    pub fn is_busy(&self) -> bool {
+        if self.exited.is_some() {
+            return false;
+        }
+        let status_active = matches!(self.activity(), Some(Activity::Working(_) | Activity::Waiting));
+        let alt_screen = self.mode().contains(TermMode::ALT_SCREEN);
+        let recent_output = self.content_gen > 2 && self.last_output_at.elapsed() < Duration::from_secs(3);
+        status_active || alt_screen || recent_output
+    }
+
+    fn has_backend(&self) -> bool {
+        self.engine.is_some() || self.remote.is_some()
+    }
+
+    fn backend_size(&self) -> Option<GridSize> {
+        if let Some(e) = &self.engine {
+            Some(e.size())
+        } else {
+            self.remote_grid.as_ref().map(|g| GridSize { cols: g.cols, rows: g.rows })
+        }
     }
 
     /// The shell's working folder as last reported (the start folder until it reports one).
@@ -330,6 +414,24 @@ impl TerminalView {
 
     /// Clears the scrollback and the screen (the shell redraws its prompt).
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if let Some(remote) = &self.remote {
+            let alt = self.mode().contains(TermMode::ALT_SCREEN);
+            self.remote_selection = None;
+            remote.clear();
+            if !alt && self.exited.is_none() {
+                let id = self.shell.as_ref().map(|s| s.id.as_str()).unwrap_or("");
+                if id == "cmd" {
+                    remote.write_bytes(b"\x1bcls\r".to_vec());
+                } else {
+                    remote.write_bytes(b"\x0c".to_vec());
+                }
+            }
+            self.scroll = Motion::at(SCROLL_SPRING, 0.0);
+            self.last_offset = 0;
+            self.content_gen += 1;
+            cx.notify();
+            return;
+        }
         let Some(engine) = &self.engine else { return };
         let alt = {
             let mut term = engine.term.lock();
@@ -365,6 +467,19 @@ impl TerminalView {
 
     /// Copies the selection to the clipboard; false when nothing is selected.
     pub fn copy(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some((a, b)) = self.remote_selection
+            && let Some(remote) = &self.remote
+        {
+            let ((sl, sc), (el, ec)) = if (a.line.0, a.column.0) <= (b.line.0, b.column.0) {
+                ((a.line.0, a.column.0 as u16), (b.line.0, b.column.0 as u16))
+            } else {
+                ((b.line.0, b.column.0 as u16), (a.line.0, a.column.0 as u16))
+            };
+            self.remote_req_seq += 1;
+            let req_id = self.remote_req_seq;
+            remote.get_text_range(req_id, sl, sc, el, ec, false);
+            return true;
+        }
         let text = self.engine.as_ref().and_then(|e| e.term.lock().selection_to_string());
         match text {
             Some(text) if !text.is_empty() => {
@@ -401,10 +516,22 @@ impl TerminalView {
     }
 
     pub fn has_selection(&self) -> bool {
+        if self.remote_selection.is_some() {
+            return true;
+        }
         self.engine.as_ref().is_some_and(|e| e.term.lock().selection.as_ref().is_some_and(|s| !s.is_empty()))
     }
 
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(g) = &self.remote_grid {
+            let top = -(g.history_size as i32);
+            let bottom = (g.rows as i32).saturating_sub(1);
+            let last = g.cols.saturating_sub(1);
+            self.remote_selection = Some((GridPoint::new(Line(top), Column(0)), GridPoint::new(Line(bottom), Column(last))));
+            self.selection_fade = fade_in(cx);
+            cx.notify();
+            return;
+        }
         if let Some(engine) = &self.engine {
             let mut term = engine.term.lock();
             let (top, bottom) = (term.grid().topmost_line(), term.grid().bottommost_line());
@@ -421,15 +548,26 @@ impl TerminalView {
     /// What the tab shows about the program: its OSC 7501 status, else an unseen bell or notification.
     pub fn activity(&self) -> Option<Activity> {
         use crate::status::State;
+        use tyrus_proto::StatusKind;
         const FADE: f32 = 1.2;
         let fade = || self.status_seen.map_or(1.0, |t| 1.0 - t.elapsed().as_secs_f32() / FADE);
-        let from_status = self.status.summary().and_then(|r| match r.state {
-            State::Working => Some(Activity::Working(r.progress)),
-            State::Blocked => Some(Activity::Waiting),
-            State::Done => (fade() > 0.0).then(|| Activity::Done { fade: fade() }),
-            State::Error => (fade() > 0.0).then(|| Activity::Error { fade: fade() }),
-            State::Idle => None,
-        });
+        let from_status = if let Some(rs) = &self.remote_status {
+            match rs.state {
+                StatusKind::Working => Some(Activity::Working(rs.progress)),
+                StatusKind::Waiting => Some(Activity::Waiting),
+                StatusKind::Done => (fade() > 0.0).then(|| Activity::Done { fade: fade() }),
+                StatusKind::Error => (fade() > 0.0).then(|| Activity::Error { fade: fade() }),
+                StatusKind::Idle => None,
+            }
+        } else {
+            self.status.summary().and_then(|r| match r.state {
+                State::Working => Some(Activity::Working(r.progress)),
+                State::Blocked => Some(Activity::Waiting),
+                State::Done => (fade() > 0.0).then(|| Activity::Done { fade: fade() }),
+                State::Error => (fade() > 0.0).then(|| Activity::Error { fade: fade() }),
+                State::Idle => None,
+            })
+        };
         from_status.or(self.attention.map(|since| Activity::Attention { since }))
     }
 
@@ -441,7 +579,11 @@ impl TerminalView {
 
     /// The tab was looked at: its mark goes, a finished status starts fading.
     pub fn mark_seen(&mut self, cx: &mut Context<Self>) {
-        let finished = self.status.summary().is_some_and(|r| matches!(r.state, crate::status::State::Done | crate::status::State::Error));
+        let finished = self
+            .remote_status
+            .as_ref()
+            .is_some_and(|r| matches!(r.state, tyrus_proto::StatusKind::Done | tyrus_proto::StatusKind::Error))
+            || self.status.summary().is_some_and(|r| matches!(r.state, crate::status::State::Done | crate::status::State::Error));
         if self.attention.take().is_some() || finished && self.status_seen.is_none() {
             if finished && self.status_seen.is_none() {
                 self.status_seen = Some(Instant::now());
@@ -457,6 +599,20 @@ impl TerminalView {
 
     /// Starts the shell again (after it ended, or to start over).
     pub fn restart(&mut self, cx: &mut Context<Self>) {
+        if let Some(remote) = &self.remote {
+            self.exited = None;
+            self.exit_reported = false;
+            self.spawn_error = None;
+            self.cursor_cell = None;
+            self.scroll = Motion::at(SCROLL_SPRING, 0.0);
+            self.last_offset = 0;
+            self.hover = None;
+            self.remote_selection = None;
+            remote.restart();
+            self.overlay.set_target(0.0, self.clock.now(), tyrus_ui::motion::animate(cx));
+            cx.notify();
+            return;
+        }
         let size = self.engine.as_ref().map(|e| e.size());
         self.engine = None;
         self._events = None;
@@ -534,6 +690,7 @@ impl TerminalView {
             args,
             cwd,
             env,
+            prepend_path: Vec::new(),
             scrollback: settings.scrollback as usize,
             cursor: settings_cursor(settings),
         })
@@ -541,12 +698,85 @@ impl TerminalView {
 
     fn spawn_engine(&mut self, size: GridSize, cx: &mut Context<Self>) {
         self._spawn_fallback = None;
+        let palette_rgb = crate::colors::to_palette_rgb(&Theme::get(cx).terminal);
+
+        // If daemon mode is requested (and this is not a transient editor tab), attach to or open in tyrus-daemon.
+        if let Some(session) = self.opts.daemon_session.clone()
+            && self.opts.title.is_none()
+        {
+            let cols = size.cols.min(u16::MAX as usize) as u16;
+            let rows = size.rows.min(u16::MAX as usize) as u16;
+            let res = if let Some(attach_id) = self.opts.attach_id {
+                RemoteClient::attach(&session, attach_id, cols, rows, self.cell_px, Some(palette_rgb))
+            } else {
+                let settings = Settings::get(cx);
+                let shell_id = self.shell.as_ref().map(|s| s.id.clone());
+                let command = self.opts.command.as_ref().map(|c| {
+                    let mut v = vec![c.program.clone()];
+                    v.extend(c.args.iter().cloned());
+                    v
+                });
+                RemoteClient::open_and_attach(
+                    &session,
+                    self.opts.name.clone(),
+                    shell_id,
+                    self.cwd.clone(),
+                    command,
+                    cols,
+                    rows,
+                    self.cell_px,
+                    settings.scrollback as usize,
+                    self.opts.env.clone(),
+                    Some(palette_rgb),
+                )
+            };
+            match res {
+                Ok((client, info, rx)) => {
+                    if !self.pending_input.is_empty() {
+                        client.write_bytes(std::mem::take(&mut self.pending_input));
+                    }
+                    self.terminal_id = Some(info.id);
+                    self.custom_name = info.name;
+                    if !info.title.is_empty() {
+                        self.title = self.pretty_title(&info.title);
+                    }
+                    if let Some(cwd) = info.cwd {
+                        self.cwd = Some(PathBuf::from(cwd));
+                    }
+                    if self.shell.is_none() {
+                        self.shell = pick_shell(&info.shell_id);
+                    }
+                    self.remote_status = Some(info.status);
+                    self.exited = info.exited;
+                    self.remote = Some(client);
+                    self.remote_grid = Some(RemoteGrid::new(size.cols, size.rows));
+                    self.spawn_error = None;
+                    self._events = Some(self.listen_remote(rx, cx));
+                    self.content_gen += 1;
+                    cx.emit(TerminalEvent::TitleChanged);
+                    cx.notify();
+                    return;
+                }
+                Err(e) => {
+                    log::warn!("tyrus-daemon unavailable ({e}); falling back to local engine");
+                    if self.opts.attach_id.is_some() {
+                        self.spawn_error = Some(format!("could not attach to daemon terminal: {e}"));
+                        self.exited = Some(None);
+                        self.exit_reported = true;
+                        cx.emit(TerminalEvent::Exited(None));
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+        }
+
         let Some(launch) = self.launch(cx) else {
             self.spawn_error = Some("no shell found".into());
             cx.notify();
             return;
         };
-        match Engine::spawn(&launch, size, self.cell_px, Some(Theme::get(cx).terminal)) {
+        match Engine::spawn(&launch, size, self.cell_px, Some(palette_rgb)) {
             Ok((engine, rx)) => {
                 if !self.pending_input.is_empty() {
                     engine.write(std::mem::take(&mut self.pending_input));
@@ -566,6 +796,118 @@ impl TerminalView {
             }
         }
         cx.notify();
+    }
+
+    fn listen_remote(&self, mut rx: UnboundedReceiver<RemoteEvent>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            while let Some(first) = rx.next().await {
+                let alive = this.update(cx, |this, cx| {
+                    this.handle_remote_event(first, cx);
+                    while let Ok(e) = rx.try_recv() {
+                        this.handle_remote_event(e, cx);
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(4)).await;
+            }
+        })
+    }
+
+    fn handle_remote_event(&mut self, ev: RemoteEvent, cx: &mut Context<Self>) {
+        use tyrus_proto::TerminalEventMsg;
+        match ev {
+            RemoteEvent::Viewport(vf) => {
+                if let Some(grid) = &mut self.remote_grid {
+                    grid.apply(vf);
+                }
+                self.content_gen += 1;
+                self.last_output_at = Instant::now();
+            }
+            RemoteEvent::TermEvent(msg) => match msg {
+                TerminalEventMsg::TitleChanged { title } => {
+                    if self.opts.title.is_none() {
+                        let pretty = self.pretty_title(&title);
+                        if pretty != self.title {
+                            self.title = pretty;
+                            cx.emit(TerminalEvent::TitleChanged);
+                        }
+                    }
+                }
+                TerminalEventMsg::Renamed { name } => {
+                    if self.custom_name != name {
+                        self.custom_name = name;
+                        cx.emit(TerminalEvent::TitleChanged);
+                    }
+                }
+                TerminalEventMsg::CwdChanged { cwd } => {
+                    let path = PathBuf::from(cwd);
+                    if self.cwd.as_ref() != Some(&path) {
+                        self.cwd = Some(path.clone());
+                        cx.emit(TerminalEvent::CwdChanged(path));
+                    }
+                }
+                TerminalEventMsg::StatusChanged { status } => {
+                    self.remote_status = Some(status);
+                    self.status_seen = None;
+                    cx.emit(TerminalEvent::StatusChanged);
+                }
+                TerminalEventMsg::Bell => {
+                    let now = Instant::now();
+                    self.bell = Fade::at(1.0, now);
+                    self.bell.go(0.0, Duration::from_millis(360), now, tyrus_ui::motion::animate(cx));
+                    cx.emit(TerminalEvent::Bell);
+                }
+                TerminalEventMsg::Notify { title, body } => {
+                    cx.emit(TerminalEvent::Notify { title, body });
+                }
+                TerminalEventMsg::ClipboardStore { text } => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+                TerminalEventMsg::Exited { code } => {
+                    self.exited = Some(code);
+                    self.remote_status = None;
+                    if !self.exit_reported {
+                        self.exit_reported = true;
+                        self.overlay.set_target(1.0, self.clock.now(), tyrus_ui::motion::animate(cx));
+                        cx.emit(TerminalEvent::Exited(code));
+                    }
+                }
+                TerminalEventMsg::Restarted => {
+                    self.exited = None;
+                    self.exit_reported = false;
+                    self.remote_status = None;
+                    self.overlay.set_target(0.0, self.clock.now(), tyrus_ui::motion::animate(cx));
+                    self.content_gen += 1;
+                }
+            },
+            RemoteEvent::SearchResult { current, visible, .. } => {
+                self.remote_find_current = current;
+                self.remote_find_visible = visible;
+                if let Some(find) = &mut self.find {
+                    find.missing = current.is_none() && !find.query.is_empty();
+                }
+                self.reveal_match(cx);
+            }
+            RemoteEvent::TextRange { text, .. } => {
+                if !text.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
+            RemoteEvent::LineAround { .. } => {}
+            RemoteEvent::Disconnected => {
+                if self.exited.is_none() {
+                    self.exited = Some(None);
+                    if !self.exit_reported {
+                        self.exit_reported = true;
+                        self.overlay.set_target(1.0, self.clock.now(), tyrus_ui::motion::animate(cx));
+                        cx.emit(TerminalEvent::Exited(None));
+                    }
+                }
+            }
+        }
     }
 
     /// Takes the engine's events. A burst of output is handled in one batch and repaints once; a short pause after
@@ -615,7 +957,10 @@ impl TerminalView {
             // the tab keeps the name it was given
             EngineEvent::Term(Event::Title(_) | Event::ResetTitle) if self.opts.title.is_some() => {}
             EngineEvent::Term(event) => match event {
-                Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange => self.content_gen += 1,
+                Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange => {
+                    self.content_gen += 1;
+                    self.last_output_at = Instant::now();
+                }
                 Event::Title(title) => {
                     let title = self.pretty_title(&title);
                     if title != self.title {
@@ -691,6 +1036,12 @@ impl TerminalView {
         if bytes.is_empty() {
             return;
         }
+        if let Some(r) = &self.remote {
+            if self.exited.is_none() {
+                r.write_bytes(bytes);
+            }
+            return;
+        }
         match &self.engine {
             Some(e) if self.exited.is_none() => e.write(bytes),
             Some(_) => {}
@@ -706,6 +1057,7 @@ impl TerminalView {
         self.write(bytes);
         self.blink_epoch = Instant::now();
         self.scroll_to(0.0, cx);
+        self.remote_selection = None;
         if let Some(e) = &self.engine {
             let mut term = e.term.lock();
             if term.selection.is_some() {
@@ -716,17 +1068,34 @@ impl TerminalView {
     }
 
     fn mode(&self) -> TermMode {
+        if let Some(g) = &self.remote_grid {
+            return g.mode;
+        }
         self.engine.as_ref().map(|e| *e.term.lock().mode()).unwrap_or(TermMode::empty())
     }
 
     fn apply_settings(&mut self, cx: &mut Context<Self>) {
         let settings = Settings::get(cx);
+        let cursor = settings_cursor(settings);
         if let Some(e) = &self.engine {
-            e.term.lock().set_options(crate::engine::config(settings.scrollback as usize, settings_cursor(settings)));
+            e.term.lock().set_options(crate::engine::config(settings.scrollback as usize, cursor));
+        }
+        if let Some(r) = &self.remote {
+            let shape = match cursor.shape {
+                CursorShape::Beam => 1,
+                CursorShape::Underline => 2,
+                CursorShape::HollowBlock => 3,
+                CursorShape::Hidden => 4,
+                CursorShape::Block => 0,
+            };
+            r.set_options(settings.scrollback as usize, shape, cursor.blinking);
         }
     }
 
     fn focus_changed(&mut self, focused: bool, cx: &mut Context<Self>) {
+        if let Some(r) = &self.remote {
+            r.set_focus(focused);
+        }
         if let Some(e) = &self.engine {
             let report = {
                 let mut term = e.term.lock();
@@ -750,6 +1119,9 @@ impl TerminalView {
     // ---- scrolling -------------------------------------------------------------------------------------------------
 
     fn history(&self) -> usize {
+        if let Some(g) = &self.remote_grid {
+            return g.history_size;
+        }
         self.engine.as_ref().map(|e| e.term.lock().grid().history_size()).unwrap_or(0)
     }
 
@@ -835,14 +1207,18 @@ impl TerminalView {
         let grid = GridSize { cols, rows };
 
         let mut resize_wake = None;
-        if self.engine.is_none() && self.exited.is_none() && self.spawn_error.is_none() {
+        if !self.has_backend() && self.exited.is_none() && self.spawn_error.is_none() {
             self.spawn_engine(grid, cx);
-        } else if let Some(engine) = &mut self.engine
-            && engine.size() != grid
+        } else if let Some(cur_size) = self.backend_size()
+            && cur_size != grid
         {
             match self.pending_resize {
                 Some((g, at)) if g == grid && now_i.saturating_duration_since(at) >= RESIZE_SETTLE => {
-                    engine.resize(grid, self.cell_px);
+                    if let Some(engine) = &mut self.engine {
+                        engine.resize(grid, self.cell_px);
+                    } else if let Some(remote) = &self.remote {
+                        remote.resize(grid.cols as u16, grid.rows as u16, self.cell_px);
+                    }
                     self.content_gen += 1;
                     self.pending_resize = None;
                 }
@@ -858,8 +1234,8 @@ impl TerminalView {
         // while a new size settles, the grid keeps its size: drawn from the top, or from the bottom when it is taller
         // than the view (the prompt stays in sight)
         let fit_rows = rows;
-        let (cols, rows) = match &self.engine {
-            Some(e) if resize_wake.is_some() => (e.size().cols, e.size().rows),
+        let (cols, rows) = match self.backend_size() {
+            Some(sz) if resize_wake.is_some() => (sz.cols, sz.rows),
             _ => (cols, rows),
         };
 
@@ -893,6 +1269,12 @@ impl TerminalView {
         };
         if rows > fit_rows {
             frame.origin.y -= line_h * (rows - fit_rows) as f32;
+        }
+        if self.remote_grid.is_some() {
+            return self.prepare_remote_frame(
+                frame, bounds, cell, cell_w, line_h, scale, font_size, size_px, cols, rows, focused, animate, colors,
+                &text_system, now, now_i, resize_wake, window, cx,
+            );
         }
         let Some(engine) = &self.engine else {
             self.geometry = Some(Geometry { bounds, origin: frame.origin, cell, cols, rows, display_offset: 0, scrollbar: None });
@@ -1191,6 +1573,274 @@ impl TerminalView {
         frame
     }
 
+    /// Prepares a frame directly from the viewport-only [`RemoteGrid`] pushed by `tyrus-daemon` (no local VT parser).
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_remote_frame(
+        &mut self,
+        mut frame: Frame,
+        bounds: Bounds<Pixels>,
+        cell: Size<Pixels>,
+        cell_w: Pixels,
+        line_h: Pixels,
+        scale: f32,
+        font_size: f32,
+        size_px: Pixels,
+        _cols: usize,
+        rows: usize,
+        focused: bool,
+        animate: bool,
+        colors: tyrus_ui::TerminalColors,
+        text_system: &Rc<WindowTextSystem>,
+        now: f64,
+        now_i: Instant,
+        resize_wake: Option<Instant>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Frame {
+        let (mode, history, cur, rgrid_cols, rgrid_rows, cursor_info) = {
+            let rg = self.remote_grid.as_ref().unwrap();
+            (rg.mode, rg.history_size, rg.display_offset, rg.cols, rg.rows, rg.cursor)
+        };
+        let draw_cols = rgrid_cols.max(1);
+        let draw_rows_base = rgrid_rows.max(1);
+
+        let dt = (now - self.last_frame).clamp(0.0, 0.05) as f32;
+        self.last_frame = now;
+        if self.autoscroll != 0.0 {
+            let max = history as f32;
+            let t = (self.scroll.target() + self.autoscroll * dt * 2.0).clamp(0.0, max);
+            self.scroll = Motion::at(SCROLL_SPRING, t);
+        }
+        let max = history as f32;
+        if self.scroll.target() > max || self.scroll.value(now) > max {
+            let v = self.scroll.value(now).min(max);
+            self.scroll = Motion::at(SCROLL_SPRING, v);
+        }
+        let p = self.scroll.value(now).clamp(0.0, max);
+        let d = ((p - 1e-3).ceil().max(0.0) as usize).min(history);
+        if d != cur
+            && d != self.last_offset
+            && let Some(r) = &self.remote
+        {
+            r.scroll(d);
+        }
+        self.last_offset = d;
+        let shift = (p - d as f32) * f32::from(line_h);
+        if self.autoscroll != 0.0
+            && self.drag.as_ref().is_some_and(|dr| dr.started)
+            && let Some((_, end)) = &mut self.remote_selection
+        {
+            *end = if self.autoscroll > 0.0 {
+                GridPoint::new(Line(-(d as i32)), Column(0))
+            } else {
+                GridPoint::new(Line(draw_rows_base as i32 - 1 - d as i32), Column(draw_cols - 1))
+            };
+        }
+        frame.origin.y += px(shift);
+        let draw_rows = draw_rows_base;
+
+        let key = (self.content_gen, cur, draw_rows, draw_cols, f32::from(cell_w).to_bits(), f32::from(line_h).to_bits(), font_size.to_bits());
+        let rebuild = !matches!(&self.cache, Some(c) if c.key == key);
+        if rebuild {
+            let rg = self.remote_grid.as_ref().unwrap();
+            layout::build_from_remote(rg, draw_rows, &colors, &mut self.scratch);
+            let light = ((font_size * scale / 14.0).round().max(1.0)) / scale;
+            let runs = self
+                .scratch
+                .runs
+                .iter()
+                .map(|run| {
+                    let font = &frame.fonts[run.style.bold as usize + 2 * run.style.italic as usize];
+                    let text_run = TextRun {
+                        len: run.text.len(),
+                        font: font.clone(),
+                        color: run.style.fg,
+                        background_color: None,
+                        underline: (run.style.underline != layout::Underline::None).then(|| UnderlineStyle {
+                            thickness: px(if run.style.underline == layout::Underline::Double { light * 2.0 } else { light }),
+                            color: run.style.underline_color,
+                            wavy: run.style.underline == layout::Underline::Curly,
+                        }),
+                        strikethrough: run.style.strike.then(|| StrikethroughStyle { thickness: px(light), color: None }),
+                    };
+                    let force = if run.cells > 1 && run.text.chars().count() == 1 { None } else { Some(cell_w) };
+                    let line = text_system.shape_line(run.text.clone().into(), size_px, &[text_run], force);
+                    ShapedRun { row: run.row, col: run.col, line }
+                })
+                .collect();
+            self.cache = Some(Rc::new(FrameCache {
+                key,
+                runs,
+                bgs: std::mem::take(&mut self.scratch.bgs),
+                shapes: std::mem::take(&mut self.scratch.shapes),
+                light,
+            }));
+        }
+        frame.cache = self.cache.clone();
+
+        // remote selection
+        if let Some((a, b)) = self.remote_selection {
+            let (s, e) = if (a.line.0, a.column.0) <= (b.line.0, b.column.0) { (a, b) } else { (b, a) };
+            let alpha = self.selection_fade.value(now_i);
+            frame.selection_color = Hsla { a: colors.selection.a * alpha, ..colors.selection };
+            for line in s.line.0..=e.line.0 {
+                let row = line + cur as i32;
+                if row < 0 || row >= draw_rows as i32 {
+                    continue;
+                }
+                let c0 = if line == s.line.0 { s.column.0 } else { 0 };
+                let c1 = if line == e.line.0 { e.column.0 } else { draw_cols - 1 };
+                if c1 >= c0 {
+                    frame.selection.push((row as u16, c0 as u16, (c1 - c0 + 1) as u16));
+                }
+            }
+        }
+
+        // remote find matches
+        if self.find.is_some() {
+            for m in &self.remote_find_visible {
+                let current = self.remote_find_current.as_ref() == Some(m);
+                let s = GridPoint::new(Line(m.start_line), Column(m.start_col as usize));
+                let e = GridPoint::new(Line(m.end_line), Column(m.end_col as usize));
+                push_cells(&mut frame.matches, &s, &e, cur, draw_rows, draw_cols, current);
+            }
+        }
+
+        // link under ctrl
+        if let Some(h) = &self.hover {
+            let mut cells = Vec::new();
+            push_cells(&mut cells, &h.start, &h.end, cur, draw_rows, draw_cols, false);
+            frame.link = cells.into_iter().map(|(r, c, n, _)| (r, c, n)).collect();
+        }
+
+        // cursor
+        let show = self.exited.is_none() && cursor_info.visible && self.find.is_none();
+        let cursor_line = cursor_info.line;
+        let cursor_col = cursor_info.col as usize;
+        if self.cursor_cell != Some((cursor_line, cursor_col)) {
+            let tx = cursor_col as f32 * f32::from(cell_w);
+            let ty = cursor_line as f32 * f32::from(line_h);
+            let glide = match self.cursor_cell {
+                Some((l, c)) => animate && (l - cursor_line).abs() <= 2 && (c as i64 - cursor_col as i64).abs() <= 40,
+                None => false,
+            };
+            self.cursor_x.set_target(tx, now, glide);
+            self.cursor_y.set_target(ty, now, glide);
+            self.cursor_cell = Some((cursor_line, cursor_col));
+            self.blink_epoch = now_i;
+        }
+        let row = cursor_line + cur as i32;
+        let mut needs_frame = false;
+        let mut wake: Option<Instant> = resize_wake;
+        if show && row >= 0 && row < draw_rows as i32 + 1 {
+            let rg = self.remote_grid.as_ref().unwrap();
+            let cell_opt = rg.cell(row as usize, cursor_col);
+            let wide = cell_opt.is_some_and(|c| Flags::from_bits_truncate(c.flags).contains(Flags::WIDE_CHAR));
+            let x = frame.origin.x + px(self.cursor_x.value(now));
+            let y = frame.origin.y + px(self.cursor_y.value(now) + cur as f32 * f32::from(line_h));
+            let w = if wide { cell_w * 2.0 } else { cell_w };
+            needs_frame |= self.cursor_x.running(now) || self.cursor_y.running(now);
+            let idle = now_i.saturating_duration_since(self.blink_epoch);
+            let blinking = animate && focused && cursor_info.blinking && idle < BLINK_IDLE && self.marked_text.is_none();
+            let alpha = if blinking {
+                let (a, next) = blink_alpha(idle.as_secs_f32());
+                match next {
+                    None => wake = Some(now_i + BLINK_FADE_STEP),
+                    Some(after) => wake = Some(now_i + Duration::from_secs_f32(after)),
+                }
+                a
+            } else {
+                1.0
+            };
+            if blinking {
+                let end = self.blink_epoch + BLINK_IDLE;
+                wake = Some(wake.map_or(end, |w| w.min(end)));
+            }
+            let kind = match (focused, cursor_info.shape) {
+                (false, _) => CursorKind::Hollow,
+                (true, 1) => CursorKind::Beam,
+                (true, 2) => CursorKind::Underline,
+                (true, 3) => CursorKind::Hollow,
+                (true, _) => CursorKind::Block,
+            };
+            let ch = (kind == CursorKind::Block)
+                .then_some(cell_opt)
+                .flatten()
+                .filter(|c| !Flags::from_bits_truncate(c.flags).contains(Flags::HIDDEN) && c.c != ' ' && c.c != '\0')
+                .map(|c| {
+                    let (st, _) = layout::compact_cell_style(c, &rg.overrides, &colors);
+                    let mut s = String::new();
+                    s.push(c.c);
+                    s.push_str(&c.zerowidth);
+                    (s, st.bold, st.italic)
+                });
+            frame.cursor = Some(CursorPaint {
+                bounds: Bounds { origin: point(x, y), size: size(w, line_h) },
+                kind,
+                color: colors.cursor,
+                text_color: colors.cursor_text,
+                alpha,
+                ch,
+            });
+            if let Some(text) = &self.marked_text {
+                frame.ime = Some((text.clone(), point(x, y)));
+            }
+        }
+
+        // scrollbar
+        let total = history + rows;
+        let mut bar_bounds = None;
+        if history > 0 && !mode.contains(TermMode::ALT_SCREEN) {
+            if let Some(until) = self.scrollbar_until {
+                if now_i >= until && !self.scrollbar_hover && self.scrollbar_drag.is_none() {
+                    self.scrollbar_until = None;
+                    self.scrollbar.go(0.0, Duration::from_millis(420), now_i, animate);
+                } else if now_i < until {
+                    wake = Some(wake.map_or(until, |w: Instant| w.min(until)));
+                }
+            }
+            let track_top = bounds.origin.y + px(6.0);
+            let track_h = bounds.size.height - px(12.0);
+            let thumb_h = (track_h * (rows as f32 / total as f32)).max(px(28.0)).min(track_h);
+            let frac = 1.0 - (p + rows as f32) / total as f32;
+            let thumb_y = track_top + (track_h - thumb_h) * (frac / (1.0 - rows as f32 / total as f32).max(1e-6)).clamp(0.0, 1.0);
+            let hot = self.scrollbar_hover || self.scrollbar_drag.is_some();
+            let w = px(if hot { 8.0 } else { 5.0 });
+            let track = Bounds { origin: point(bounds.right() - px(14.0), track_top), size: size(px(14.0), track_h) };
+            bar_bounds = Some(track);
+            let alpha = self.scrollbar.value(now_i).max(if hot { 1.0 } else { 0.0 });
+            if alpha > 0.0 {
+                let thumb = Bounds { origin: point(bounds.right() - w - px(3.0), thumb_y), size: size(w, thumb_h) };
+                frame.scrollbar = Some((thumb, Hsla { a: if hot { 0.55 } else { 0.38 } * alpha, ..colors.foreground }));
+            }
+        }
+
+        frame.bell = self.bell.value(now_i);
+        needs_frame |= self.scroll.running(now)
+            || self.selection_fade.moving(now_i)
+            || self.bell.moving(now_i)
+            || self.scrollbar.moving(now_i)
+            || self.autoscroll != 0.0;
+        frame.mouse_cursor = if self.hover.is_some() {
+            CursorStyle::PointingHand
+        } else if self.scrollbar_hover
+            || self.scrollbar_drag.is_some()
+            || (mode.intersects(TermMode::MOUSE_MODE) && !window.modifiers().shift)
+        {
+            CursorStyle::Arrow
+        } else {
+            CursorStyle::IBeam
+        };
+
+        self.geometry = Some(Geometry { bounds, origin: frame.origin, cell, cols: draw_cols, rows: draw_rows, display_offset: cur, scrollbar: bar_bounds });
+        if needs_frame {
+            window.request_animation_frame();
+        } else if let Some(at) = wake {
+            self.wake_at_time(at, cx);
+        }
+        frame
+    }
+
     /// Repaints at `at` (the next blink fade, the scrollbar hiding). One timer at a time.
     fn wake_at_time(&mut self, at: Instant, cx: &mut Context<Self>) {
         if self.wake_at.is_some_and(|w| w <= at && w > Instant::now()) {
@@ -1270,6 +1920,7 @@ impl TerminalView {
             MouseButton::Right => {
                 // copy when there is a selection, else paste (as Windows Terminal does)
                 if self.copy(cx) {
+                    self.remote_selection = None;
                     if let Some(engine) = &self.engine {
                         engine.term.lock().selection = None;
                     }
@@ -1280,6 +1931,37 @@ impl TerminalView {
             }
             MouseButton::Middle => self.paste_clipboard(cx),
             MouseButton::Left => {
+                if self.remote_grid.is_some() {
+                    let ty = match e.click_count {
+                        2 => SelectionType::Semantic,
+                        n if n >= 3 => SelectionType::Lines,
+                        _ => SelectionType::Simple,
+                    };
+                    if e.modifiers.shift
+                        && ty == SelectionType::Simple
+                        && let Some((_, end)) = &mut self.remote_selection
+                    {
+                        *end = pt;
+                        self.drag = Some(Drag { anchor: pt, side, ty, started: true });
+                        cx.notify();
+                        return;
+                    }
+                    if ty == SelectionType::Simple {
+                        self.remote_selection = None;
+                        self.drag = Some(Drag { anchor: pt, side, ty, started: false });
+                    } else if ty == SelectionType::Lines {
+                        let cols = self.remote_grid.as_ref().map(|g| g.cols.saturating_sub(1)).unwrap_or(0);
+                        self.remote_selection = Some((GridPoint::new(pt.line, Column(0)), GridPoint::new(pt.line, Column(cols))));
+                        self.drag = Some(Drag { anchor: pt, side, ty, started: true });
+                        self.selection_fade = fade_in(cx);
+                    } else {
+                        self.remote_selection = Some((pt, pt));
+                        self.drag = Some(Drag { anchor: pt, side, ty, started: true });
+                        self.selection_fade = fade_in(cx);
+                    }
+                    cx.notify();
+                    return;
+                }
                 let Some(engine) = &self.engine else { return };
                 let mut term = engine.term.lock();
                 let ty = match e.click_count {
@@ -1352,34 +2034,58 @@ impl TerminalView {
         // selection drag
         if e.pressed_button == Some(MouseButton::Left)
             && let Some(drag) = &mut self.drag
-            && let Some(engine) = &self.engine
         {
-            let mut term = engine.term.lock();
-            if !drag.started {
-                if pt == drag.anchor && side == drag.side {
-                    return;
+            if self.remote_grid.is_some() {
+                if !drag.started {
+                    if pt == drag.anchor && side == drag.side {
+                        return;
+                    }
+                    drag.started = true;
+                    self.selection_fade = fade_in(cx);
                 }
-                term.selection = Some(Selection::new(drag.ty, drag.anchor, drag.side));
-                drag.started = true;
-                self.selection_fade = fade_in(cx);
+                let anchor = drag.anchor;
+                self.remote_selection = Some((anchor, pt));
+                let g = self.geometry.unwrap();
+                let top = g.bounds.top() + px(PAD_Y);
+                let bottom = g.bounds.bottom() - px(PAD_Y);
+                self.autoscroll = if e.position.y < top {
+                    (f32::from(top - e.position.y) / 4.0).clamp(1.0, 40.0)
+                } else if e.position.y > bottom {
+                    -(f32::from(e.position.y - bottom) / 4.0).clamp(1.0, 40.0)
+                } else {
+                    0.0
+                };
+                cx.notify();
+                return;
             }
-            if let Some(sel) = term.selection.as_mut() {
-                sel.update(pt, side);
+            if let Some(engine) = &self.engine {
+                let mut term = engine.term.lock();
+                if !drag.started {
+                    if pt == drag.anchor && side == drag.side {
+                        return;
+                    }
+                    term.selection = Some(Selection::new(drag.ty, drag.anchor, drag.side));
+                    drag.started = true;
+                    self.selection_fade = fade_in(cx);
+                }
+                if let Some(sel) = term.selection.as_mut() {
+                    sel.update(pt, side);
+                }
+                drop(term);
+                // past the top or bottom edge: scroll while held there
+                let g = self.geometry.unwrap();
+                let top = g.bounds.top() + px(PAD_Y);
+                let bottom = g.bounds.bottom() - px(PAD_Y);
+                self.autoscroll = if e.position.y < top {
+                    (f32::from(top - e.position.y) / 4.0).clamp(1.0, 40.0)
+                } else if e.position.y > bottom {
+                    -(f32::from(e.position.y - bottom) / 4.0).clamp(1.0, 40.0)
+                } else {
+                    0.0
+                };
+                cx.notify();
+                return;
             }
-            drop(term);
-            // past the top or bottom edge: scroll while held there
-            let g = self.geometry.unwrap();
-            let top = g.bounds.top() + px(PAD_Y);
-            let bottom = g.bounds.bottom() - px(PAD_Y);
-            self.autoscroll = if e.position.y < top {
-                (f32::from(top - e.position.y) / 4.0).clamp(1.0, 40.0)
-            } else if e.position.y > bottom {
-                -(f32::from(e.position.y - bottom) / 4.0).clamp(1.0, 40.0)
-            } else {
-                0.0
-            };
-            cx.notify();
-            return;
         }
 
         // links under ctrl
@@ -1503,7 +2209,52 @@ impl TerminalView {
 
     fn link_at_mouse(&mut self) -> Option<HoverLink> {
         let pos = self.last_mouse?;
-        let (pt, _, _) = self.grid_point(pos)?;
+        let (pt, _, (col, row)) = self.grid_point(pos)?;
+        if let Some(rg) = &self.remote_grid {
+            let line_cells = rg.lines.get(row)?;
+            if let Some(uri) = line_cells.get(col).and_then(|c| c.hyperlink.as_deref()) {
+                let mut s_col = col;
+                let mut e_col = col;
+                while s_col > 0 && line_cells.get(s_col - 1).and_then(|c| c.hyperlink.as_deref()) == Some(uri) {
+                    s_col -= 1;
+                }
+                while e_col + 1 < line_cells.len() && line_cells.get(e_col + 1).and_then(|c| c.hyperlink.as_deref()) == Some(uri) {
+                    e_col += 1;
+                }
+                return Some(HoverLink {
+                    start: GridPoint::new(pt.line, Column(s_col)),
+                    end: GridPoint::new(pt.line, Column(e_col)),
+                    target: LinkTarget::Url(uri.to_string()),
+                });
+            }
+            let mut chars = Vec::with_capacity(rg.cols);
+            let mut cells = Vec::with_capacity(rg.cols);
+            let blank = tyrus_proto::CompactCell::blank();
+            for c in 0..rg.cols {
+                let cell = line_cells.get(c).unwrap_or(&blank);
+                let flags = Flags::from_bits_truncate(cell.flags);
+                if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                chars.push(if cell.c == '\0' { ' ' } else { cell.c });
+                cells.push(GridPoint::new(pt.line, Column(c)));
+            }
+            let at = cells.iter().position(|c| *c == pt)?;
+            let (candidate, range) = links::find(&chars, at)?;
+            let token: String = chars[range.clone()].iter().collect();
+            let target = match &self.hover_cache {
+                Some((t, result)) if *t == token => result.clone(),
+                _ => {
+                    let result = match candidate {
+                        Candidate::Url(u) => Some(LinkTarget::Url(u)),
+                        Candidate::Path(p) => links::resolve_path(&p, self.cwd.as_deref()).map(LinkTarget::Path),
+                    };
+                    self.hover_cache = Some((token, result.clone()));
+                    result
+                }
+            }?;
+            return Some(HoverLink { start: cells[range.start], end: cells[range.end - 1], target });
+        }
         let engine = self.engine.as_ref()?;
         let term = engine.term.lock();
         let grid = term.grid();
@@ -1617,6 +2368,7 @@ impl TerminalView {
         let handled = match key {
             "c" if ctrl_only && self.has_selection() => {
                 self.copy(cx);
+                self.remote_selection = None;
                 if let Some(engine) = &self.engine {
                     engine.term.lock().selection = None;
                 }
@@ -1681,6 +2433,9 @@ impl TerminalView {
     }
 
     fn win32_input(&self) -> bool {
+        if let Some(rg) = &self.remote_grid {
+            return rg.win32_input;
+        }
         self.engine.as_ref().is_some_and(|e| e.shared.win32_input.load(std::sync::atomic::Ordering::Relaxed))
     }
 
@@ -1737,6 +2492,29 @@ impl TerminalView {
     }
 
     fn find_from_bottom(&mut self, cx: &mut Context<Self>) {
+        if let Some(remote) = &self.remote
+            && let Some(rg) = &self.remote_grid
+        {
+            let query = self.find.as_ref().map(|f| f.query.clone()).unwrap_or_default();
+            if query.is_empty() {
+                self.remote_find_current = None;
+                self.remote_find_visible.clear();
+                return;
+            }
+            self.remote_req_seq += 1;
+            let req_id = self.remote_req_seq;
+            let vtop = -(rg.display_offset as i32);
+            remote.search(
+                req_id,
+                query,
+                (rg.rows as i32).saturating_sub(1),
+                rg.cols.saturating_sub(1) as u16,
+                false,
+                Some(vtop),
+                Some(rg.rows),
+            );
+            return;
+        }
         let Some(engine) = &self.engine else { return };
         let Some(find) = &mut self.find else { return };
         let Some(regex) = &mut find.regex else { return };
@@ -1750,6 +2528,25 @@ impl TerminalView {
     }
 
     fn find_step(&mut self, dir: Direction, cx: &mut Context<Self>) {
+        if let Some(remote) = &self.remote
+            && let Some(rg) = &self.remote_grid
+        {
+            let query = self.find.as_ref().map(|f| f.query.clone()).unwrap_or_default();
+            if query.is_empty() {
+                return;
+            }
+            let forward = dir == Direction::Right;
+            let (from_line, from_col) = match self.remote_find_current {
+                Some(cur) if forward => (cur.end_line, cur.end_col.saturating_add(1)),
+                Some(cur) => (cur.start_line, cur.start_col.saturating_sub(1)),
+                None => ((rg.rows as i32).saturating_sub(1), rg.cols.saturating_sub(1) as u16),
+            };
+            self.remote_req_seq += 1;
+            let req_id = self.remote_req_seq;
+            let vtop = -(rg.display_offset as i32);
+            remote.search(req_id, query, from_line, from_col, forward, Some(vtop), Some(rg.rows));
+            return;
+        }
         let Some(engine) = &self.engine else { return };
         let Some(find) = &mut self.find else { return };
         let Some(regex) = &mut find.regex else { return };
@@ -1778,7 +2575,11 @@ impl TerminalView {
 
     /// Scrolls so the current match is on screen (centred when it was not).
     fn reveal_match(&mut self, cx: &mut Context<Self>) {
-        let Some(line) = self.find.as_ref().and_then(|f| f.current.as_ref()).map(|m| m.start().line.0) else { return };
+        let line = self
+            .remote_find_current
+            .map(|m| m.start_line)
+            .or_else(|| self.find.as_ref().and_then(|f| f.current.as_ref()).map(|m| m.start().line.0));
+        let Some(line) = line else { return };
         let Some(g) = self.geometry else { return };
         let d = self.scroll.target().round() as i32;
         let top = -d;

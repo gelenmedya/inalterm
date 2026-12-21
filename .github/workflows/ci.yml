@@ -42,12 +42,14 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - name: Release build
-        run: cargo build --release --locked -p tyrus --target ${{ matrix.target }}
+        run: cargo build --release --locked -p tyrus -p tyrus-daemon -p tyrus-ctl --target ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
           name: tyrus-${{ matrix.arch }}
           path: |
             target/${{ matrix.target }}/release/tyrus.exe
+            target/${{ matrix.target }}/release/tyrus-daemon.exe
+            target/${{ matrix.target }}/release/tyrus-ctl.exe
             target/${{ matrix.target }}/release/conpty.dll
             target/${{ matrix.target }}/release/OpenConsole.exe
           if-no-files-found: error

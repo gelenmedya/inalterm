@@ -45,6 +45,9 @@ gpui_kit::actions!(
         ZoomIn,
         ZoomOut,
         ZoomReset,
+        RenameTerminal,
+        DetachWindow,
+        QuitSession,
         Quit,
     ]
 );
@@ -103,6 +106,9 @@ pub static SHORTCUTS: &[Shortcut] = &[
     shortcut!("paste", "Paste", TERMINAL, tyrus_term::KEY_CONTEXT, term::Paste, ["super-v", "ctrl-v"]),
     shortcut!("find", "Find in terminal", TERMINAL, tyrus_term::KEY_CONTEXT, term::Find, ["super-f"]),
     shortcut!("clear", "Clear terminal", TERMINAL, tyrus_term::KEY_CONTEXT, term::Clear, ["super-k"]),
+    shortcut!("rename_terminal", "Rename terminal", TERMINAL, CONTEXT, RenameTerminal, []),
+    shortcut!("detach_window", "Detach window (keep running)", APP, CONTEXT, DetachWindow, []),
+    shortcut!("quit_session", "Quit session (close all)", APP, CONTEXT, QuitSession, []),
     shortcut!("font_bigger", "Bigger font", TERMINAL, CONTEXT, ZoomIn, ["super-="]),
     shortcut!("font_smaller", "Smaller font", TERMINAL, CONTEXT, ZoomOut, ["super--"]),
     shortcut!("font_reset", "Reset font size", TERMINAL, CONTEXT, ZoomReset, ["super-r"]),

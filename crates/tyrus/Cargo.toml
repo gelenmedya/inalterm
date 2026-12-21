@@ -19,6 +19,7 @@ hyperglass = ["dep:rf-glass"]
 gpui-kit.workspace = true
 image.workspace = true
 tyrus-ui.workspace = true
+tyrus-proto.workspace = true
 tyrus-term.workspace = true
 tyrus-panes.workspace = true
 tyrus-tree.workspace = true

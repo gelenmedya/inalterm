@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/tyrus-proto",
+    "crates/tyrus-engine",
+    "crates/tyrus-daemon",
+    "crates/tyrus-ctl",
     "crates/tyrus-ui",
     "crates/tyrus-term",
     "crates/tyrus-panes",
@@ -18,6 +22,9 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+tyrus-proto = { path = "crates/tyrus-proto" }
+tyrus-engine = { path = "crates/tyrus-engine" }
+tyrus-daemon = { path = "crates/tyrus-daemon" }
 tyrus-ui = { path = "crates/tyrus-ui" }
 tyrus-term = { path = "crates/tyrus-term" }
 tyrus-panes = { path = "crates/tyrus-panes" }

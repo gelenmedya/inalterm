@@ -17,6 +17,31 @@ pub fn hsla_to_rgb(c: Hsla) -> Rgb {
     Rgb { r: u(c.r), g: u(c.g), b: u(c.b) }
 }
 
+/// Converts a GPUI `TerminalColors` palette to a plain RGB [`tyrus_proto::PaletteRgb`] for `tyrus-engine`/`tyrus-daemon`.
+pub fn to_palette_rgb(t: &TerminalColors) -> tyrus_proto::PaletteRgb {
+    let arr = |c: Hsla| {
+        let r = hsla_to_rgb(c);
+        [r.r, r.g, r.b]
+    };
+    let mut ansi = [[0u8; 3]; 16];
+    for (i, &c) in t.ansi.iter().enumerate() {
+        ansi[i] = arr(c);
+    }
+    let mut dim = [[0u8; 3]; 8];
+    for (i, &c) in t.dim.iter().enumerate() {
+        dim[i] = arr(c);
+    }
+    tyrus_proto::PaletteRgb {
+        foreground: arr(t.foreground),
+        background: arr(t.background),
+        cursor: arr(t.cursor),
+        bright_foreground: arr(t.bright_foreground),
+        dim_foreground: arr(t.dim_foreground),
+        ansi,
+        dim,
+    }
+}
+
 /// Colour 16..256 of the xterm palette: the 6×6×6 cube, then 24 greys.
 pub fn xterm_256(index: u8) -> Rgb {
     debug_assert!(index >= 16);

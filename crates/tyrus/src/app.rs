@@ -6,11 +6,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures::StreamExt as _;
 use gpui_kit::component::TitleBar;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tyrus_panes::{PaneGroup, PaneGroupEvent, PaneItem, SplitDirection};
 use tyrus_preview::{PreviewEvent, PreviewPanel};
+use tyrus_proto::{SplitHint, WorkspaceEvent};
 use tyrus_term::{ShellProfile, SpawnOptions, TerminalEvent, TerminalView};
 use tyrus_tree::{FileTree, FileTreeEvent, IconProvider};
 use tyrus_ui::icons::{IconName, icon, names};
@@ -19,6 +22,7 @@ use tyrus_ui::widgets::{divider_v, icon_button};
 use tyrus_ui::{Settings, Theme, t};
 use tyrus_zed::{ExtensionsPage, IconTheme, ZedStore};
 
+use crate::daemon;
 use crate::files::{self, Kind};
 use crate::glass::{Glass, Poll};
 use crate::items::{PageItem, Saved, TermHost, TerminalItem, parse_key, typed_paths};
@@ -70,6 +74,22 @@ enum Edge {
     Preview,
 }
 
+/// Compact close confirmation shown only when `on_close == "ask"` and terminals/agents are busy.
+struct CloseModal {
+    remember: bool,
+    busy_count: usize,
+    total_count: usize,
+}
+
+/// Compact modal to name or rename a terminal (`backend`, `reviewer`, `tests`, ...).
+struct RenameModal {
+    target: WeakEntity<TerminalView>,
+    terminal_id: Option<u32>,
+    input: Entity<InputState>,
+    error: Option<String>,
+    _sub: Subscription,
+}
+
 pub struct Workspace {
     panes: Entity<PaneGroup>,
     tree: Entity<FileTree>,
@@ -78,6 +98,12 @@ pub struct Workspace {
     preview_open: bool,
     preview_w: Motion,
     terms: Vec<Term>,
+    /// Active daemon session name when `tyrus-daemon` is connected.
+    daemon_session: Option<String>,
+    _daemon_watch: Option<Task<()>>,
+    allow_close: bool,
+    close_modal: Option<CloseModal>,
+    rename_modal: Option<RenameModal>,
     /// The terminal last active (what the title bar, status bar and file tree follow while a page is active).
     current: Option<WeakEntity<TerminalView>>,
     settings_page: WeakEntity<SettingsPage>,
@@ -127,22 +153,94 @@ pub enum Start {
 impl Workspace {
     pub fn new(start: Start, state: State, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let home = home();
+        let is_restore = matches!(start, Start::Restore);
         let (cwd, layout) = match start {
             Start::Folder(cwd) => (cwd.filter(|p| p.is_dir() || tyrus_ui::wsl::is_wsl(p)), None),
             Start::Restore => (None, state.layout.clone()),
         };
 
-        // the panes: the saved layout when there is one, else one terminal
+        // Connect to or auto-start `tyrus-daemon` when enabled in settings
+        let daemon_session = if Settings::get(cx).daemon {
+            let s = daemon::session_name();
+            daemon::ensure_daemon(&s).then_some(s)
+        } else {
+            None
+        };
+        let existing_daemon_terms = daemon_session
+            .as_deref()
+            .filter(|_| is_restore)
+            .map(daemon::list_terminals)
+            .unwrap_or_default();
+
+        // the panes: warm re-attach to surviving daemon session, else saved layout, else one terminal
         let made: Rc<std::cell::RefCell<Vec<Made>>> = Rc::default();
         let panes = {
             let made = made.clone();
             let first_cwd = cwd.clone();
+            let ds = daemon_session.clone();
             cx.new(|cx| {
+                if !existing_daemon_terms.is_empty()
+                    && let Some(session) = ds.as_deref()
+                {
+                    let live_ids: std::collections::HashSet<u32> = existing_daemon_terms.iter().map(|t| t.id).collect();
+                    let attached_ids: Rc<std::cell::RefCell<std::collections::HashSet<u32>>> = Rc::default();
+                    let daemon_layout = daemon::get_layout(session)
+                        .and_then(|t| toml::from_str::<tyrus_panes::SerializedLayout>(&t).ok());
+                    let mut group = daemon_layout.as_ref().and_then(|l| {
+                        PaneGroup::from_layout(
+                            l,
+                            |key, window, cx| {
+                                if let Some(Saved::DaemonTerminal { id }) = parse_key(key)
+                                    && live_ids.contains(&id)
+                                {
+                                    attached_ids.borrow_mut().insert(id);
+                                    return make_saved(key, &made, ds.as_deref(), window, cx);
+                                }
+                                if matches!(parse_key(key), Some(Saved::Settings | Saved::Extensions)) {
+                                    return make_saved(key, &made, ds.as_deref(), window, cx);
+                                }
+                                None
+                            },
+                            window,
+                            cx,
+                        )
+                    });
+                    // Attach any live daemon terminals not yet in the saved layout
+                    for info in &existing_daemon_terms {
+                        if attached_ids.borrow().contains(&info.id) {
+                            continue;
+                        }
+                        let (item, m) = make_terminal(
+                            SpawnOptions {
+                                daemon_session: ds.clone(),
+                                attach_id: Some(info.id),
+                                name: info.name.clone(),
+                                ..Default::default()
+                            },
+                            None,
+                            window,
+                            cx,
+                        );
+                        made.borrow_mut().push(m);
+                        match &mut group {
+                            Some(g) => g.add_tab(item, window, cx),
+                            None => group = Some(PaneGroup::new(item, window, cx)),
+                        }
+                    }
+                    if let Some(g) = group {
+                        return g;
+                    }
+                }
                 let restored = layout.as_ref().and_then(|l| {
-                    PaneGroup::from_layout(l, |key, window, cx| make_saved(key, &made, window, cx), window, cx)
+                    PaneGroup::from_layout(l, |key, window, cx| make_saved(key, &made, ds.as_deref(), window, cx), window, cx)
                 });
                 restored.unwrap_or_else(|| {
-                    let (item, m) = make_terminal(SpawnOptions { cwd: first_cwd, ..Default::default() }, None, window, cx);
+                    let (item, m) = make_terminal(
+                        SpawnOptions { cwd: first_cwd, daemon_session: ds.clone(), ..Default::default() },
+                        None,
+                        window,
+                        cx,
+                    );
                     made.borrow_mut().push(m);
                     PaneGroup::new(item, window, cx)
                 })
@@ -203,15 +301,7 @@ impl Workspace {
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             if let Some(ws) = weak.upgrade() {
-                return ws.update(cx, |ws, cx| {
-                    if !ws.leave_preview(cx) {
-                        return false;
-                    }
-                    ws.save_state(window, cx);
-                    // while the window still has its handle (detaching later works on a destroyed window)
-                    ws.glass.stop();
-                    true
-                });
+                return ws.update(cx, |ws, cx| ws.handle_window_close(window, cx));
             }
             true
         });
@@ -229,6 +319,11 @@ impl Workspace {
             preview_open: false,
             preview_w: Motion::at(springs::LIVELY, 0.),
             terms: Vec::new(),
+            daemon_session,
+            _daemon_watch: None,
+            allow_close: false,
+            close_modal: None,
+            rename_modal: None,
             current: None,
             settings_page: WeakEntity::new_invalid(),
             extensions_page: WeakEntity::new_invalid(),
@@ -251,6 +346,8 @@ impl Workspace {
         for m in made.borrow_mut().drain(..) {
             this.adopt(m, window, cx);
         }
+        this.start_daemon_watch(window, cx);
+        this.save_daemon_layout(cx);
         this.sync_active(window, cx);
         this.sync_icon_theme(cx);
         this.sync_backdrop(window, cx);
@@ -319,7 +416,8 @@ impl Workspace {
     fn new_terminal(&mut self, shell: Option<ShellProfile>, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Box<dyn PaneItem> {
         let has_default_dir = !Settings::get(cx).default_dir.trim().is_empty();
         let cwd = cwd.or_else(|| (!has_default_dir).then(|| self.active_terminal(cx).and_then(|t| t.read(cx).cwd())).flatten());
-        let (item, made) = make_terminal(SpawnOptions { shell, cwd, ..Default::default() }, None, window, cx);
+        let daemon_session = self.daemon_session.clone();
+        let (item, made) = make_terminal(SpawnOptions { shell, cwd, daemon_session, ..Default::default() }, None, window, cx);
         self.adopt(made, window, cx);
         item
     }
@@ -424,14 +522,17 @@ impl Workspace {
             }
             PaneGroupEvent::ActiveItemChanged => {
                 self.sync_active(window, cx);
+                self.save_daemon_layout(cx);
                 cx.notify();
             }
             PaneGroupEvent::NewTabRequested { .. } => self.open_terminal(None, None, window, cx),
             PaneGroupEvent::NewTabMenu { position, .. } => self.open_menu(point(position.x, px(MENU_TOP)), cx),
             PaneGroupEvent::CloseRequested { pane, item } => {
                 let (pane, item) = (*pane, *item);
+                self.close_daemon_item(pane, item, cx);
                 self.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
             }
+            PaneGroupEvent::TabDoubleClicked { .. } => self.open_rename_modal(window, cx),
             PaneGroupEvent::LayoutChanged => self.save_soon(cx),
         }
     }
@@ -677,8 +778,621 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| {
                 this.state.layout = Some(this.panes.read(cx).serialize(cx));
                 this.state.save();
+                this.save_daemon_layout(cx);
             });
         }));
+    }
+
+    fn save_daemon_layout(&self, cx: &App) {
+        let Some(session) = &self.daemon_session else { return };
+        let terms: Vec<(EntityId, Option<u32>)> =
+            self.live_terms().map(|(h, t)| (h.entity_id(), t.read(cx).terminal_id())).collect();
+        let layout = self.panes.read(cx).serialize_with(
+            |item, cx| {
+                let vid = item.view().entity_id();
+                if let Some((_, Some(tid))) = terms.iter().find(|(h, _)| *h == vid) {
+                    return Some(format!("daemon|{tid}"));
+                }
+                item.persist_id(cx)
+            },
+            cx,
+        );
+        let placements = compute_placements(&layout);
+        if let Ok(toml_str) = toml::to_string(&layout) {
+            daemon::set_layout(session, toml_str, placements);
+        }
+    }
+
+    fn close_daemon_item(&self, pane: tyrus_panes::PaneId, item_id: tyrus_panes::ItemId, cx: &App) {
+        let Some(session) = &self.daemon_session else { return };
+        let view_id = self
+            .panes
+            .read(cx)
+            .pane_items(pane)
+            .into_iter()
+            .find(|(id, _)| *id == item_id)
+            .map(|(_, item)| item.view().entity_id());
+        if let Some(vid) = view_id
+            && let Some((_, term)) = self.live_terms().find(|(h, _)| h.entity_id() == vid)
+            && let Some(tid) = term.read(cx).terminal_id()
+        {
+            daemon::close_terminal(session, tid);
+        }
+    }
+
+    fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(session) = &self.daemon_session
+            && let Some(active_view) = self.panes.read(cx).active_item().map(|i| i.view().entity_id())
+            && let Some((_, term)) = self.live_terms().find(|(h, _)| h.entity_id() == active_view)
+            && let Some(tid) = term.read(cx).terminal_id()
+        {
+            daemon::close_terminal(session, tid);
+        }
+        self.panes.update(cx, |p, cx| p.close_active(window, cx));
+    }
+
+    fn close_active_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(session) = &self.daemon_session {
+            let active_pane = self.panes.read(cx).active_pane();
+            let views: Vec<EntityId> = self.panes.read(cx).pane_items(active_pane).into_iter().map(|(_, i)| i.view().entity_id()).collect();
+            for (_, term) in self.live_terms().filter(|(h, _)| views.contains(&h.entity_id())) {
+                if let Some(tid) = term.read(cx).terminal_id() {
+                    daemon::close_terminal(session, tid);
+                }
+            }
+        }
+        self.panes.update(cx, |p, cx| p.close_active_pane(window, cx));
+    }
+
+    // ---- daemon watch, close UX, rename UX -------------------------------------------------------------------------
+
+    fn start_daemon_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.daemon_session.clone() else { return };
+        let Ok(mut rx) = daemon::watch_workspace(&session) else { return };
+        self._daemon_watch = Some(cx.spawn_in(window, async move |this, cx| {
+            while let Some(ev) = rx.next().await {
+                let alive = this.update_in(cx, |this, window, cx| this.on_daemon_event(ev, window, cx));
+                if alive.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn on_daemon_event(&mut self, ev: WorkspaceEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match ev {
+            WorkspaceEvent::Opened { terminal, split, origin_id, focus, from_gui } => {
+                if from_gui {
+                    self.save_daemon_layout(cx);
+                    return;
+                }
+                // Ignore if already attached in this window
+                if self.live_terms().any(|(_, t)| t.read(cx).terminal_id() == Some(terminal.id)) {
+                    return;
+                }
+                let Some(session) = self.daemon_session.clone() else { return };
+                let (item, made) = make_terminal(
+                    SpawnOptions {
+                        daemon_session: Some(session),
+                        attach_id: Some(terminal.id),
+                        name: terminal.name.clone(),
+                        ..Default::default()
+                    },
+                    None,
+                    window,
+                    cx,
+                );
+                let host_id = match &made {
+                    Made::Term(h, _) => Some(h.entity_id()),
+                    _ => None,
+                };
+                self.adopt(made, window, cx);
+                // If an origin terminal was specified, activate its pane before splitting
+                let origin_host = origin_id.and_then(|oid| {
+                    self.live_terms()
+                        .find(|(_, t)| t.read(cx).terminal_id() == Some(oid))
+                        .map(|(h, _)| h.entity_id())
+                });
+                if let Some(ohid) = origin_host {
+                    self.activate_view(ohid, window, cx);
+                }
+                match split {
+                    Some(SplitHint::Right) => self.panes.update(cx, |p, cx| p.split(SplitDirection::Right, item, window, cx)),
+                    Some(SplitHint::Down) => self.panes.update(cx, |p, cx| p.split(SplitDirection::Down, item, window, cx)),
+                    Some(SplitHint::Left) => self.panes.update(cx, |p, cx| p.split(SplitDirection::Left, item, window, cx)),
+                    Some(SplitHint::Up) => self.panes.update(cx, |p, cx| p.split(SplitDirection::Up, item, window, cx)),
+                    Some(SplitHint::Tab) | None => self.panes.update(cx, |p, cx| p.add_tab(item, window, cx)),
+                }
+                if focus
+                    && let Some(hid) = host_id
+                {
+                    self.activate_view(hid, window, cx);
+                }
+                self.save_daemon_layout(cx);
+                cx.notify();
+            }
+            WorkspaceEvent::Closed { id, .. } => {
+                let target_host = self.live_terms().find(|(_, t)| t.read(cx).terminal_id() == Some(id)).map(|(h, _)| h.entity_id());
+                if let Some(hid) = target_host {
+                    let found = {
+                        let panes = self.panes.read(cx);
+                        panes.panes().into_iter().find_map(|pane| {
+                            panes
+                                .pane_items(pane)
+                                .into_iter()
+                                .find(|(_, item)| item.view().entity_id() == hid)
+                                .map(|(item_id, _)| (pane, item_id))
+                        })
+                    };
+                    if let Some((pane, item_id)) = found {
+                        self.panes.update(cx, |p, cx| p.close_item(pane, item_id, true, window, cx));
+                    }
+                }
+            }
+            WorkspaceEvent::Renamed { id, name } => {
+                if let Some((_, term)) = self.live_terms().find(|(_, t)| t.read(cx).terminal_id() == Some(id)) {
+                    term.update(cx, |t, cx| t.set_custom_name(name, cx));
+                    cx.notify();
+                }
+            }
+            WorkspaceEvent::Focused { id } => {
+                let target_host = self
+                    .live_terms()
+                    .find(|(_, t)| t.read(cx).terminal_id() == Some(id))
+                    .map(|(h, _)| h.entity_id());
+                if let Some(hid) = target_host {
+                    self.activate_view(hid, window, cx);
+                    cx.notify();
+                }
+            }
+            WorkspaceEvent::DetachRequested => self.detach_window(window, cx),
+            WorkspaceEvent::ShutdownRequested => {
+                self.allow_close = true;
+                self.glass.stop();
+                window.remove_window();
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_window_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.allow_close {
+            return true;
+        }
+        if !self.leave_preview(cx) {
+            return false;
+        }
+        // Other windows open, or daemon disabled -> normal close
+        if cx.windows().len() > 1 || self.daemon_session.is_none() {
+            self.save_state(window, cx);
+            self.glass.stop();
+            return true;
+        }
+        let remote_count = self.live_terms().filter(|(_, t)| t.read(cx).is_remote()).count();
+        let busy_count = self.live_terms().filter(|(_, t)| {
+            let tr = t.read(cx);
+            tr.is_remote() && tr.is_busy()
+        }).count();
+
+        if remote_count == 0 {
+            self.save_state(window, cx);
+            self.glass.stop();
+            return true;
+        }
+        // Golden UX rule: if all shells are idle, close silently and shut down daemon (0 MB left behind)
+        if busy_count == 0 {
+            self.save_state(window, cx);
+            if let Some(session) = &self.daemon_session {
+                daemon::shutdown_daemon(session);
+            }
+            self.glass.stop();
+            return true;
+        }
+
+        match Settings::get(cx).on_close.as_str() {
+            "detach" => {
+                self.save_daemon_layout(cx);
+                self.save_state(window, cx);
+                self.glass.stop();
+                true
+            }
+            "quit" => {
+                self.save_state(window, cx);
+                if let Some(session) = &self.daemon_session {
+                    daemon::shutdown_daemon(session);
+                }
+                self.glass.stop();
+                true
+            }
+            _ => {
+                self.close_modal = Some(CloseModal { remember: false, busy_count, total_count: remote_count });
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    fn detach_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.leave_preview(cx) {
+            return;
+        }
+        self.save_daemon_layout(cx);
+        self.save_state(window, cx);
+        self.close_modal = None;
+        self.allow_close = true;
+        self.glass.stop();
+        window.remove_window();
+    }
+
+    fn quit_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.leave_preview(cx) {
+            return;
+        }
+        self.save_state(window, cx);
+        if let Some(session) = &self.daemon_session {
+            daemon::shutdown_daemon(session);
+        }
+        self.close_modal = None;
+        self.allow_close = true;
+        self.glass.stop();
+        window.remove_window();
+    }
+
+    fn open_rename_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(term) = self.active_terminal(cx) else { return };
+        let current = term.read(cx).custom_name().unwrap_or("").to_string();
+        let tid = term.read(cx).terminal_id();
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("backend, reviewer, tests…"));
+        input.update(cx, |i, cx| {
+            i.set_value(current, window, cx);
+            i.focus(window, cx);
+        });
+        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| match ev {
+            InputEvent::PressEnter { .. } => this.submit_rename(window, cx),
+            InputEvent::Change => {
+                if let Some(m) = &mut this.rename_modal {
+                    m.error = None;
+                }
+            }
+            _ => {}
+        });
+        self.rename_modal = Some(RenameModal {
+            target: term.downgrade(),
+            terminal_id: tid,
+            input,
+            error: None,
+            _sub: sub,
+        });
+        cx.notify();
+    }
+
+    fn submit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(modal) = &self.rename_modal else { return };
+        let raw = modal.input.read(cx).value().trim().to_string();
+        let new_name = if raw.is_empty() {
+            None
+        } else {
+            match tyrus_proto::valid_name(&raw) {
+                Ok(valid) => Some(valid),
+                Err(msg) => {
+                    if let Some(m) = &mut self.rename_modal {
+                        m.error = Some(msg);
+                    }
+                    cx.notify();
+                    return;
+                }
+            }
+        };
+
+        if let Some(tid) = modal.terminal_id
+            && let Some(session) = &self.daemon_session
+            && let Err(err) = daemon::rename_terminal(session, tid, new_name.clone())
+        {
+            if let Some(m) = &mut self.rename_modal {
+                m.error = Some(err);
+            }
+            cx.notify();
+            return;
+        }
+        if let Some(term) = modal.target.upgrade() {
+            term.update(cx, |t, cx| t.set_custom_name(new_name, cx));
+        }
+        self.rename_modal = None;
+        self.focus_terminal(window, cx);
+        cx.notify();
+    }
+
+    fn render_close_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let modal = self.close_modal.as_ref()?;
+        let p = *Theme::get(cx).palette();
+        let remember = modal.remember;
+        let summary = format!("{} / {} active", modal.busy_count, modal.total_count);
+        let shadow = BoxShadow {
+            color: Hsla { a: 0.4, ..gpui_kit::black() },
+            offset: point(px(0.), px(16.)),
+            blur_radius: px(40.),
+            spread_radius: px(-8.),
+            inset: false,
+        };
+        let card = div()
+            .id("close-modal-card")
+            .w(px(420.))
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .rounded(px(12.))
+            .bg(p.card_bg)
+            .border_1()
+            .border_color(p.border)
+            .shadow(vec![shadow])
+            .text_color(p.text)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(t!("Terminals are still running")))
+                    .child(
+                        div()
+                            .px(px(8.))
+                            .py(px(2.))
+                            .rounded_full()
+                            .bg(Hsla { a: 0.16, ..p.accent })
+                            .text_xs()
+                            .text_color(p.accent)
+                            .child(summary),
+                    ),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(p.text_secondary)
+                    .child(t!("Keep them running in the background so you can reattach next time, or close everything now?")),
+            )
+            .child(
+                div()
+                    .id("close-remember")
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(p.text_secondary)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(m) = &mut this.close_modal {
+                            m.remember = !m.remember;
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .size(px(15.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(if remember { p.accent } else { p.border })
+                            .when(remember, |d| d.bg(p.accent))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(remember, |d| d.child(icon(IconName::Check, px(11.), p.window_bg))),
+                    )
+                    .child(t!("Remember my choice (change anytime in Settings › Terminal)")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.))
+                    .pt(px(4.))
+                    .child(
+                        div()
+                            .id("close-cancel")
+                            .px(px(12.))
+                            .py(px(7.))
+                            .rounded(px(7.))
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(p.text_secondary)
+                            .hover(|s| s.bg(p.hover).text_color(p.text))
+                            .child(t!("Cancel"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_modal = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("close-quit")
+                            .px(px(12.))
+                            .py(px(7.))
+                            .rounded(px(7.))
+                            .border_1()
+                            .border_color(p.border)
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(p.danger)
+                            .hover(|s| s.bg(Hsla { a: 0.14, ..p.danger }))
+                            .child(t!("Close all"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if remember {
+                                    Settings::update(cx, |s| s.on_close = "quit".into());
+                                }
+                                this.quit_session(window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("close-detach")
+                            .px(px(14.))
+                            .py(px(7.))
+                            .rounded(px(7.))
+                            .bg(p.accent)
+                            .cursor_pointer()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.window_bg)
+                            .hover(|s| s.opacity(0.9))
+                            .child(t!("Keep running"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if remember {
+                                    Settings::update(cx, |s| s.on_close = "detach".into());
+                                }
+                                this.detach_window(window, cx);
+                            })),
+                    ),
+            );
+        Some(
+            div()
+                .id("close-modal-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(Hsla { a: 0.45, ..gpui_kit::black() })
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.close_modal = None;
+                        cx.notify();
+                    }),
+                )
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
+    fn render_rename_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let modal = self.rename_modal.as_ref()?;
+        let p = *Theme::get(cx).palette();
+        let shadow = BoxShadow {
+            color: Hsla { a: 0.4, ..gpui_kit::black() },
+            offset: point(px(0.), px(16.)),
+            blur_radius: px(40.),
+            spread_radius: px(-8.),
+            inset: false,
+        };
+        let badge = modal.terminal_id.map(|id| format!("#{id}"));
+        let err = modal.error.clone();
+        let card = div()
+            .id("rename-modal-card")
+            .w(px(380.))
+            .p(px(18.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .rounded(px(12.))
+            .bg(p.card_bg)
+            .border_1()
+            .border_color(p.border)
+            .shadow(vec![shadow])
+            .text_color(p.text)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                if e.keystroke.key == "escape" {
+                    this.rename_modal = None;
+                    this.focus_terminal(window, cx);
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t!("Rename terminal")))
+                    .when_some(badge, |d, b| {
+                        d.child(
+                            div()
+                                .px(px(6.))
+                                .py(px(1.))
+                                .rounded(px(5.))
+                                .bg(Hsla { a: 0.16, ..p.accent })
+                                .text_xs()
+                                .text_color(p.accent)
+                                .child(b),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_secondary)
+                    .child(t!("Name this terminal (e.g. backend, reviewer, tests)")),
+            )
+            .child(Input::new(&modal.input))
+            .when_some(err, |d, msg| d.child(div().text_xs().text_color(p.danger).child(msg)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pt(px(2.))
+                    .child(div().text_xs().text_color(p.text_tertiary).child(t!("Leave empty to show its number")))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .id("rename-cancel")
+                                    .px(px(10.))
+                                    .py(px(5.))
+                                    .rounded(px(6.))
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(p.text_secondary)
+                                    .hover(|s| s.bg(p.hover).text_color(p.text))
+                                    .child(t!("Cancel"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.rename_modal = None;
+                                        this.focus_terminal(window, cx);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("rename-save")
+                                    .px(px(12.))
+                                    .py(px(5.))
+                                    .rounded(px(6.))
+                                    .bg(p.accent)
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.window_bg)
+                                    .hover(|s| s.opacity(0.9))
+                                    .child(t!("Save"))
+                                    .on_click(cx.listener(|this, _, window, cx| this.submit_rename(window, cx))),
+                            ),
+                    ),
+            );
+        Some(
+            div()
+                .id("rename-modal-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(Hsla { a: 0.4, ..gpui_kit::black() })
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.rename_modal = None;
+                        this.focus_terminal(window, cx);
+                        cx.notify();
+                    }),
+                )
+                .child(card)
+                .into_any_element(),
+        )
     }
 
     fn save_state(&mut self, window: &Window, cx: &App) {
@@ -1321,13 +2035,30 @@ fn make_extensions(window: &mut Window, cx: &mut App) -> (Box<dyn PaneItem>, Mad
 }
 
 /// An item from a saved layout. A terminal whose folder is gone starts in the home folder.
-fn make_saved(key: &str, made: &Rc<std::cell::RefCell<Vec<Made>>>, window: &mut Window, cx: &mut App) -> Option<Box<dyn PaneItem>> {
+fn make_saved(
+    key: &str,
+    made: &Rc<std::cell::RefCell<Vec<Made>>>,
+    daemon_session: Option<&str>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Box<dyn PaneItem>> {
     let (item, m) = match parse_key(key)? {
         Saved::Terminal { shell, cwd } => {
             let shell = (!shell.is_empty()).then(|| tyrus_term::pick_shell(&shell)).flatten();
             // (the terminal checks the folder itself)
-            make_terminal(SpawnOptions { shell, cwd, ..Default::default() }, None, window, cx)
+            make_terminal(
+                SpawnOptions { shell, cwd, daemon_session: daemon_session.map(String::from), ..Default::default() },
+                None,
+                window,
+                cx,
+            )
         }
+        Saved::DaemonTerminal { id } => make_terminal(
+            SpawnOptions { daemon_session: daemon_session.map(String::from), attach_id: Some(id), ..Default::default() },
+            None,
+            window,
+            cx,
+        ),
         Saved::Settings => make_settings(window, cx),
         Saved::Extensions => make_extensions(window, cx),
     };
@@ -1388,6 +2119,9 @@ fn command_rows(cx: &App) -> Vec<Row> {
         Row::new(t!("Scroll to top"), IconName::ArrowUpToLine, a(Box::new(term::ScrollToTop))),
         Row::new(t!("Scroll to bottom"), IconName::ArrowDownToLine, a(Box::new(term::ScrollToBottom))),
         Row::new(t!("Restart shell"), IconName::RotateCcw, a(Box::new(term::Restart))).keywords("restart respawn"),
+        Row::new(t!("Rename terminal"), IconName::SquarePen, a(Box::new(keys::RenameTerminal))).keys(key("rename_terminal")).keywords("rename name agent label"),
+        Row::new(t!("Detach window (keep running)"), IconName::AppWindow, a(Box::new(keys::DetachWindow))).keys(key("detach_window")).keywords("detach background daemon persist"),
+        Row::new(t!("Quit session (close all)"), IconName::Power, a(Box::new(keys::QuitSession))).keys(key("quit_session")).keywords("quit shutdown kill daemon session"),
         Row::new(t!("Quit"), IconName::Power, a(Box::new(keys::Quit))).keywords("exit close app"),
     ]);
     rows
@@ -1498,9 +2232,12 @@ impl Render for Workspace {
                     cx.quit();
                 }
             }))
+            .on_action(cx.listener(|this, _: &keys::RenameTerminal, window, cx| this.open_rename_modal(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::DetachWindow, window, cx| this.detach_window(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::QuitSession, window, cx| this.quit_session(window, cx)))
             .on_action(cx.listener(|this, _: &keys::NewTab, window, cx| this.open_terminal(None, None, window, cx)))
-            .on_action(cx.listener(|this, _: &keys::ClosePane, window, cx| this.panes.update(cx, |p, cx| p.close_active(window, cx))))
-            .on_action(cx.listener(|this, _: &keys::CloseSplit, window, cx| this.panes.update(cx, |p, cx| p.close_active_pane(window, cx))))
+            .on_action(cx.listener(|this, _: &keys::ClosePane, window, cx| this.close_active_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::CloseSplit, window, cx| this.close_active_split(window, cx)))
             .on_action(cx.listener(|this, _: &keys::SplitRight, window, cx| this.split(SplitDirection::Right, window, cx)))
             .on_action(cx.listener(|this, _: &keys::SplitDown, window, cx| this.split(SplitDirection::Down, window, cx)))
             .on_action(cx.listener(|this, _: &keys::SplitLeft, window, cx| this.split(SplitDirection::Left, window, cx)))
@@ -1659,6 +2396,8 @@ impl Render for Workspace {
             .child(status_bar)
             .when_some(menu, |d, m| d.child(m))
             .when_some(self.palette.clone(), |d, palette| d.child(palette))
+            .when_some(self.render_rename_modal(cx), |d, m| d.child(m))
+            .when_some(self.render_close_modal(cx), |d, m| d.child(m))
     }
 }
 
@@ -1712,9 +2451,70 @@ pub fn hwnd_of(window: &Window) -> isize {
     }
 }
 
+/// Derives human-readable spatial placement (`pane`, `visible`, `focused`) for every daemon terminal
+/// in a serialized split layout so agents calling `list_terminals` know which terminal is open beside them.
+fn compute_placements(layout: &tyrus_panes::SerializedLayout) -> Vec<tyrus_proto::TerminalPlacement> {
+    fn walk(
+        node: &tyrus_panes::SerializedNode,
+        path: &mut Vec<String>,
+        pane_ix: &mut usize,
+        active_pane: usize,
+        out: &mut Vec<tyrus_proto::TerminalPlacement>,
+    ) {
+        match node {
+            tyrus_panes::SerializedNode::Pane { active, items } => {
+                let is_active_pane = *pane_ix == active_pane;
+                *pane_ix += 1;
+                let pane_label = if path.is_empty() { "main".to_string() } else { path.join("-") };
+                for (tab_ix, item) in items.iter().enumerate() {
+                    if let Some(rest) = item.strip_prefix("daemon|")
+                        && let Ok(id) = rest.parse::<u32>()
+                    {
+                        let visible = tab_ix == *active;
+                        out.push(tyrus_proto::TerminalPlacement {
+                            id,
+                            pane: pane_label.clone(),
+                            visible,
+                            focused: is_active_pane && visible,
+                        });
+                    }
+                }
+            }
+            tyrus_panes::SerializedNode::Split { axis, children, .. } => {
+                let len = children.len();
+                for (i, child) in children.iter().enumerate() {
+                    let seg = match (axis, len, i) {
+                        (tyrus_panes::Axis::Horizontal, 2, 0) => "left".to_string(),
+                        (tyrus_panes::Axis::Horizontal, 2, 1) => "right".to_string(),
+                        (tyrus_panes::Axis::Horizontal, 3, 0) => "left".to_string(),
+                        (tyrus_panes::Axis::Horizontal, 3, 1) => "center".to_string(),
+                        (tyrus_panes::Axis::Horizontal, 3, 2) => "right".to_string(),
+                        (tyrus_panes::Axis::Horizontal, _, idx) => format!("col-{}", idx + 1),
+                        (tyrus_panes::Axis::Vertical, 2, 0) => "top".to_string(),
+                        (tyrus_panes::Axis::Vertical, 2, 1) => "bottom".to_string(),
+                        (tyrus_panes::Axis::Vertical, 3, 0) => "top".to_string(),
+                        (tyrus_panes::Axis::Vertical, 3, 1) => "middle".to_string(),
+                        (tyrus_panes::Axis::Vertical, 3, 2) => "bottom".to_string(),
+                        (tyrus_panes::Axis::Vertical, _, idx) => format!("row-{}", idx + 1),
+                    };
+                    path.push(seg);
+                    walk(child, path, pane_ix, active_pane, out);
+                    path.pop();
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut path = Vec::new();
+    let mut pane_ix = 0;
+    walk(&layout.root, &mut path, &mut pane_ix, layout.active, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CAPTION_BUTTONS_W, TITLE_LEFT_PAD, state, title_room};
+    use super::{CAPTION_BUTTONS_W, TITLE_LEFT_PAD, compute_placements, state, title_room};
 
     #[test]
     fn title_drops_the_wordmark_first() {
@@ -1729,5 +2529,31 @@ mod tests {
         // two of the narrowest tabs with "+" and its arrow
         let room = title_room(state::MIN_WIDTH - TITLE_LEFT_PAD - CAPTION_BUTTONS_W);
         assert!(room.tabs >= 176., "{}", room.tabs);
+    }
+
+    #[test]
+    fn placements_label_splits_visibility_and_focus() {
+        let layout = tyrus_panes::SerializedLayout {
+            active: 0,
+            root: tyrus_panes::SerializedNode::Split {
+                axis: tyrus_panes::Axis::Horizontal,
+                weights: vec![0.5, 0.5],
+                children: vec![
+                    tyrus_panes::SerializedNode::Pane {
+                        active: 0,
+                        items: vec!["daemon|1".into(), "daemon|3".into()],
+                    },
+                    tyrus_panes::SerializedNode::Pane {
+                        active: 0,
+                        items: vec!["daemon|2".into()],
+                    },
+                ],
+            },
+        };
+        let p = compute_placements(&layout);
+        assert_eq!(p.len(), 3);
+        assert_eq!((p[0].id, p[0].pane.as_str(), p[0].visible, p[0].focused), (1, "left", true, true));
+        assert_eq!((p[1].id, p[1].pane.as_str(), p[1].visible, p[1].focused), (3, "left", false, false));
+        assert_eq!((p[2].id, p[2].pane.as_str(), p[2].visible, p[2].focused), (2, "right", true, false));
     }
 }

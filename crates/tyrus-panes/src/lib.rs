@@ -228,6 +228,8 @@ pub enum PaneGroupEvent {
     /// An item whose `can_close` said no was asked to close. The app asks the user, then calls
     /// `close_item(pane, item, true, ..)`.
     CloseRequested { pane: PaneId, item: ItemId },
+    /// A tab was double-clicked (e.g. to rename a terminal).
+    TabDoubleClicked { pane: PaneId, item: ItemId },
     /// Splits, sizes or tab order changed (save the layout if you keep it).
     LayoutChanged,
 }
@@ -521,12 +523,17 @@ impl PaneGroup {
 
     /// The layout as it can be saved; items give their ids through `PaneItem::persist_id`.
     pub fn serialize(&self, cx: &App) -> SerializedLayout {
+        self.serialize_with(|item, cx| item.persist_id(cx), cx)
+    }
+
+    /// Serializes the layout using a custom key function per item (e.g. daemon terminal IDs for warm re-attach).
+    pub fn serialize_with(&self, key_of: impl Fn(&dyn PaneItem, &App) -> Option<String>, cx: &App) -> SerializedLayout {
         let root = serial::save(&self.tree, &mut |id| {
             let mut items = Vec::new();
             let mut active = 0;
             if let Some(p) = self.pane(id) {
                 for t in p.tabs.iter().filter(|t| t.live()) {
-                    if let Some(key) = t.item.as_ref().and_then(|i| i.persist_id(cx)) {
+                    if let Some(key) = t.item.as_deref().and_then(|i| key_of(i, cx)) {
                         if Some(t.id) == p.active {
                             active = items.len();
                         }
@@ -1446,7 +1453,12 @@ impl PaneGroup {
                     )
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| this.select_tab(id, item, window, cx)),
+                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                            this.select_tab(id, item, window, cx);
+                            if e.click_count == 2 {
+                                cx.emit(PaneGroupEvent::TabDoubleClicked { pane: id, item });
+                            }
+                        }),
                     )
                     .on_mouse_down(
                         MouseButton::Middle,

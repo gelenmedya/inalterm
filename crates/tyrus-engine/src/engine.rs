@@ -38,8 +38,8 @@ pub enum EngineEvent {
 pub struct Shared {
     /// ConPTY asked for win32-input-mode (`CSI ? 9001 h`).
     pub win32_input: AtomicBool,
-    /// The theme's terminal colours, for answering colour queries (OSC 4/10/11/12) off the UI thread.
-    pub theme: Mutex<Option<tyrus_ui::TerminalColors>>,
+    /// The theme's terminal colours (plain RGB), for answering colour queries (OSC 4/10/11/12) off the UI thread.
+    pub theme: Mutex<Option<tyrus_proto::PaletteRgb>>,
     /// A cell's size in pixels, for size queries.
     pub cell_px: Mutex<(u16, u16)>,
     /// Replies to queries the parser met, in order, written after the chunk is parsed.
@@ -107,6 +107,8 @@ pub struct Launch {
     pub cwd: Option<PathBuf>,
     /// Set on top of the base environment, in order (later wins).
     pub env: Vec<(String, String)>,
+    /// Directories to prepend to the child's `PATH` (e.g. where `tyrus-ctl` lives) without clobbering the user's `PATH`.
+    pub prepend_path: Vec<PathBuf>,
     pub scrollback: usize,
     pub cursor: CursorStyle,
 }
@@ -124,7 +126,7 @@ impl Engine {
         launch: &Launch,
         size: GridSize,
         cell_px: (u16, u16),
-        theme: Option<tyrus_ui::TerminalColors>,
+        theme: Option<tyrus_proto::PaletteRgb>,
     ) -> io::Result<(Engine, UnboundedReceiver<EngineEvent>)> {
         let (tx, rx) = unbounded();
         let shared = Arc::new(Shared { theme: Mutex::new(theme), cell_px: Mutex::new(cell_px), ..Default::default() });
@@ -216,7 +218,8 @@ mod win {
             tx: UnboundedSender<EngineEvent>,
             shared: Arc<Shared>,
         ) -> io::Result<Io> {
-            let vars = crate::env::child_env(crate::env::user_environment(), std::env::vars_os(), &launch.env);
+            let mut vars = crate::env::child_env(crate::env::user_environment(), std::env::vars_os(), &launch.env);
+            crate::env::prepend_path(&mut vars, &launch.prepend_path);
             let block = crate::env::to_block(&vars);
             let cmdline = conpty::command_line(&launch.program, &launch.args);
             let cols = size.cols.min(i16::MAX as usize) as u16;
@@ -307,7 +310,7 @@ mod win {
                 Event::PtyWrite(t) => t,
                 Event::ColorRequest(index, format) => {
                     let Some(theme) = theme else { continue };
-                    format(crate::colors::hsla_to_rgb(crate::colors::palette_color(index, term.colors(), &theme)))
+                    format(crate::palette::palette_rgb(index, term.colors(), &theme))
                 }
                 Event::TextAreaSizeRequest(format) => {
                     let size = GridSize { cols: term.columns(), rows: term.screen_lines() };
@@ -477,8 +480,24 @@ mod unix {
             tx: UnboundedSender<EngineEvent>,
             _shared: Arc<super::Shared>,
         ) -> io::Result<Io> {
-            let env: HashMap<String, String> =
-                launch.env.iter().cloned().filter(|(k, _)| !k.to_ascii_uppercase().starts_with("TYRUS_")).collect();
+            let mut env: HashMap<String, String> = launch
+                .env
+                .iter()
+                .filter(|(k, _)| {
+                    let u = k.to_ascii_uppercase();
+                    !u.starts_with("TYRUS_") || crate::env::is_allowed_tyrus_var(&u)
+                })
+                .cloned()
+                .collect();
+            if !launch.prepend_path.is_empty() {
+                let mut path_vars = std::env::var_os("PATH")
+                    .map(|p| vec![(std::ffi::OsString::from("PATH"), p)])
+                    .unwrap_or_default();
+                crate::env::prepend_path(&mut path_vars, &launch.prepend_path);
+                if let Some((_, val)) = path_vars.into_iter().next() {
+                    env.insert("PATH".into(), val.to_string_lossy().into_owned());
+                }
+            }
             let options = tty::Options {
                 shell: Some(tty::Shell::new(launch.program.clone(), launch.args.clone())),
                 working_directory: launch.cwd.clone(),
@@ -486,9 +505,18 @@ mod unix {
                 env,
             };
             let pty = tty::new(&options, window_size(size, cell_px), 0)?;
-            let pty = TeePty { inner: TeeReader { pty, scanner: OscScanner::new(), tx } };
+            let reply_slot: Arc<std::sync::OnceLock<EventLoopSender>> = Arc::new(std::sync::OnceLock::new());
+            let pty = TeePty {
+                inner: TeeReader {
+                    pty,
+                    scanner: OscScanner::new(),
+                    tx,
+                    reply_tx: reply_slot.clone(),
+                },
+            };
             let event_loop = EventLoop::new(term, listener, pty, true, false)?;
             let sender = event_loop.channel();
+            let _ = reply_slot.set(sender.clone());
             event_loop.spawn();
             Ok(Io { sender })
         }
@@ -516,16 +544,38 @@ mod unix {
         pty: tty::Pty,
         scanner: OscScanner,
         tx: UnboundedSender<EngineEvent>,
+        reply_tx: Arc<std::sync::OnceLock<EventLoopSender>>,
     }
 
     impl Read for TeeReader {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
             let n = self.pty.reader().read(buf)?;
             let tx = &self.tx;
-            self.scanner.feed(&buf[..n], |found| {
-                if let crate::osc::Found::Cwd(path) = found {
+            let reply_tx = &self.reply_tx;
+            self.scanner.feed(&buf[..n], |found| match found {
+                crate::osc::Found::Cwd(path) => {
                     let _ = tx.unbounded_send(EngineEvent::Cwd(path));
                 }
+                crate::osc::Found::Notify { title, body } => {
+                    let _ = tx.unbounded_send(EngineEvent::Notify { title, body });
+                }
+                crate::osc::Found::Status(r) => {
+                    let _ = tx.unbounded_send(EngineEvent::Status(r));
+                }
+                crate::osc::Found::Prompt => {
+                    let _ = tx.unbounded_send(EngineEvent::Prompt);
+                }
+                crate::osc::Found::XtVersion => {
+                    if let Some(s) = reply_tx.get() {
+                        let _ = s.send(Msg::Input(Cow::Owned(super::xtversion().into_bytes())));
+                    }
+                }
+                crate::osc::Found::StatusQuery => {
+                    if let Some(s) = reply_tx.get() {
+                        let _ = s.send(Msg::Input(Cow::Borrowed(crate::status::QUERY_REPLY.as_bytes())));
+                    }
+                }
+                crate::osc::Found::Win32Input(_) => {}
             });
             Ok(n)
         }
@@ -593,6 +643,7 @@ mod tests {
             args: vec![],
             cwd: Some(std::env::temp_dir()),
             env,
+            prepend_path: vec![],
             scrollback: 100,
             cursor: Default::default(),
         }
@@ -621,8 +672,8 @@ mod tests {
         assert!(cwd.is_absolute());
     }
 
-    fn test_theme() -> tyrus_ui::TerminalColors {
-        tyrus_ui::TerminalColors::for_palette(&tyrus_ui::look::Palette::dark(None))
+    fn test_theme() -> tyrus_proto::PaletteRgb {
+        tyrus_proto::PaletteRgb::default()
     }
 
     fn unescape(s: &str) -> Vec<u8> {
@@ -704,9 +755,8 @@ mod tests {
         let (in_tx, in_rx) = std::sync::mpsc::channel();
         super::win::send_replies(&term, &shared, &in_tx);
         let got: Vec<String> = in_rx.try_iter().map(|b| String::from_utf8(b.into_owned()).unwrap()).collect();
-        let hex = |c: gpui_kit::Hsla| {
-            let c = crate::colors::hsla_to_rgb(c);
-            format!("rgb:{0:02x}{0:02x}/{1:02x}{1:02x}/{2:02x}{2:02x}", c.r, c.g, c.b)
+        let hex = |c: [u8; 3]| {
+            format!("rgb:{0:02x}{0:02x}/{1:02x}{1:02x}/{2:02x}{2:02x}", c[0], c[1], c[2])
         };
         assert_eq!(got[0], format!("\x1b]11;{}\x1b\\", hex(theme.background)), "background, terminator kept");
         assert_eq!(got[1], format!("\x1b]10;{}\x07", hex(theme.foreground)));
