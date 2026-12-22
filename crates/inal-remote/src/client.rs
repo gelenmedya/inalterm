@@ -292,4 +292,24 @@ impl ClientTerminal {
     pub fn resize(&self, cols: u16, rows: u16) {
         let _ = self.tx.send(TermMsg::Resize { cols, rows });
     }
+
+    /// The writing half, for a task other than the one waiting in `next` (a pending `next` cannot be cancelled
+    /// without losing part of a frame). The stream ends once this and every clone of it are dropped.
+    pub fn sender(&self) -> TermSender {
+        TermSender(self.tx.clone())
+    }
+}
+
+/// Input and resizes for a viewed terminal, from any thread.
+#[derive(Clone)]
+pub struct TermSender(mpsc::UnboundedSender<TermMsg>);
+
+impl TermSender {
+    pub fn input(&self, bytes: Vec<u8>) {
+        let _ = self.0.send(TermMsg::Input(bytes));
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) {
+        let _ = self.0.send(TermMsg::Resize { cols, rows });
+    }
 }

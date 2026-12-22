@@ -8,6 +8,7 @@ members = [
     "crates/inal-tree",
     "crates/inal-zed",
     "crates/inal-remote",
+    "crates/inal-mobile",
     "crates/inalterm",
 ]
 default-members = ["crates/inalterm"]
