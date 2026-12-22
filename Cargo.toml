@@ -6,6 +6,7 @@ members = [
     "crates/inal-panes",
     "crates/inal-tree",
     "crates/inal-zed",
+    "crates/inal-remote",
     "crates/inalterm",
 ]
 default-members = ["crates/inalterm"]
@@ -43,6 +44,19 @@ serde_json_lenient = "0.2"
 ureq = "3"
 flate2 = "1"
 tar = "0.4"
+# remote terminals: iroh (QUIC by public key, relay fallback), tokio for it, postcard for the wire, the rest for pairing and the PIN
+iroh = { version = "1", default-features = false, features = ["tls-ring"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "sync", "time"] }
+# LAN discovery of computers sharing terminals (mDNS), matching iroh 1.x
+iroh-mdns-address-lookup = { version = "0.6", default-features = false }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+argon2 = "0.6"
+hmac = "0.13"
+sha2 = "0.11"
+rand = "0.10"
+hex = "0.4"
+data-encoding = "2"
+qrcode = { version = "0.15", default-features = false }
 # the terminal engine (grid, parser, ConPTY through its tty module)
 alacritty_terminal = "0.26"
 
