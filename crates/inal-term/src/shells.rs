@@ -31,11 +31,14 @@ impl ShellProfile {
 }
 
 /// A program on PATH.
+// (the shell list is found this way on Windows only)
+#[cfg_attr(not(windows), allow(dead_code))]
 fn on_path(exe: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path).map(|d| d.join(exe)).find(|p| p.is_file())
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn first_file(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -151,6 +154,7 @@ fn wsl_distros() -> Vec<String> {
 }
 
 /// `wsl -l -q` prints UTF-16 (little endian), one name a line; Docker's internal distributions are left out.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn parse_wsl_list(bytes: &[u8]) -> Vec<String> {
     let text = if bytes.len() >= 2 && bytes.len().is_multiple_of(2) && bytes.iter().skip(1).step_by(2).filter(|b| **b == 0).count() * 2 >= bytes.len() / 2 {
         let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();

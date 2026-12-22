@@ -4001,6 +4001,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "inal-ui",
+ "libc",
  "log",
  "polling",
  "serde",

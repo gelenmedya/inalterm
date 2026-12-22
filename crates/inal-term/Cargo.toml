@@ -21,6 +21,10 @@ serde.workspace = true
 serde_json.workspace = true
 dirs.workspace = true
 
+# the session host's socket, PTY and detached start (already in the tree through alacritty_terminal)
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Security",

@@ -5,6 +5,8 @@
 //! Without the "hyperglass" feature, or off Windows, `AVAILABLE` is false and every call does nothing.
 
 /// What one look at the engine found.
+// (only the Windows engine reports anything but `Stop`)
+#[cfg_attr(not(all(windows, feature = "hyperglass")), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 pub enum Poll {
     /// Not attached, or attached under another generation: stop looking.

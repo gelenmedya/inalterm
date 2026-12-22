@@ -263,7 +263,9 @@ pub fn find_below(cwd: &Path, rel: &str, budget: usize) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Candidate, expand_env, find, find_below, resolve_path, worth_searching_below};
+    #[cfg(windows)]
+    use super::expand_env;
+    use super::{Candidate, find, find_below, resolve_path, worth_searching_below};
 
     // %VAR% is how Windows writes a variable and LOCALAPPDATA is a Windows one: the test is for Windows only
     #[cfg(windows)]
