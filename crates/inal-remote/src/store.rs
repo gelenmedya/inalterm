@@ -18,6 +18,39 @@ pub struct Store {
     pub devices: Vec<Device>,
     pub pin: Option<PinRecord>,
     pub relay: Option<String>,
+    /// Computers this one connects to (the other direction: their terminals open as tabs here).
+    #[serde(default)]
+    pub computers: Vec<Computer>,
+}
+
+/// A computer this one has paired with as a client (`[[computers]]` in `remote.toml`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Computer {
+    /// Its endpoint id.
+    pub id: String,
+    pub name: String,
+    /// Its `EndpointAddr` (postcard, hex): where it was last reached.
+    pub addr: String,
+    /// The remembered-PIN token (hex); empty when the PIN is asked every time.
+    #[serde(default)]
+    pub token: String,
+}
+
+impl Computer {
+    pub fn new(name: &str, addr: &iroh::EndpointAddr, token: Option<[u8; 32]>) -> Computer {
+        let bytes = postcard::to_allocvec(addr).unwrap_or_default();
+        Computer { id: addr.id.to_string(), name: name.to_string(), addr: hex::encode(bytes), token: token.map(hex::encode).unwrap_or_default() }
+    }
+
+    /// Where to reach it (`None` when the stored text is damaged).
+    pub fn addr(&self) -> Option<iroh::EndpointAddr> {
+        postcard::from_bytes(&hex::decode(&self.addr).ok()?).ok()
+    }
+
+    /// The remembered-PIN token, when there is one.
+    pub fn token(&self) -> Option<[u8; 32]> {
+        hex::decode(&self.token).ok()?.try_into().ok()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,12 +125,33 @@ impl Store {
         Ok(())
     }
 
+    /// Adds a computer, or replaces the one with the same id (its place in the list stays).
+    pub fn remember_computer(&mut self, computer: Computer) {
+        match self.computers.iter_mut().find(|c| c.id == computer.id) {
+            Some(known) => *known = computer,
+            None => self.computers.push(computer),
+        }
+    }
+
+    /// Forgets a computer.
+    pub fn forget_computer(&mut self, id: &str) {
+        self.computers.retain(|c| c.id != id);
+    }
+
     /// Invalidates every remembered-PIN token (devices must type the PIN again).
     pub fn forget_tokens(&mut self) {
         for d in &mut self.devices {
             d.token_hashes.clear();
         }
     }
+}
+
+/// Loads `path`, lets `change` edit its computers, and saves it again. Only the computers are touched, so this is safe
+/// next to a server that keeps the rest of the file in memory.
+pub fn update_computers(path: &Path, change: impl FnOnce(&mut Vec<Computer>)) -> io::Result<()> {
+    let mut store = Store::load(path);
+    change(&mut store.computers);
+    store.save(path)
 }
 
 /// Writes `bytes` to `path` through a temp file in the same folder.
@@ -148,6 +202,48 @@ mod tests {
         assert_eq!(Store::load(&path), s);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains(&"08".repeat(32)), "the key is hex in the file");
+    }
+
+    #[test]
+    fn computers_round_trip() {
+        let path = temp("computers");
+        let addr = iroh::EndpointAddr::new(iroh::SecretKey::from_bytes(&[7; 32]).public());
+        let mut s = Store::default();
+        s.remember_computer(Computer::new("Office", &addr, Some([5; 32])));
+        s.remember_computer(Computer::new("Laptop", &iroh::EndpointAddr::new(iroh::SecretKey::from_bytes(&[8; 32]).public()), None));
+        s.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[[computers]]"), "{text}");
+        let loaded = Store::load(&path);
+        assert_eq!(loaded, s);
+        assert_eq!(loaded.computers[0].addr(), Some(addr.clone()));
+        assert_eq!(loaded.computers[0].token(), Some([5; 32]));
+        assert_eq!(loaded.computers[1].token(), None, "no token: the PIN is asked");
+        // remembering the same computer again replaces it in place; forgetting removes it
+        let mut again = loaded.clone();
+        again.remember_computer(Computer::new("Office (new name)", &addr, None));
+        assert_eq!(again.computers.len(), 2);
+        assert_eq!(again.computers[0].name, "Office (new name)");
+        again.forget_computer(&addr.id.to_string());
+        assert_eq!(again.computers.len(), 1);
+        // a file from before computers existed still loads
+        std::fs::write(&path, "relay = \"https://r.example\"\n").unwrap();
+        assert!(Store::load(&path).computers.is_empty());
+    }
+
+    #[test]
+    fn updating_computers_leaves_the_rest_alone() {
+        let path = temp("update-computers");
+        let mut s = Store::default();
+        s.devices.push(device("aaa"));
+        s.pin = Some(PinRecord { salt: [1; 16], key: [2; 32] });
+        s.save(&path).unwrap();
+        let addr = iroh::EndpointAddr::new(iroh::SecretKey::from_bytes(&[9; 32]).public());
+        update_computers(&path, |c| c.push(Computer::new("PC", &addr, None))).unwrap();
+        let loaded = Store::load(&path);
+        assert_eq!(loaded.computers.len(), 1);
+        assert_eq!(loaded.devices, s.devices);
+        assert_eq!(loaded.pin, s.pin);
     }
 
     #[test]

@@ -4145,6 +4145,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "data-encoding",
+ "futures",
  "hex",
  "hmac",
  "iroh",

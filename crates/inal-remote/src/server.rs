@@ -140,7 +140,10 @@ impl Shared {
     }
 
     fn save(&self, st: &State) {
-        if let Err(e) = st.store.save(&self.store_path) {
+        // the computers this one connects to are kept by the client side (the file, not this copy, is their truth)
+        let mut store = st.store.clone();
+        store.computers = Store::load(&self.store_path).computers;
+        if let Err(e) = store.save(&self.store_path) {
             eprintln!("inal-remote: cannot save {}: {e}", self.store_path.display());
         }
     }
@@ -172,6 +175,10 @@ impl Server {
     ) -> Result<Server> {
         let relay = Store::load(&store_path).relay;
         let endpoint = crate::bind_endpoint(key, relay.as_deref(), true, true).await?;
+        // the computer's name rides along in the LAN announcement, so another inalterm lists it by name
+        if let Ok(user_data) = name.parse::<iroh::endpoint_info::UserData>() {
+            endpoint.set_user_data_for_address_lookup(Some(user_data));
+        }
         Server::start_with(endpoint, store_path, name, bridge, events).await
     }
 

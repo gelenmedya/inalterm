@@ -239,6 +239,11 @@ impl Client {
         }
     }
 
+    /// Whether the connection has ended (the computer left, or it was closed).
+    pub fn is_closed(&self) -> bool {
+        self.conn.close_reason().is_some()
+    }
+
     /// Says goodbye and closes the endpoint, waiting until it is done.
     pub async fn close(mut self) {
         if let Ok(mut send) = self.send.try_lock() {

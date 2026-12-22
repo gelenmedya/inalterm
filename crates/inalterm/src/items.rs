@@ -115,6 +115,10 @@ impl PaneItem for TerminalItem {
 
     fn persist_id(&self, cx: &App) -> Option<String> {
         let t = self.term(cx).read(cx);
+        // another computer's terminal is not restored (its connection does not outlive this window)
+        if t.is_external() {
+            return None;
+        }
         let key = terminal_key(t.shell().map(|s| s.id.as_str()).unwrap_or(""), t.cwd().as_deref(), t.session_id());
         Some(match t.name() {
             // the name last: a '|' in it is the only one it can't hold

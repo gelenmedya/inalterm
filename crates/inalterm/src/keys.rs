@@ -45,6 +45,8 @@ gpui_kit::actions!(
         FocusFileTree,
         OpenSettings,
         OpenExtensions,
+        /// Opens another computer's terminal as a tab (Windows).
+        ConnectToComputer,
         CommandPalette,
         SelectTheme,
         ZoomIn,

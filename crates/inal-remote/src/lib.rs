@@ -1,7 +1,10 @@
 //! inalterm's remote terminals: wire protocol, paired-device store, pairing and PIN math, and the iroh server and client.
 
+pub use iroh::{EndpointAddr, SecretKey as Secret};
+
 pub mod auth;
 pub mod client;
+pub mod lan;
 pub mod link;
 pub mod proto;
 pub mod secret;

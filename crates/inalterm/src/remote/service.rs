@@ -259,11 +259,11 @@ pub fn init(cx: &mut App) {
 
 // ---- the thread ----------------------------------------------------------------------------------------------------
 
-fn store_path() -> PathBuf {
+pub(crate) fn store_path() -> PathBuf {
     inal_ui::paths::data_dir().join("remote.toml")
 }
 
-fn key_path() -> PathBuf {
+pub(crate) fn key_path() -> PathBuf {
     inal_ui::paths::data_dir().join("remote.key")
 }
 

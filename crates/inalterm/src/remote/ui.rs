@@ -165,6 +165,8 @@ pub enum PanelEvent {
     Closed,
     /// "Remote settings".
     OpenSettings,
+    /// "Connect to a computer…".
+    ConnectToComputer,
 }
 
 /// Looks up the title of the terminal a session is (for "viewing …").
@@ -507,8 +509,10 @@ impl Render for RemotePanel {
             .child(devices)
             .child(div().h(px(1.)).mx(px(10.)).bg(p.divider))
             .child(div().pt(px(5.)).child(add))
-            // (a computer opens as a tab in the next step; the item is here so it is found)
-            .child(Self::item("remote-connect", IconName::Monitor, t!("Connect to a computer…"), false, &p))
+            .child(Self::item("remote-connect", IconName::Monitor, t!("Connect to a computer…"), true, &p).on_click(cx.listener(|this, _, _, cx| {
+                cx.emit(PanelEvent::ConnectToComputer);
+                this.close(cx);
+            })))
             .child(div().h(px(1.)).mx(px(10.)).my(px(5.)).bg(p.divider))
             .child(
                 div().pb(px(5.)).child(

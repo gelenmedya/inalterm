@@ -21,6 +21,17 @@ pub fn load_or_create_key(path: &Path) -> SecretKey {
     key
 }
 
+/// The key this computer connects out with: derived from its own key (so it is as stable and as private), but not the
+/// same, so that a computer that shares its terminals and also opens another's has two endpoints that do not fight over
+/// one identity at the relay.
+pub fn client_key(key: &SecretKey) -> SecretKey {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"inalterm-client-key");
+    hash.update(key.to_bytes());
+    SecretKey::from_bytes(&hash.finalize().into())
+}
+
 #[cfg(windows)]
 fn protect(data: &[u8]) -> Vec<u8> {
     use windows::Win32::{
@@ -86,6 +97,14 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_key_is_stable_and_not_the_server_key() {
+        let key = SecretKey::from_bytes(&[3; 32]);
+        assert_eq!(client_key(&key).public(), client_key(&key).public());
+        assert_ne!(client_key(&key).public(), key.public());
+        assert_ne!(client_key(&key).public(), client_key(&SecretKey::from_bytes(&[4; 32])).public());
+    }
 
     #[test]
     fn key_round_trip() {

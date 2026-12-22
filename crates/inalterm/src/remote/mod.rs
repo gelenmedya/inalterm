@@ -3,6 +3,7 @@
 //! bar's badge and the device panel (`ui`). Windows only for now: the Mac has no session host to bridge to yet.
 
 pub mod bridge;
+pub mod connect;
 pub mod meta;
 pub mod service;
 pub mod ui;

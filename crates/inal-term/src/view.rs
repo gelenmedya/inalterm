@@ -235,6 +235,7 @@ impl Focusable for TerminalView {
 
 static TURKISH: &[(&str, &str)] = &[
     ("Process exited", "İşlem sona erdi"),
+    ("Disconnected from {device}", "{device} ile bağlantı kesildi"),
     ("Process exited with code {code}", "İşlem {code} koduyla sona erdi"),
     ("Could not start {shell}", "{shell} başlatılamadı"),
     ("Restart", "Yeniden başlat"),
@@ -493,6 +494,11 @@ impl TerminalView {
         self.content_gen += 1;
         cx.emit(TerminalEvent::SizeTakenBy(None));
         cx.notify();
+    }
+
+    /// Whether the terminal shows another computer's terminal (an outside stream), not a shell of this one.
+    pub fn is_external(&self) -> bool {
+        self.opts.external.is_some()
     }
 
     pub fn grid_size(&self) -> Option<(usize, usize)> {
@@ -1055,6 +1061,8 @@ impl TerminalView {
     fn spawn_external(&mut self, external: crate::ExternalSpawn, size: GridSize, cx: &mut Context<Self>) {
         let settings = Settings::get(cx);
         let (scrollback, cursor) = (settings.scrollback as usize, settings_cursor(settings));
+        // whoever else sizes the other computer's terminal is, for this tab, that computer
+        self.foreign_device = Some(external.device.clone()).filter(|d| !d.trim().is_empty());
         let started = match external.io.lock().unwrap().take() {
             Some(io) => Engine::external(io, external.replay, scrollback, cursor, size, self.cell_px, Some(Theme::get(cx).terminal)),
             None => Err(std::io::Error::other("the stream was taken already")),
@@ -3083,7 +3091,10 @@ impl TerminalView {
     fn render_exit_overlay(&self, v: f32, cx: &App) -> AnyElement {
         let theme = Theme::get(cx);
         let p = theme.palette();
+        let external = self.opts.external.as_ref().map(|e| e.device.clone());
         let message = match (&self.spawn_error, self.exited) {
+            // another computer's terminal that ended or whose connection was lost: it cannot be started again from here
+            (None, _) if external.is_some() => inal_ui::i18n::fill(t!("Disconnected from {device}"), &[("device", external.as_deref().unwrap_or_default())]),
             (Some(err), _) => format!(
                 "{}: {err}",
                 inal_ui::i18n::fill(t!("Could not start {shell}"), &[("shell", self.shell.as_ref().map(|s| s.name.as_str()).unwrap_or("shell"))])
@@ -3091,7 +3102,7 @@ impl TerminalView {
             (None, Some(Some(code))) => inal_ui::i18n::fill(t!("Process exited with code {code}"), &[("code", &code.to_string())]),
             _ => t!("Process exited").to_string(),
         };
-        let ok = self.spawn_error.is_none() && matches!(self.exited, Some(Some(0)) | Some(None));
+        let ok = self.spawn_error.is_none() && external.is_none() && matches!(self.exited, Some(Some(0)) | Some(None));
         let dot = if ok { p.accent } else { p.danger };
         div()
             .absolute()
@@ -3121,15 +3132,17 @@ impl TerminalView {
                     .child(div().size(px(7.0)).rounded_full().bg(dot))
                     .child(message)
                     .child(div().w(px(1.0)).h(px(14.0)).bg(p.divider))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .text_color(p.text_secondary)
-                            .child(inal_ui::widgets::kbd_hint("enter"))
-                            .child(t!("Restart")),
-                    )
+                    .when(external.is_none(), |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_color(p.text_secondary)
+                                .child(inal_ui::widgets::kbd_hint("enter"))
+                                .child(t!("Restart")),
+                        )
+                    })
                     .child(
                         div()
                             .flex()

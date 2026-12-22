@@ -41,6 +41,8 @@ struct ClosedTab {
     shell: Option<ShellProfile>,
     cwd: Option<PathBuf>,
     name: Option<String>,
+    /// Another computer's terminal: closing it leaves nothing to reopen.
+    remote: bool,
 }
 
 /// Preset tab colour tags shown in the tab context menu.
@@ -156,6 +158,9 @@ pub struct Workspace {
     remote_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     #[cfg(windows)]
     remote_badge: Motion,
+    /// "Connect to a computer…", while open.
+    #[cfg(windows)]
+    connect_dialog: Option<Entity<crate::remote::connect::ConnectDialog>>,
     focus_handle: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -314,6 +319,8 @@ impl Workspace {
             remote_bounds: Rc::default(),
             #[cfg(windows)]
             remote_badge: Motion::at(springs::BOUNCY, 0.),
+            #[cfg(windows)]
+            connect_dialog: None,
             focus_handle: cx.focus_handle(),
             _subs: subs,
         };
@@ -375,6 +382,7 @@ impl Workspace {
                         shell: t.shell().cloned(),
                         cwd: t.cwd(),
                         name: t.name().map(|n| n.to_string()),
+                        remote: t.is_external(),
                     }
                 };
                 self.terms.push(Term {
@@ -536,13 +544,50 @@ impl Workspace {
         cx.subscribe_in(&panel, window, |this, _, e: &PanelEvent, window, cx| match e {
             PanelEvent::Closed => {
                 this.remote_panel = None;
-                this.focus_terminal(window, cx);
+                // (the dialog it opened has the keyboard)
+                if this.connect_dialog.is_none() {
+                    this.focus_terminal(window, cx);
+                }
                 cx.notify();
             }
             PanelEvent::OpenSettings => this.open_remote_settings(window, cx),
+            PanelEvent::ConnectToComputer => this.open_connect_dialog(window, cx),
         })
         .detach();
         self.remote_panel = Some(panel);
+        cx.notify();
+    }
+
+    /// "Connect to a computer…": the dialog over the window; a terminal chosen in it opens as a tab of the active pane.
+    #[cfg(windows)]
+    fn open_connect_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::remote::connect::{ConnectDialog, DialogEvent};
+        if self.connect_dialog.is_some() {
+            return;
+        }
+        // the new tab takes this pane's place, so it opens at the size of the terminal here
+        let (cols, rows) = self.active_terminal(cx).and_then(|t| t.read(cx).grid_size()).unwrap_or((80, 24));
+        let size = (cols.clamp(2, 1000) as u16, rows.clamp(1, 1000) as u16);
+        let dialog = cx.new(|cx| ConnectDialog::new(size, window, cx));
+        cx.subscribe_in(&dialog, window, |this, _, e: &DialogEvent, window, cx| match e {
+            DialogEvent::Closed => {
+                this.connect_dialog = None;
+                this.focus_terminal(window, cx);
+                cx.notify();
+            }
+            DialogEvent::Open { spawn, tab_name } => {
+                this.connect_dialog = None;
+                let opts = SpawnOptions { external: Some(spawn.clone()), name: Some(tab_name.clone()), ..Default::default() };
+                let (item, made) = make_terminal(opts, window, cx);
+                this.adopt(made, window, cx);
+                this.panes.update(cx, |p, cx| p.add_tab(item, window, cx));
+                this.focus_terminal(window, cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        window.focus(&dialog.focus_handle(cx), cx);
+        self.connect_dialog = Some(dialog);
         cx.notify();
     }
 
@@ -605,9 +650,11 @@ impl Workspace {
         while i < self.terms.len() {
             if self.terms[i].term.upgrade().is_none() {
                 let removed = self.terms.remove(i);
-                self.closed_tabs.push(removed.snapshot);
-                if self.closed_tabs.len() > 20 {
-                    self.closed_tabs.remove(0);
+                if !removed.snapshot.remote {
+                    self.closed_tabs.push(removed.snapshot);
+                    if self.closed_tabs.len() > 20 {
+                        self.closed_tabs.remove(0);
+                    }
                 }
             } else {
                 i += 1;
@@ -2357,6 +2404,9 @@ fn command_rows(cx: &App) -> Vec<Row> {
                 .keywords(&format!("new tab shell {} {}", s.name, s.id)),
         );
     }
+    // (another computer's terminals come through the remote service, which is Windows only for now)
+    #[cfg(windows)]
+    rows.push(Row::new(t!("Connect to a computer…"), IconName::Monitor, a(Box::new(keys::ConnectToComputer))).keywords("remote connect computer pc another pair link lan"));
     rows.extend([
         Row::new(t!("New window"), IconName::AppWindow, a(Box::new(keys::NewWindow))).maybe_keys(hk("new_window")),
         Row::new(t!("Reopen closed tab"), IconName::RotateCcw, a(Box::new(keys::ReopenTab))).maybe_keys(hk("reopen_tab")).keywords("reopen undo closed tab"),
@@ -2531,6 +2581,12 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &keys::ToggleSidebar, window, cx| this.toggle_sidebar(window, cx)))
             .on_action(cx.listener(|this, _: &keys::FocusFileTree, window, cx| this.focus_tree(window, cx)))
             .on_action(cx.listener(|this, _: &keys::OpenSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::ConnectToComputer, window, cx| {
+                #[cfg(windows)]
+                this.open_connect_dialog(window, cx);
+                #[cfg(not(windows))]
+                let _ = (this, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &keys::RenameTab, window, cx| this.rename_tab(window, cx)))
             .on_action(cx.listener(|this, _: &keys::NewAdminWindow, _, cx| {
                 let cwd = this.active_terminal(cx).and_then(|t| t.read(cx).cwd());
@@ -2652,6 +2708,7 @@ impl Render for Workspace {
             .when_some(close_confirm, |d, c| d.child(c))
             .when_some(self.palette.clone(), |d, palette| d.child(palette))
             .when_some(self.remote_overlay(), |d, panel| d.child(panel))
+            .when_some(self.connect_overlay(), |d, dialog| d.child(dialog))
     }
 }
 
@@ -2664,6 +2721,17 @@ impl Workspace {
 
     #[cfg(not(windows))]
     fn remote_overlay(&self) -> Option<AnyElement> {
+        None
+    }
+
+    /// The "Connect to a computer…" dialog, when open.
+    #[cfg(windows)]
+    fn connect_overlay(&self) -> Option<Entity<crate::remote::connect::ConnectDialog>> {
+        self.connect_dialog.clone()
+    }
+
+    #[cfg(not(windows))]
+    fn connect_overlay(&self) -> Option<AnyElement> {
         None
     }
 
