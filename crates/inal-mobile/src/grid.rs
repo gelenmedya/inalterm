@@ -107,8 +107,6 @@ impl Terminal {
         let term = Arc::new(FairMutex::new(Term::new(config, &size, Events(shared.clone()))));
         let parser = Arc::new(Mutex::new(Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new()));
         let t = Arc::new(Terminal { term, shared, sender: ct.sender(), size: Mutex::new(size), tasks: Mutex::new(Vec::new()) });
-        // the server does not apply Open's size yet, so the phone asks for it once more
-        t.sender.resize(size.cols, size.rows);
         let reader = rt.spawn(read(t.clone(), ct, parser.clone()));
         let ticker = rt.spawn(end_stale_updates(t.clone(), parser));
         t.tasks.lock().unwrap().extend([reader, ticker]);

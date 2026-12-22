@@ -16,8 +16,12 @@ use tokio::runtime::{Handle, Runtime};
 use tokio::sync::Mutex;
 
 mod grid;
+#[cfg(target_vendor = "apple")]
+mod render;
 
 pub use grid::{GridSize, Terminal, TerminalListener};
+#[cfg(target_vendor = "apple")]
+pub use render::{EmojiDrawer, Renderer};
 
 uniffi::setup_scaffolding!();
 
@@ -42,7 +46,7 @@ impl From<anyhow::Error> for MobileError {
     }
 }
 
-fn failed(m: impl Into<String>) -> MobileError {
+pub(crate) fn failed(m: impl Into<String>) -> MobileError {
     MobileError::Failed(m.into())
 }
 

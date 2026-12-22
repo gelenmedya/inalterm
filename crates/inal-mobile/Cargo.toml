@@ -30,3 +30,12 @@ anyhow.workspace = true
 postcard.workspace = true
 data-encoding.workspace = true
 uniffi = "0.33"
+
+# the renderer draws into a CAMetalLayer: Apple platforms only (Android gets its own surface later)
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# wgpu 31's indirect-command-buffer probe aborts in the iOS simulator; 30 works
+wgpu = { version = "30", default-features = false, features = ["metal", "wgsl"] }
+cosmic-text = "0.19"
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+unicode-script = "0.5"

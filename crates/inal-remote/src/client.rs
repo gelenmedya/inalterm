@@ -98,7 +98,7 @@ impl Client {
         }
         let theirs = match self.read(STEP).await? {
             Control::PairCode { code } => code,
-            _ => bail!("unexpected answer to pairing"),
+            other => bail!("unexpected answer to pairing: {other:?}"),
         };
         let mine = auth::pair_code(&self.server_id, &self.my_id, &link.secret);
         if theirs != mine {
@@ -112,7 +112,7 @@ impl Client {
     pub async fn pair_result(&mut self) -> Result<bool> {
         match self.read(Duration::from_secs(3 * 60)).await? {
             Control::PairResult { ok } => Ok(ok),
-            _ => bail!("unexpected answer to pairing"),
+            other => bail!("unexpected answer to pairing: {other:?}"),
         }
     }
 
