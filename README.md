@@ -162,6 +162,22 @@ only your user can open. Each build has its own host: new tabs go to the newest,
 the host that started it, and an older host ends with its last shell. Closing a window still ends its shells, as
 before. `INALTERM_NO_HOST=1` keeps every shell in the window's own process.
 
+## Remote
+
+Phones and other computers can use this computer's terminals, as they look here: the same tabs, the same output, and
+what you type there arrives in the same shell. The iOS and Android apps are coming; another computer running inalterm
+works today. It is **off by default**.
+
+- **Pairing.** Turn Remote on, choose **Add device** and show the QR code, or send the link. Both sides then show a
+  6-digit code: compare them, and confirm on this computer.
+- **A PIN at every connection.** A paired device still asks for your PIN each time it connects; **Remember** skips it
+  on that device.
+- **Connect to a computer…** in the palette opens another inalterm's terminal as a tab in this window.
+- **Same network or away.** Devices connect directly when they can, and through a relay when they cannot. The
+  connection is end-to-end encrypted and nothing is stored on any server. A terminal never leaves the session host's
+  local pipe except through a paired device's encrypted connection.
+- **One size.** The device you used last sets a terminal's size, so it is never drawn for the wrong screen.
+
 ## Keys
 
 | Keys | Does |
