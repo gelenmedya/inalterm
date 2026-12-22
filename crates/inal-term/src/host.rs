@@ -893,3 +893,25 @@ mod tests {
         assert_ne!(a, b);
     }
 }
+
+/// Helpers for other crates' tests: a session host of the test's own (its own build string, so never the user's).
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod testing {
+    use super::*;
+
+    /// Runs a host's accept loop on a thread for `build`.
+    pub fn serve(build: &str) -> io::Result<()> {
+        sys::serve_in_thread(build)
+    }
+
+    /// Starts a shell in `build`'s host (not this build's).
+    pub fn spawn(build: &str, req: &SpawnRequest) -> io::Result<(Remote, RemoteReader, Vec<u8>)> {
+        spawn_in(build, false, req)
+    }
+
+    /// The sessions of `build`'s host only.
+    pub fn list(build: &str) -> io::Result<Vec<SessionInfo>> {
+        list_in(build)
+    }
+}

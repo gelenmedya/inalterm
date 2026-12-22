@@ -75,6 +75,10 @@ pub struct Settings {
     pub right_click_menu: bool,
     /// Ask for confirmation before closing a tab with a running process or active agent.
     pub confirm_close_busy: bool,
+    /// Share this computer's terminals with paired devices (off until the user turns it on, which needs a PIN).
+    pub remote_enabled: bool,
+    /// The name devices see for this computer; empty is the computer's own.
+    pub remote_name: String,
 }
 
 /// The terminal's default font. Cascadia Mono ships with Windows Terminal; a Mac has none of the Windows fonts, and a
@@ -117,6 +121,8 @@ impl Default for Settings {
             sound_only_background: true,
             right_click_menu: false,
             confirm_close_busy: true,
+            remote_enabled: false,
+            remote_name: String::new(),
         }
     }
 }

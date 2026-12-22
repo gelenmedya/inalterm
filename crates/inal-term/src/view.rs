@@ -886,6 +886,26 @@ impl TerminalView {
         self.engine.as_ref().and_then(|e| e.session())
     }
 
+    /// Tells the session host this terminal's description (the devices that list sessions read it). Only a terminal
+    /// whose shell runs in the host has anywhere to send it.
+    pub fn send_meta(&self, meta: crate::host::SessionMeta) {
+        if let Some(e) = &self.engine {
+            e.send_meta(meta);
+        }
+    }
+
+    /// What the program reports through OSC 7501, as a session's `status` spells it: "working", "waiting" (blocked on
+    /// the user), "done" (finished or failed) or "" (nothing).
+    pub fn status_name(&self) -> &'static str {
+        use crate::status::State;
+        match self.status.summary().map(|r| r.state) {
+            Some(State::Working) => "working",
+            Some(State::Blocked) => "waiting",
+            Some(State::Done | State::Error) => "done",
+            Some(State::Idle) | None => "",
+        }
+    }
+
     /// Leaves the shell running in the session host for `keep_secs`, for a window after this one to take over
     /// (an update restarting inalterm). False when the shell runs in this process.
     pub fn detach(&self, keep_secs: u32) -> bool {

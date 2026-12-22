@@ -454,7 +454,7 @@ fn accept_loop(build: &str, name: &[u16], sec: &PipeSecurity, mut next: HANDLE) 
 
 /// Runs a host's accept loop on a thread, for a build string of the test's own (no reaper, so the process lives on):
 /// returns once the pipe exists.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn serve_in_thread(build: &str) -> io::Result<()> {
     let build = build.to_string();
     let (tx, rx) = std::sync::mpsc::channel();

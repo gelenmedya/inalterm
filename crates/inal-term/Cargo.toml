@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# helpers for other crates' tests (an in-process session host of their own); never on in a release build
+test-support = []
+
 [dependencies]
 gpui-kit.workspace = true
 inal-ui.workspace = true

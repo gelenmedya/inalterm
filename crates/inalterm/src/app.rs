@@ -145,6 +145,9 @@ pub struct Workspace {
     /// When a notification sound was last played (rate-limited).
     last_sound: Option<Instant>,
     save_task: Option<Task<()>>,
+    /// What this window last told the session host about each terminal (for the devices that list them).
+    #[cfg(windows)]
+    meta: crate::remote::meta::MetaSync,
     focus_handle: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -214,6 +217,12 @@ impl Workspace {
         subs.push(cx.subscribe_in(&tree, window, Self::on_tree));
         // coming back to the window is looking at its active terminal
         subs.push(cx.observe_window_activation(window, |this, window, cx| {
+            #[cfg(windows)]
+            {
+                if window.is_window_active() {
+                    crate::handoff::note_active(window.window_handle(), cx);
+                }
+            }
             if window.is_window_active()
                 && let Some(t) = this.active_terminal(cx)
             {
@@ -229,6 +238,9 @@ impl Workspace {
             cx.notify();
         }));
         subs.push(cx.observe_global::<shells::Shells>(|_, cx| cx.notify()));
+        // a device started or stopped viewing a terminal: the host's description of it, and its "on <device>" mark
+        #[cfg(windows)]
+        subs.push(cx.observe_global::<crate::remote::service::RemoteState>(|this, cx| this.sync_meta(cx)));
         subs.push(cx.observe_window_appearance(window, |_, window, cx| {
             Theme::set_system_dark(inal_ui::look::is_dark(window.appearance()), cx);
         }));
@@ -280,6 +292,8 @@ impl Workspace {
             last_flash: None,
             last_sound: None,
             save_task: None,
+            #[cfg(windows)]
+            meta: Default::default(),
             focus_handle: cx.focus_handle(),
             _subs: subs,
         };
@@ -291,6 +305,8 @@ impl Workspace {
         this.sync_icon_theme(cx);
         this.sync_backdrop(window, cx);
         this.dev_open(window, cx);
+        #[cfg(windows)]
+        this.sync_meta(cx);
         this
     }
 
@@ -392,6 +408,32 @@ impl Workspace {
         let (item, made) = make_terminal(SpawnOptions { shell, cwd, ..Default::default() }, window, cx);
         self.adopt(made, window, cx);
         item
+    }
+
+    /// A new tab with the default shell in the folder of the active terminal (a remote device's "+").
+    #[cfg(windows)]
+    pub fn open_default_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_terminal(None, None, window, cx);
+    }
+
+    /// Tells the session host what each terminal of this window is (title, tab name, shell, where it sits, status) when that
+    /// changed, and shows which device views which terminal.
+    #[cfg(windows)]
+    fn sync_meta(&mut self, cx: &mut Context<Self>) {
+        use crate::remote::meta::Placed;
+        let mut placed = Vec::new();
+        {
+            let panes = self.panes.read(cx);
+            for pane in panes.panes() {
+                for (item, p) in panes.pane_items(pane) {
+                    let view = p.view().entity_id();
+                    if let Some(term) = self.terms.iter().find(|t| t.host.entity_id() == view).and_then(|t| t.term.upgrade()) {
+                        placed.push(Placed { term, pane: pane.as_u64(), tab: item.as_u64() });
+                    }
+                }
+            }
+        }
+        self.meta.sync(&placed, cx);
     }
 
     fn open_terminal(&mut self, shell: Option<ShellProfile>, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
@@ -581,6 +623,8 @@ impl Workspace {
                 window.remove_window();
             }
             PaneGroupEvent::ActiveItemChanged => {
+                #[cfg(windows)]
+                self.sync_meta(cx);
                 self.sync_active(window, cx);
                 cx.notify();
             }
@@ -600,6 +644,8 @@ impl Workspace {
                 cx.notify();
             }
             PaneGroupEvent::LayoutChanged => {
+                #[cfg(windows)]
+                self.sync_meta(cx);
                 self.prune_closed_terms();
                 self.save_soon(cx);
             }
@@ -626,6 +672,8 @@ impl Workspace {
         let is_active = self.active_terminal(cx).is_some_and(|t| &t == term);
         match e {
             TerminalEvent::TitleChanged => {
+                #[cfg(windows)]
+                self.sync_meta(cx);
                 let term_id = term.entity_id();
                 let name = term.read(cx).name().map(|n| n.to_string());
                 if let Some(entry) = self.terms.iter_mut().find(|t| t.term.entity_id() == term_id) {
@@ -684,6 +732,8 @@ impl Workspace {
                 cx.notify();
             }
             TerminalEvent::StatusChanged => {
+                #[cfg(windows)]
+                self.sync_meta(cx);
                 // a program that waits for the user or finished while the window is elsewhere
                 use inal_term::Activity;
                 let activity = term.read(cx).activity();

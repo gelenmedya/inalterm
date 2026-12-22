@@ -303,7 +303,7 @@ fn accept_loop(build: &str, listener: &UnixListener) {
 
 /// Runs a host's accept loop on a thread, for a build string of the test's own (no reaper, so the process lives on):
 /// returns once the socket exists.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn serve_in_thread(build: &str) -> io::Result<()> {
     // (a test host's files stay when the test process ends: the next run takes them away)
     prune_stale_sockets();

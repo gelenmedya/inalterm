@@ -26,7 +26,7 @@ use crate::{
     auth,
     proto::{Control, DeviceKind, TermMsg, TerminalInfo, read_msg, write_msg},
     link::PairLink,
-    store::{Device, PinRecord, Store},
+    store::{Device, Store},
 };
 
 /// The protocol version in `Hello`.
@@ -256,17 +256,12 @@ impl Server {
 
     /// Sets the PIN (4 to 8 digits) and invalidates every remembered-PIN token.
     pub fn set_pin(&self, pin: &str) -> Result<()> {
-        if !auth::pin_valid(pin) {
-            bail!("a PIN is 4 to 8 digits");
-        }
-        let mut salt = [0u8; 16];
-        rand::fill(&mut salt);
-        let key = auth::pin_key(pin, &salt);
+        // (the Argon2 derivation runs before the lock is taken: it takes a moment)
+        let mut next = Store::default();
+        next.set_pin(pin)?;
         let mut st = self.shared.state.lock().unwrap();
-        st.store.pin = Some(PinRecord { salt, key });
-        for d in &mut st.store.devices {
-            d.token_hashes.clear();
-        }
+        st.store.pin = next.pin;
+        st.store.forget_tokens();
         self.shared.save(&st);
         Ok(())
     }
@@ -274,9 +269,7 @@ impl Server {
     /// Invalidates every remembered-PIN token (devices must type the PIN again).
     pub fn forget_tokens(&self) {
         let mut st = self.shared.state.lock().unwrap();
-        for d in &mut st.store.devices {
-            d.token_hashes.clear();
-        }
+        st.store.forget_tokens();
         self.shared.save(&st);
     }
 

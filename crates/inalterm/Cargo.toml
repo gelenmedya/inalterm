@@ -23,6 +23,8 @@ inal-term.workspace = true
 inal-panes.workspace = true
 inal-tree.workspace = true
 inal-zed.workspace = true
+inal-remote.workspace = true
+tokio.workspace = true
 serde.workspace = true
 toml.workspace = true
 anyhow.workspace = true
@@ -33,8 +35,12 @@ raw-window-handle = "0.6"
 velopack.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows.workspace = true
+windows = { workspace = true, features = ["Win32_Security", "Win32_System_Threading"] }
 rf-glass = { workspace = true, optional = true }
+
+[dev-dependencies]
+# an in-process session host of the test's own (bridge tests)
+inal-term = { workspace = true, features = ["test-support"] }
 
 [build-dependencies]
 embed-resource = "3"

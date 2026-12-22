@@ -77,6 +77,27 @@ impl Store {
         let text = toml::to_string_pretty(self).map_err(io::Error::other)?;
         write_atomic(path, text.as_bytes())
     }
+
+    /// Sets the PIN (4 to 8 digits; a fresh salt, only the Argon2id key is kept) and invalidates every remembered-PIN
+    /// token. The server and the app (while remote access is off) both go through this.
+    pub fn set_pin(&mut self, pin: &str) -> anyhow::Result<()> {
+        if !crate::auth::pin_valid(pin) {
+            anyhow::bail!("a PIN is 4 to 8 digits");
+        }
+        let mut salt = [0u8; 16];
+        rand::fill(&mut salt);
+        let key = crate::auth::pin_key(pin, &salt);
+        self.pin = Some(PinRecord { salt, key });
+        self.forget_tokens();
+        Ok(())
+    }
+
+    /// Invalidates every remembered-PIN token (devices must type the PIN again).
+    pub fn forget_tokens(&mut self) {
+        for d in &mut self.devices {
+            d.token_hashes.clear();
+        }
+    }
 }
 
 /// Writes `bytes` to `path` through a temp file in the same folder.
@@ -135,6 +156,19 @@ mod tests {
         assert_eq!(Store::load(&path), Store::default());
         std::fs::write(&path, "not [ toml").unwrap();
         assert_eq!(Store::load(&path), Store::default());
+    }
+
+    #[test]
+    fn set_pin_replaces_the_key_and_forgets_tokens() {
+        let mut s = Store::default();
+        s.devices.push(device("aaa"));
+        assert!(s.set_pin("12").is_err() && s.pin.is_none(), "a short PIN is refused");
+        s.set_pin("1234").unwrap();
+        let pin = s.pin.clone().unwrap();
+        assert_eq!(pin.key, auth::pin_key("1234", &pin.salt));
+        assert!(s.devices[0].token_hashes.is_empty());
+        s.set_pin("1234").unwrap();
+        assert_ne!(s.pin.unwrap().salt, pin.salt, "every PIN gets a fresh salt");
     }
 
     #[test]

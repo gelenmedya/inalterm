@@ -23,6 +23,7 @@ inal-term = { path = "crates/inal-term" }
 inal-panes = { path = "crates/inal-panes" }
 inal-tree = { path = "crates/inal-tree" }
 inal-zed = { path = "crates/inal-zed" }
+inal-remote = { path = "crates/inal-remote" }
 
 # The GPUI kit on the official GPUI, the version rustyfiles uses (every gpui crate is our fork, rf-gpui, patched in below).
 gpui-kit = "1.0.0"
