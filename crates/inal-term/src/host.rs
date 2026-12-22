@@ -8,11 +8,17 @@
 //! It ends a few seconds after its last session.
 //!
 //! Each session is one pipe connection, framed both ways (`kind: u8, length: u32 LE, payload`):
-//! - to the host: `Spawn` (first; JSON) or `Attach` (first; the id), then `Input`, `Resize`, `Detach`, `Close`;
-//! - from the host: `Ready` (the id), `Replay` (the state and recent output, once), `Output`, `Exit`, `Error`.
+//! - to the host: `Spawn` (first; JSON), `Attach` (first; the id), `Watch` (first; the id) or `List` (first), then
+//!   `Input`, `Resize`, `Meta` (JSON), `Detach`, `Close`;
+//! - from the host: `Ready` (the id), `Replay` (the state and recent output, once), `Output`, `Size`, `Exit`, `Error`;
+//!   `Listed` (JSON, to `List` only, and the host closes).
 //!
 //! A connection that ends without `Detach` closes its session: a closed window ends its shells as before. After
 //! `Detach` the session waits the time asked for a window to attach, then ends.
+//!
+//! A session has one owner (the connection that spawned or attached it) and any number of watchers (`Watch`): another
+//! device looking at the same shell. Output and size reports go to all of them, input and resizes from any apply, and
+//! a watcher going away never closes the session.
 
 #![cfg(windows)]
 
@@ -48,7 +54,7 @@ use crate::conpty::{self, Console, Owned};
 use crate::replay::Replay;
 
 /// Bumped when the frames change: a window then starts a host of its own kind next to an older one.
-const PROTOCOL: u32 = 1;
+const PROTOCOL: u32 = 2;
 /// The most recent output a session keeps for a window that attaches.
 const REPLAY_BYTES: usize = 4 * 1024 * 1024;
 /// The longest frame accepted.
@@ -65,12 +71,17 @@ const INPUT: u8 = 3;
 const RESIZE: u8 = 4;
 const DETACH: u8 = 5;
 const CLOSE: u8 = 6;
+const WATCH: u8 = 7;
+const META: u8 = 8;
+const LIST: u8 = 9;
 // frames from the host
 const READY: u8 = 64;
 const REPLAY: u8 = 65;
 const OUTPUT: u8 = 66;
 const EXIT: u8 = 67;
 const ERROR: u8 = 68;
+const LISTED: u8 = 69;
+const SIZE: u8 = 70;
 
 /// What a window asks the host to start.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -81,6 +92,32 @@ pub struct SpawnRequest {
     pub env: Vec<(String, String)>,
     pub cols: u16,
     pub rows: u16,
+}
+
+/// What a window tells the host about a session, for the devices that list it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct SessionMeta {
+    pub title: String,
+    pub tab_name: Option<String>,
+    pub shell: String,
+    pub window: u64,
+    pub tab: u64,
+    pub pane: u64,
+    /// "", "working", "waiting" or "done".
+    pub status: String,
+    /// The device looking at it, when one does.
+    pub viewer: Option<String>,
+}
+
+/// A live session as `list` reports it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct SessionInfo {
+    /// As `Remote::session_ref` writes it, so `watch` takes it.
+    pub session: String,
+    pub meta: SessionMeta,
+    pub cols: u16,
+    pub rows: u16,
+    pub watchers: u16,
 }
 
 fn wide(s: &OsStr) -> Vec<u16> {
@@ -333,6 +370,8 @@ impl Remote {
 pub enum ToHost {
     Input(Vec<u8>),
     Resize(u16, u16),
+    /// The window's description of the session (the owner's only).
+    Meta(SessionMeta),
     Detach(u32),
     Close,
 }
@@ -346,6 +385,7 @@ impl Remote {
                 p.extend_from_slice(&r.to_le_bytes());
                 self.conn.send(RESIZE, &p)
             }
+            ToHost::Meta(m) => self.conn.send(META, &serde_json::to_vec(&m).map_err(io::Error::other)?),
             ToHost::Detach(secs) => self.conn.send(DETACH, &secs.to_le_bytes()),
             ToHost::Close => self.conn.send(CLOSE, &[]),
         }
@@ -355,6 +395,8 @@ impl Remote {
 /// What a window reads from a session.
 pub enum FromHost {
     Output(Vec<u8>),
+    /// Some client resized the session (columns, rows).
+    Size(u16, u16),
     Exit(Option<u32>),
 }
 
@@ -370,6 +412,9 @@ impl RemoteReader {
             let Some(f) = self.frames.next(wait_ms)? else { return Ok(None) };
             match f.kind {
                 OUTPUT | REPLAY => return Ok(Some(FromHost::Output(f.payload))),
+                SIZE if f.payload.len() >= 4 => {
+                    return Ok(Some(FromHost::Size(u16::from_le_bytes([f.payload[0], f.payload[1]]), u16::from_le_bytes([f.payload[2], f.payload[3]]))));
+                }
                 EXIT => {
                     let code = i64::from_le_bytes(f.payload.get(..8).and_then(|b| b.try_into().ok()).unwrap_or([0xff; 8]));
                     return Ok(Some(FromHost::Exit(u32::try_from(code).ok())));
@@ -442,10 +487,49 @@ fn handshake(conn: Arc<Conn>, build: &str) -> io::Result<(Remote, RemoteReader, 
 
 /// Starts a shell in the host.
 pub fn spawn(req: &SpawnRequest) -> io::Result<(Remote, RemoteReader, Vec<u8>)> {
-    let build = build();
-    let conn = connect(&build, true)?;
+    spawn_in(&build(), true, req)
+}
+
+/// `spawn` at build `build`'s host (`start`: start this build's host if it isn't running).
+fn spawn_in(build: &str, start: bool, req: &SpawnRequest) -> io::Result<(Remote, RemoteReader, Vec<u8>)> {
+    let conn = connect(build, start)?;
     conn.send(SPAWN, &serde_json::to_vec(req).map_err(io::Error::other)?)?;
-    handshake(conn, &build)
+    handshake(conn, build)
+}
+
+/// Joins a session as an extra client, next to the window that owns it (`session` as `Remote::session_ref` wrote
+/// it). It gets the replay and everything after; its ending leaves the session as it is.
+pub fn watch(session: &str) -> io::Result<(Remote, RemoteReader, Vec<u8>)> {
+    let (build, id) = parse_ref(session).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a session"))?;
+    let conn = connect(build, false)?;
+    conn.send(WATCH, &id.to_le_bytes())?;
+    handshake(conn, build)
+}
+
+/// Every live session of this user's host of this build. Empty when no host runs, and for an elevated process (the
+/// elevated host's sessions are not for any device to see).
+pub fn list() -> io::Result<Vec<SessionInfo>> {
+    if elevated() { Ok(Vec::new()) } else { list_in(&build()) }
+}
+
+fn list_in(build: &str) -> io::Result<Vec<SessionInfo>> {
+    let conn = match connect(build, false) {
+        Ok(c) => c,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    conn.send(LIST, &[])?;
+    let mut frames = Frames::new(conn)?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now()).as_millis() as u32;
+        let Some(f) = frames.next(left.max(1))? else { return Err(io::ErrorKind::TimedOut.into()) };
+        match f.kind {
+            LISTED => return serde_json::from_slice(&f.payload).map_err(io::Error::other),
+            ERROR => return Err(io::Error::other(String::from_utf8_lossy(&f.payload).into_owned())),
+            _ => {}
+        }
+    }
 }
 
 /// Takes over a session a window detached (`session` as `Remote::session_ref` wrote it). Fails when it has ended.
@@ -512,6 +596,8 @@ fn start_host() -> io::Result<()> {
 // ---- the host's side -----------------------------------------------------------------------------------------------
 
 struct Session {
+    /// The build of the host that runs it (a process has one host, except in tests).
+    build: String,
     console: Console,
     input: Mutex<Owned>,
     pid: u32,
@@ -523,6 +609,12 @@ struct Inner {
     /// The window attached now, and a count that tells one attachment from the next.
     client: Option<Arc<Conn>>,
     generation: u64,
+    /// The extra clients (by id), which only look and type: their ending changes nothing else.
+    watchers: Vec<(u64, Arc<Conn>)>,
+    watcher_seq: u64,
+    meta: SessionMeta,
+    cols: u16,
+    rows: u16,
     /// Detached: ends at this time unless a window attaches.
     detached_until: Option<Instant>,
     /// The shell ended, with its code when known.
@@ -543,6 +635,19 @@ fn next_id() -> u64 {
 
 fn exit_payload(code: Option<u32>) -> [u8; 8] {
     code.map_or(-1i64, i64::from).to_le_bytes()
+}
+
+impl Inner {
+    /// Sends one frame to every client, under the caller's lock so all see the same order. The owner that fails is
+    /// let go (its reader ends the session, or keeps it detached); a watcher that fails is dropped.
+    fn broadcast(&mut self, kind: u8, payload: &[u8]) {
+        if let Some(c) = &self.client
+            && c.send(kind, payload).is_err()
+        {
+            self.client = None;
+        }
+        self.watchers.retain(|(_, w)| w.send(kind, payload).is_ok());
+    }
 }
 
 impl Session {
@@ -632,7 +737,7 @@ pub fn run(build: &str) {
     let name = wide(OsStr::new(&name));
     let Ok(sec) = PipeSecurity::new() else { return };
     // the first instance can only be made by the first host: a second one leaves quietly
-    let Ok(mut next) = new_instance(&name, &sec, true) else { return };
+    let Ok(next) = new_instance(&name, &sec, true) else { return };
     prune_old_hosts(build);
     std::thread::Builder::new()
         .name("host-reaper".into())
@@ -662,26 +767,58 @@ pub fn run(build: &str) {
             }
         })
         .ok();
+    accept_loop(build, &name, &sec, next);
+}
+
+/// Serves connections on the pipe, starting with the instance `next`, until no new instance can be made.
+fn accept_loop(build: &str, name: &[u16], sec: &PipeSecurity, mut next: HANDLE) {
     loop {
         if accept(next).is_ok() {
             if let Ok(conn) = Conn::new(next) {
                 let conn = Arc::new(conn);
-                let _ = std::thread::Builder::new().name("host-client".into()).spawn(move || serve(conn));
+                let build = build.to_string();
+                let _ = std::thread::Builder::new().name("host-client".into()).spawn(move || serve(conn, &build));
             }
         } else {
             let _ = Owned(next);
         }
-        match new_instance(&name, &sec, false) {
+        match new_instance(name, sec, false) {
             Ok(h) => next = h,
             Err(_) => {
                 std::thread::sleep(Duration::from_millis(200));
-                match new_instance(&name, &sec, false) {
+                match new_instance(name, sec, false) {
                     Ok(h) => next = h,
                     Err(_) => return,
                 }
             }
         }
     }
+}
+
+/// Runs a host's accept loop on a thread, for a build string of the test's own (no reaper, so the process lives on):
+/// returns once the pipe exists.
+#[cfg(test)]
+pub(crate) fn serve_in_thread(build: &str) -> io::Result<()> {
+    let build = build.to_string();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new().name("test-host".into()).spawn(move || {
+        let bound = pipe_name(&build).and_then(|n| {
+            let name = wide(OsStr::new(&n));
+            let sec = PipeSecurity::new()?;
+            let next = new_instance(&name, &sec, true)?;
+            Ok((name, sec, next))
+        });
+        match bound {
+            Ok((name, sec, next)) => {
+                let _ = tx.send(Ok(()));
+                accept_loop(&build, &name, &sec, next);
+            }
+            Err(e) => {
+                let _ = tx.send(Err(e));
+            }
+        }
+    })?;
+    rx.recv().map_err(io::Error::other)?
 }
 
 /// Removes copies of earlier builds no host runs from any more.
@@ -698,9 +835,18 @@ fn prune_old_hosts(build: &str) {
     }
 }
 
-fn serve(conn: Arc<Conn>) {
+/// How a connection takes part in its session.
+enum Role {
+    /// The window that owns it, with the attachment's generation.
+    Owner(u64),
+    /// An extra client, by its id.
+    Watcher(u64),
+}
+
+fn serve(conn: Arc<Conn>, build: &str) {
     let Ok(mut frames) = Frames::new(conn.clone()) else { return };
     let Ok(Some(first)) = frames.next(10_000) else { return };
+    let watching = first.kind == WATCH;
     let (id, session) = match first.kind {
         SPAWN => {
             let req: SpawnRequest = match serde_json::from_slice(&first.payload) {
@@ -710,7 +856,7 @@ fn serve(conn: Arc<Conn>) {
                     return;
                 }
             };
-            match start_session(&req) {
+            match start_session(&req, build) {
                 Ok(s) => s,
                 Err(e) => {
                     let _ = conn.send(ERROR, e.to_string().as_bytes());
@@ -718,26 +864,28 @@ fn serve(conn: Arc<Conn>) {
                 }
             }
         }
-        ATTACH => {
+        ATTACH | WATCH => {
             let id = first.payload.get(..8).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0);
             let found = sessions().lock().unwrap().get(&id).cloned();
             match found {
-                Some(s) if s.inner.lock().unwrap().client.is_none() => (id, s),
+                // a window attaches only to a session no window holds; anyone may watch
+                Some(s) if watching || s.inner.lock().unwrap().client.is_none() => (id, s),
                 _ => {
                     let _ = conn.send(ERROR, b"no such session");
                     return;
                 }
             }
         }
+        LIST => {
+            let _ = conn.send(LISTED, &serde_json::to_vec(&session_infos(build)).unwrap_or_default());
+            return;
+        }
         _ => return,
     };
 
     // attach: the replay and every later output go out under the same lock, in order
-    let generation = {
+    let role = {
         let mut i = session.inner.lock().unwrap();
-        i.generation += 1;
-        i.client = Some(conn.clone());
-        i.detached_until = None;
         let mut ready = [0u8; 12];
         ready[..8].copy_from_slice(&id.to_le_bytes());
         ready[8..12].copy_from_slice(&session.pid.to_le_bytes());
@@ -745,11 +893,25 @@ fn serve(conn: Arc<Conn>) {
         if let Some(code) = i.exit {
             let _ = conn.send(EXIT, &exit_payload(code));
         }
-        if ok.is_err() {
-            i.client = None;
+        if watching {
+            if ok.is_err() {
+                return;
+            }
+            i.watcher_seq += 1;
+            let wid = i.watcher_seq;
+            i.watchers.push((wid, conn.clone()));
+            Role::Watcher(wid)
+        } else {
+            i.generation += 1;
+            i.client = Some(conn.clone());
+            i.detached_until = None;
+            if ok.is_err() {
+                i.client = None;
+            }
+            Role::Owner(i.generation)
         }
-        i.generation
     };
+    let owner = matches!(role, Role::Owner(_));
 
     let mut detached = false;
     // development aid: with `INALTERM_PTY_LOG=<file>` (inherited from the window that started the host), what goes to
@@ -784,33 +946,64 @@ fn serve(conn: Arc<Conn>) {
             RESIZE if f.payload.len() >= 4 => {
                 let cols = u16::from_le_bytes([f.payload[0], f.payload[1]]);
                 let rows = u16::from_le_bytes([f.payload[2], f.payload[3]]);
+                // (not under the lock: resizing can wait for the output to be read, and the reader needs the lock)
                 session.console.resize(cols, rows);
+                let mut i = session.inner.lock().unwrap();
+                i.cols = cols;
+                i.rows = rows;
+                i.broadcast(SIZE, &f.payload[..4]);
             }
-            DETACH => {
+            META if owner => {
+                if let Ok(m) = serde_json::from_slice(&f.payload) {
+                    session.inner.lock().unwrap().meta = m;
+                }
+            }
+            // a watcher lets go by ending, and cannot close what is not its own
+            DETACH if owner => {
                 // the window lets go now, so another can attach at once
                 let secs = f.payload.get(..4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes).unwrap_or(60).min(3600);
                 detached = true;
                 session.inner.lock().unwrap().detached_until = Some(Instant::now() + Duration::from_secs(secs as u64));
                 break;
             }
-            CLOSE => {
+            DETACH => break,
+            CLOSE if owner => {
                 session.close();
             }
             _ => {}
         }
     }
-    // the window is gone: its session ends with it unless it detached
     let mut i = session.inner.lock().unwrap();
-    if i.generation == generation {
-        i.client = None;
-        if !detached {
-            drop(i);
-            session.close();
+    match role {
+        // the window is gone: its session ends with it unless it detached
+        Role::Owner(generation) => {
+            if i.generation == generation {
+                i.client = None;
+                if !detached {
+                    drop(i);
+                    session.close();
+                }
+            }
         }
+        Role::Watcher(wid) => i.watchers.retain(|(w, _)| *w != wid),
     }
 }
 
-fn start_session(req: &SpawnRequest) -> io::Result<(u64, Arc<Session>)> {
+/// Every live session of this host.
+fn session_infos(build: &str) -> Vec<SessionInfo> {
+    let list: Vec<(u64, Arc<Session>)> = sessions().lock().unwrap().iter().filter(|(_, s)| s.build == build).map(|(id, s)| (*id, s.clone())).collect();
+    let mut out: Vec<SessionInfo> = list
+        .into_iter()
+        .map(|(id, s)| {
+            let i = s.inner.lock().unwrap();
+            SessionInfo { session: session_ref(build, id), meta: i.meta.clone(), cols: i.cols, rows: i.rows, watchers: i.watchers.len().min(u16::MAX as usize) as u16 }
+        })
+        .collect();
+    out.sort_by(|a, b| a.session.cmp(&b.session));
+    out
+}
+
+fn start_session(req: &SpawnRequest, build: &str) -> io::Result<(u64, Arc<Session>)> {
     let vars = crate::env::child_env(crate::env::user_environment(), std::env::vars_os(), &req.env);
     let block = crate::env::to_block(&vars);
     let cmdline = conpty::command_line(&req.program, &req.args);
@@ -818,10 +1011,22 @@ fn start_session(req: &SpawnRequest) -> io::Result<(u64, Arc<Session>)> {
     let id = next_id();
     let process = Arc::new(spawned.process);
     let session = Arc::new(Session {
+        build: build.to_string(),
         console: spawned.console.clone(),
         input: Mutex::new(spawned.input),
         pid: spawned.pid,
-        inner: Mutex::new(Inner { replay: Replay::new(REPLAY_BYTES), client: None, generation: 0, detached_until: None, exit: None }),
+        inner: Mutex::new(Inner {
+            replay: Replay::new(REPLAY_BYTES),
+            client: None,
+            generation: 0,
+            watchers: Vec::new(),
+            watcher_seq: 0,
+            meta: SessionMeta::default(),
+            cols: req.cols.max(1),
+            rows: req.rows.max(1),
+            detached_until: None,
+            exit: None,
+        }),
     });
     sessions().lock().unwrap().insert(id, session.clone());
 
@@ -865,12 +1070,8 @@ fn read_session(id: u64, s: &Session, output: Owned, process: &Owned) {
         let chunk = &buf[..n as usize];
         let mut i = s.inner.lock().unwrap();
         i.replay.push(chunk);
-        if let Some(c) = i.client.clone()
-            && c.send(OUTPUT, chunk).is_err()
-        {
-            // the window went without a word: its reader ends the session (or keeps it, detached)
-            i.client = None;
-        }
+        // a window that went without a word is let go: its reader ends the session (or keeps it, detached)
+        i.broadcast(OUTPUT, chunk);
     }
     let mut code = 0u32;
     let code = unsafe {
@@ -882,6 +1083,9 @@ fn read_session(id: u64, s: &Session, output: Owned, process: &Owned) {
         i.exit = Some(code);
         if let Some(c) = i.client.clone() {
             let _ = c.send(EXIT, &exit_payload(code));
+        }
+        for (_, w) in &i.watchers {
+            let _ = w.send(EXIT, &exit_payload(code));
         }
     }
     sessions().lock().unwrap().remove(&id);
@@ -946,6 +1150,126 @@ mod tests {
         let after = read_until(&mut reader, "second-two", 10);
         assert!(after.contains("second-two"), "input reaches a taken-over session: {after:?}");
         remote.send(ToHost::Close).unwrap();
+    }
+
+    /// A host of this test's own (its own build string, so never the user's), and a cmd session in it.
+    fn test_host(name: &str) -> String {
+        let build = format!("t{}-{}-{:x}", name, std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+        serve_in_thread(&build).unwrap();
+        build
+    }
+
+    fn cmd(args: &[&str]) -> SpawnRequest {
+        SpawnRequest { program: r"C:\Windows\System32\cmd.exe".into(), args: args.iter().map(|a| a.to_string()).collect(), cwd: None, env: vec![], cols: 80, rows: 24 }
+    }
+
+    /// What `replay` and the output that follows say, until it holds `needle`.
+    fn heard(replay: &[u8], reader: &mut RemoteReader, needle: &str) -> String {
+        let mut text = String::from_utf8_lossy(replay).into_owned();
+        if !text.contains(needle) {
+            text.push_str(&read_until(reader, needle, 10));
+        }
+        text
+    }
+
+    #[test]
+    fn watch_gets_replay_and_output() {
+        let build = test_host("watch");
+        let (owner, mut owner_reader, owner_replay) = spawn_in(&build, false, &cmd(&["/c", "echo hello & ping -n 4 127.0.0.1 >nul"])).unwrap();
+        let (_watcher, mut watcher_reader, watcher_replay) = watch(&owner.session_ref()).unwrap();
+        let seen = heard(&watcher_replay, &mut watcher_reader, "hello");
+        assert!(seen.contains("hello"), "the watcher hears the session: {seen:?}");
+        let seen = heard(&owner_replay, &mut owner_reader, "hello");
+        assert!(seen.contains("hello"), "the owner still hears it: {seen:?}");
+    }
+
+    #[test]
+    fn input_from_watcher_reaches_shell() {
+        let build = test_host("input");
+        let (owner, mut owner_reader, _) = spawn_in(&build, false, &cmd(&[])).unwrap();
+        let (watcher, mut watcher_reader, _) = watch(&owner.session_ref()).unwrap();
+        watcher.send(ToHost::Input(b"echo w%COMPUTERNAME:~0,0%1\r\n".to_vec())).unwrap();
+        // (the typed line is echoed with the variable unexpanded, so only the shell's answer has "w1")
+        assert!(read_until(&mut watcher_reader, "w1", 10).contains("w1"));
+        assert!(read_until(&mut owner_reader, "w1", 10).contains("w1"));
+        owner.send(ToHost::Close).unwrap();
+    }
+
+    #[test]
+    fn watcher_drop_keeps_session() {
+        let build = test_host("drop");
+        let (owner, mut owner_reader, _) = spawn_in(&build, false, &cmd(&[])).unwrap();
+        let (watcher, watcher_reader, _) = watch(&owner.session_ref()).unwrap();
+        assert_eq!(list_in(&build).unwrap()[0].watchers, 1);
+        drop(watcher_reader);
+        drop(watcher);
+        std::thread::sleep(Duration::from_millis(500));
+        let infos = list_in(&build).unwrap();
+        assert_eq!(infos.len(), 1, "the session lives on");
+        assert_eq!(infos[0].watchers, 0, "the watcher is gone");
+        owner.send(ToHost::Input(b"echo al%COMPUTERNAME:~0,0%ive\r\n".to_vec())).unwrap();
+        // (the typed line is echoed with the variable unexpanded, so only the shell's answer has "alive" whole)
+        let said = read_until(&mut owner_reader, "alive", 10);
+        assert!(said.contains("alive"), "{said:?}");
+        owner.send(ToHost::Close).unwrap();
+    }
+
+    #[test]
+    fn resize_is_reported_to_all() {
+        let build = test_host("size");
+        let (owner, mut owner_reader, _) = spawn_in(&build, false, &cmd(&[])).unwrap();
+        let (watcher, mut watcher_reader, _) = watch(&owner.session_ref()).unwrap();
+        watcher.send(ToHost::Resize(50, 20)).unwrap();
+        for reader in [&mut owner_reader, &mut watcher_reader] {
+            let until = Instant::now() + Duration::from_secs(10);
+            let mut got = None;
+            while got.is_none() && Instant::now() < until {
+                if let Ok(Some(FromHost::Size(c, r))) = reader.next(200) {
+                    got = Some((c, r));
+                }
+            }
+            assert_eq!(got, Some((50, 20)));
+        }
+        let info = &list_in(&build).unwrap()[0];
+        assert_eq!((info.cols, info.rows), (50, 20));
+        owner.send(ToHost::Close).unwrap();
+    }
+
+    #[test]
+    fn meta_shows_in_list() {
+        let build = test_host("meta");
+        let (owner, _reader, _) = spawn_in(&build, false, &cmd(&[])).unwrap();
+        let meta = SessionMeta { title: "t".into(), shell: "cmd".into(), status: "working".into(), ..Default::default() };
+        owner.send(ToHost::Meta(meta.clone())).unwrap();
+        let (_watcher, _wr, _) = watch(&owner.session_ref()).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut infos = list_in(&build).unwrap();
+        while infos[0].meta != meta && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+            infos = list_in(&build).unwrap();
+        }
+        assert_eq!(infos.len(), 1);
+        assert_eq!(infos[0].meta, meta);
+        assert_eq!(infos[0].watchers, 1);
+        assert_eq!(infos[0].session, owner.session_ref());
+        assert_eq!((infos[0].cols, infos[0].rows), (80, 24));
+        owner.send(ToHost::Close).unwrap();
+    }
+
+    #[test]
+    fn owner_ending_still_closes_the_session() {
+        let build = test_host("owner");
+        let (owner, mut owner_reader, replay) = spawn_in(&build, false, &cmd(&[])).unwrap();
+        let (_watcher, _wr, _) = watch(&owner.session_ref()).unwrap();
+        // (closing a pseudoconsole whose shell is still starting can take long: wait for the prompt)
+        assert!(heard(&replay, &mut owner_reader, ">").contains('>'));
+        drop(owner_reader);
+        drop(owner);
+        let until = Instant::now() + Duration::from_secs(10);
+        while !list_in(&build).unwrap().is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(list_in(&build).unwrap().is_empty(), "a window that ends closes its session, watchers or not");
     }
 
     #[test]

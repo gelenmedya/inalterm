@@ -348,6 +348,8 @@ mod win {
                     self.code = code;
                     Got::End
                 }
+                // another client resized the session: not handled yet
+                Ok(Some(FromHost::Size(..))) => Got::Timeout,
                 Ok(None) => Got::Timeout,
                 Err(_) => Got::End,
             }
