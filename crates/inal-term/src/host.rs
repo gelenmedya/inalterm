@@ -1,13 +1,14 @@
-//! The session host: a small background process (`inalterm --session-host`) that owns the pseudoconsoles and the
+//! The session host: a small background process (`inalterm --session-host`) that owns the pseudoterminals and the
 //! shells in them, so a window can go away and a new one take the sessions over. inalterm updates this way without
 //! ending a running program: the window detaches its sessions, the update replaces and restarts inalterm, and the new
 //! window attaches to them again.
 //!
-//! The host runs from a copy outside the install folder (`%LOCALAPPDATA%\inalterm-host\<build>`), because an update
-//! stops every process inside it. One host serves a user's logon session, at a named pipe only that user can open.
-//! It ends a few seconds after its last session.
+//! The host runs from a copy outside the install folder (`%LOCALAPPDATA%\inalterm-host\<build>` on Windows,
+//! `~/Library/Application Support/inalterm/host/<build>` on macOS), because an update replaces the app. One host serves
+//! a user (and on Windows a logon session), at a named pipe (Windows, see `win`) or a Unix domain socket (see `unix`)
+//! only that user can open. It ends a few seconds after its last session.
 //!
-//! Each session is one pipe connection, framed both ways (`kind: u8, length: u32 LE, payload`):
+//! Each session is one connection, framed both ways (`kind: u8, length: u32 LE, payload`):
 //! - to the host: `Spawn` (first; JSON), `Attach` (first; the id), `Watch` (first; the id) or `List` (first), then
 //!   `Input`, `Resize`, `Meta` (JSON), `Detach`, `Close`;
 //! - from the host: `Ready` (the id), `Replay` (the state and recent output, once), `Output`, `Size`, `Exit`, `Error`;
@@ -19,39 +20,32 @@
 //! A session has one owner (the connection that spawned or attached it) and any number of watchers (`Watch`): another
 //! device looking at the same shell. Output and size reports go to all of them, input and resizes from any apply, and
 //! a watcher going away never closes the session.
-
-#![cfg(windows)]
+//!
+//! This file is the part both platforms share: the frames, the session table and its rules. The transport and the
+//! pseudoterminal are in `win` and `unix`, behind the same functions.
 
 use std::collections::HashMap;
-use std::ffi::OsStr;
 use std::io;
-use std::os::windows::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::{
-    ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE,
-    HANDLE, HLOCAL, LocalFree, STILL_ACTIVE, WAIT_TIMEOUT,
-};
-use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
-use windows::Win32::Security::{GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenSessionId, TokenUser};
-use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_NONE, OPEN_EXISTING,
-    FindClose, FindFirstFileW, FindNextFileW, PIPE_ACCESS_DUPLEX, ReadFile, WIN32_FIND_DATAW, WriteFile,
-};
-use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED};
-use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
-    PIPE_WAIT, WaitNamedPipeW,
-};
-use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject};
-use windows::core::{PCWSTR, PWSTR};
 
-use crate::conpty::{self, Console, Owned};
 use crate::replay::Replay;
+
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod win;
+#[cfg(unix)]
+use unix as sys;
+#[cfg(windows)]
+use win as sys;
+
+pub use sys::{elevated, is_host_copy, list, run};
+use sys::{Conn, Frames, Pty, connect};
 
 /// Bumped when the frames change: a window then starts a host of its own kind next to an older one.
 const PROTOCOL: u32 = 2;
@@ -120,70 +114,8 @@ pub struct SessionInfo {
     pub watchers: u16,
 }
 
-fn wide(s: &OsStr) -> Vec<u16> {
-    s.encode_wide().chain(std::iter::once(0)).collect()
-}
-
-// ---- identity and the pipe's name ----------------------------------------------------------------------------------
-
-/// This user's SID as text, and the logon session's id.
-fn identity() -> io::Result<(String, u32)> {
-    unsafe {
-        let mut token = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
-        let token = Owned(token);
-        let mut len = 0u32;
-        let _ = GetTokenInformation(token.0, TokenUser, None, 0, &mut len);
-        let mut buf = vec![0u8; len as usize];
-        GetTokenInformation(token.0, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len)?;
-        let user = &*(buf.as_ptr() as *const TOKEN_USER);
-        let mut text = PWSTR::null();
-        ConvertSidToStringSidW(user.User.Sid, &mut text)?;
-        let sid = text.to_string().unwrap_or_default();
-        let _ = LocalFree(Some(HLOCAL(text.0.cast())));
-        let mut session = 0u32;
-        let mut got = 0u32;
-        GetTokenInformation(token.0, TokenSessionId, Some((&mut session as *mut u32).cast()), 4, &mut got)?;
-        Ok((sid, session))
-    }
-}
-
-fn fnv(s: &str) -> u64 {
-    s.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
-}
-
-/// What every pipe of this user's hosts (this logon session, any build) starts with, without `\\.\pipe\`.
-fn pipe_prefix() -> io::Result<String> {
-    static ID: OnceLock<Result<(String, u32), String>> = OnceLock::new();
-    let (sid, session) = ID.get_or_init(|| identity().map_err(|e| e.to_string())).clone().map_err(io::Error::other)?;
-    Ok(format!("inalterm-host-{PROTOCOL}-{session}-{:016x}-", fnv(&sid)))
-}
-
-/// The pipe of build `build`'s host for this user and logon session. Each build has a host of its own: new shells go
-/// to the newest, a session taken over after an update stays with the host that started it, and an older host ends
-/// with its last session (so a host's fixes reach everyone without ending anything).
-fn pipe_name(build: &str) -> io::Result<String> {
-    // an elevated window has a host of its own: its shells run as administrator, and no other window may reach them
-    let admin = if elevated() { "-admin" } else { "" };
-    Ok(format!(r"\\.\pipe\{}{build}{admin}", pipe_prefix()?))
-}
-
-/// Whether this process runs elevated (as administrator).
-pub fn elevated() -> bool {
-    static E: OnceLock<bool> = OnceLock::new();
-    *E.get_or_init(|| unsafe {
-        use windows::Win32::Security::{TOKEN_ELEVATION, TokenElevation};
-        let mut token = HANDLE::default();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
-            return false;
-        }
-        let token = Owned(token);
-        let mut e = TOKEN_ELEVATION::default();
-        let mut len = 0u32;
-        GetTokenInformation(token.0, TokenElevation, Some((&mut e as *mut TOKEN_ELEVATION).cast()), std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut len).is_ok()
-            && e.TokenIsElevated != 0
-    })
-}
+/// A wait with no end (`INFINITE` on Windows).
+const FOREVER: u32 = u32::MAX;
 
 /// This build's name: its version, size and time, as the host folder and the pipe spell it.
 pub fn build() -> String {
@@ -209,44 +141,31 @@ fn parse_ref(r: &str) -> Option<(&str, u64)> {
     Some((build, id.parse().ok()?))
 }
 
-// ---- an overlapped pipe connection ---------------------------------------------------------------------------------
+/// One frame: its kind and payload.
+pub struct Frame {
+    pub kind: u8,
+    pub payload: Vec<u8>,
+}
 
-/// A pipe connection one thread can read while another writes (overlapped I/O, each call waiting for itself).
-pub struct Conn {
-    h: Owned,
-    write: Mutex<Owned>,
+/// Takes the first whole frame off `buf`, if one is there.
+fn take_frame(buf: &mut Vec<u8>) -> io::Result<Option<Frame>> {
+    if buf.len() < 5 {
+        return Ok(None);
+    }
+    let len = u32::from_le_bytes(buf[1..5].try_into().unwrap()) as usize;
+    if len > MAX_FRAME {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+    }
+    if buf.len() < 5 + len {
+        return Ok(None);
+    }
+    let kind = buf[0];
+    let payload = buf[5..5 + len].to_vec();
+    buf.drain(..5 + len);
+    Ok(Some(Frame { kind, payload }))
 }
 
 impl Conn {
-    fn new(h: HANDLE) -> io::Result<Conn> {
-        let ev = unsafe { CreateEventW(None, true, false, None)? };
-        Ok(Conn { h: Owned(h), write: Mutex::new(Owned(ev)) })
-    }
-
-    /// Writes all of `data` (frames are written whole: the lock keeps two from mixing).
-    fn write_all(&self, data: &[u8]) -> io::Result<()> {
-        let ev = self.write.lock().unwrap();
-        let mut rest = data;
-        while !rest.is_empty() {
-            let chunk = &rest[..rest.len().min(1 << 20)];
-            let mut ov = OVERLAPPED { hEvent: ev.0, ..Default::default() };
-            let mut n = 0u32;
-            unsafe {
-                match WriteFile(self.h.0, Some(chunk), None, Some(&mut ov)) {
-                    Ok(()) => {}
-                    Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {}
-                    Err(e) => return Err(e.into()),
-                }
-                GetOverlappedResult(self.h.0, &ov, &mut n, true)?;
-            }
-            if n == 0 {
-                return Err(io::ErrorKind::BrokenPipe.into());
-            }
-            rest = &rest[n as usize..];
-        }
-        Ok(())
-    }
-
     fn send(&self, kind: u8, payload: &[u8]) -> io::Result<()> {
         let mut frame = Vec::with_capacity(5 + payload.len());
         frame.push(kind);
@@ -256,101 +175,7 @@ impl Conn {
     }
 }
 
-/// Reads frames off a connection, with a timeout: a read stays pending across calls, so nothing is lost when one
-/// times out.
-pub struct Frames {
-    conn: Arc<Conn>,
-    ev: Owned,
-    ov: Box<OVERLAPPED>,
-    rbuf: Box<[u8]>,
-    pending: bool,
-    buf: Vec<u8>,
-    ended: bool,
-}
-
-/// One frame: its kind and payload.
-pub struct Frame {
-    pub kind: u8,
-    pub payload: Vec<u8>,
-}
-
-// the OVERLAPPED's event is this reader's own and moves with it: one thread uses it at a time
-unsafe impl Send for Frames {}
-
-impl Frames {
-    fn new(conn: Arc<Conn>) -> io::Result<Frames> {
-        let ev = Owned(unsafe { CreateEventW(None, true, false, None)? });
-        Ok(Frames { conn, ev, ov: Box::default(), rbuf: vec![0u8; 256 * 1024].into_boxed_slice(), pending: false, buf: Vec::new(), ended: false })
-    }
-
-    fn take_frame(&mut self) -> io::Result<Option<Frame>> {
-        if self.buf.len() < 5 {
-            return Ok(None);
-        }
-        let len = u32::from_le_bytes(self.buf[1..5].try_into().unwrap()) as usize;
-        if len > MAX_FRAME {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
-        }
-        if self.buf.len() < 5 + len {
-            return Ok(None);
-        }
-        let kind = self.buf[0];
-        let payload = self.buf[5..5 + len].to_vec();
-        self.buf.drain(..5 + len);
-        Ok(Some(Frame { kind, payload }))
-    }
-
-    /// The next frame; `Ok(None)` when `wait_ms` passed first. An error once the other end is gone.
-    pub fn next(&mut self, wait_ms: u32) -> io::Result<Option<Frame>> {
-        loop {
-            if let Some(f) = self.take_frame()? {
-                return Ok(Some(f));
-            }
-            if self.ended {
-                return Err(io::ErrorKind::BrokenPipe.into());
-            }
-            if !self.pending {
-                *self.ov = OVERLAPPED { hEvent: self.ev.0, ..Default::default() };
-                match unsafe { ReadFile(self.conn.h.0, Some(&mut self.rbuf), None, Some(&mut *self.ov)) } {
-                    Ok(()) => {}
-                    Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {}
-                    Err(_) => {
-                        self.ended = true;
-                        continue;
-                    }
-                }
-                self.pending = true;
-            }
-            let mut n = 0u32;
-            match unsafe { GetOverlappedResultEx(self.conn.h.0, &*self.ov, &mut n, wait_ms, false) } {
-                Ok(()) => {
-                    self.pending = false;
-                    if n == 0 {
-                        continue;
-                    }
-                    self.buf.extend_from_slice(&self.rbuf[..n as usize]);
-                }
-                Err(e) if e.code() == windows::core::HRESULT::from_win32(WAIT_TIMEOUT.0) => return Ok(None),
-                Err(_) => {
-                    self.pending = false;
-                    self.ended = true;
-                }
-            }
-        }
-    }
-}
-
-impl Drop for Frames {
-    fn drop(&mut self) {
-        if self.pending {
-            unsafe {
-                let _ = CancelIoEx(self.conn.h.0, Some(&*self.ov));
-                let mut n = 0u32;
-                let _ = GetOverlappedResult(self.conn.h.0, &*self.ov, &mut n, true);
-            }
-        }
-    }
-}
+// ---- the window's side ---------------------------------------------------------------------------------------------
 
 // ---- the window's side ---------------------------------------------------------------------------------------------
 
@@ -430,38 +255,6 @@ impl RemoteReader {
     }
 }
 
-/// Opens a connection to build `build`'s host; `start` starts it first if it isn't running (this build's only).
-fn connect(build: &str, start: bool) -> io::Result<Arc<Conn>> {
-    let name = pipe_name(build)?;
-    let w = wide(OsStr::new(&name));
-    let mut started = false;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let h = unsafe {
-            CreateFileW(PCWSTR(w.as_ptr()), (GENERIC_READ | GENERIC_WRITE).0, FILE_SHARE_NONE, None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None)
-        };
-        match h {
-            Ok(h) => return Conn::new(h).map(Arc::new),
-            Err(e) if e.code() == ERROR_PIPE_BUSY.to_hresult() => unsafe {
-                let _ = WaitNamedPipeW(PCWSTR(w.as_ptr()), 1000);
-            },
-            Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {
-                if !start {
-                    return Err(io::Error::new(io::ErrorKind::NotFound, "that session host has ended"));
-                }
-                if !started {
-                    start_host()?;
-                    started = true;
-                }
-                std::thread::sleep(Duration::from_millis(30));
-            }
-            Err(e) => return Err(e.into()),
-        }
-        if Instant::now() > deadline {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "the session host did not answer"));
-        }
-    }
-}
 
 /// Waits for `Ready` and `Replay`.
 fn handshake(conn: Arc<Conn>, build: &str) -> io::Result<(Remote, RemoteReader, Vec<u8>)> {
@@ -511,16 +304,10 @@ pub fn watch(session: &str) -> io::Result<(Remote, RemoteReader, Vec<u8>)> {
     handshake(conn, build)
 }
 
-/// Every live session of this user's hosts: this build's and any older build's that still runs (after an update a window's
-/// earlier sessions stay with the host that started them). Empty when no host runs, and for an elevated process (the
-/// elevated host's sessions are not for any device to see). A host that does not answer is skipped; an error comes only
-/// when none did.
-pub fn list() -> io::Result<Vec<SessionInfo>> {
-    if elevated() {
-        return Ok(Vec::new());
-    }
+/// Asks the hosts of `builds` and this build's own for their sessions, together. A host that does not answer is skipped;
+/// an error comes only when none did.
+fn list_builds(mut builds: Vec<String>) -> io::Result<Vec<SessionInfo>> {
     let own = build();
-    let mut builds = pipe_prefix().map(|p| hosts_in(&pipe_names(), &p)).unwrap_or_default();
     if !builds.contains(&own) {
         builds.push(own);
     }
@@ -543,8 +330,8 @@ pub fn list() -> io::Result<Vec<SessionInfo>> {
     }
 }
 
-/// The builds whose (non-administrator) hosts have a pipe among `names` (pipe names without `\\.\pipe\`), starting with
-/// `prefix` (`pipe_prefix`), once each, in the order found.
+/// The builds whose (non-administrator) hosts have a pipe or socket among `names`, starting with `prefix` (and, for
+/// sockets, `.sock` taken off first), once each, in the order found.
 fn hosts_in(names: &[String], prefix: &str) -> Vec<String> {
     let mut builds: Vec<String> = Vec::new();
     for name in names {
@@ -559,25 +346,6 @@ fn hosts_in(names: &[String], prefix: &str) -> Vec<String> {
         }
     }
     builds
-}
-
-/// The names of the named pipes that exist (`\\.\pipe\*`), without the folder.
-fn pipe_names() -> Vec<String> {
-    let pattern = wide(OsStr::new(r"\\.\pipe\*"));
-    let mut data = WIN32_FIND_DATAW::default();
-    let mut names = Vec::new();
-    unsafe {
-        let Ok(find) = FindFirstFileW(PCWSTR(pattern.as_ptr()), &mut data) else { return names };
-        loop {
-            let len = data.cFileName.iter().position(|&c| c == 0).unwrap_or(data.cFileName.len());
-            names.push(String::from_utf16_lossy(&data.cFileName[..len]));
-            if FindNextFileW(find, &mut data).is_err() {
-                break;
-            }
-        }
-        let _ = FindClose(find);
-    }
-    names
 }
 
 fn list_in(build: &str) -> io::Result<Vec<SessionInfo>> {
@@ -614,60 +382,14 @@ pub fn enabled() -> bool {
     !cfg!(test) && std::env::var_os("INALTERM_NO_HOST").is_none_or(|v| v.is_empty() || v == "0")
 }
 
-/// The folder the host runs from: a copy of this build outside the install folder.
-fn host_dir() -> io::Result<(PathBuf, PathBuf)> {
-    let exe = std::env::current_exe()?;
-    let from = exe.parent().ok_or_else(|| io::Error::other("no folder"))?.to_path_buf();
-    let root = dirs::data_local_dir().ok_or_else(|| io::Error::other("no local app data"))?.join("inalterm-host");
-    Ok((from, root.join(build())))
-}
-
-/// Copies this build to the host folder (once) and starts it there.
-fn start_host() -> io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    let (from, dir) = host_dir()?;
-    let exe_name = std::env::current_exe()?.file_name().map(|n| n.to_owned()).unwrap_or_else(|| "inalterm.exe".into());
-    if !dir.join(&exe_name).is_file() {
-        let tmp = dir.with_extension("tmp");
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp)?;
-        std::fs::copy(from.join(&exe_name), tmp.join(&exe_name))?;
-        for f in ["conpty.dll", "OpenConsole.exe"] {
-            if from.join(f).is_file() {
-                std::fs::copy(from.join(f), tmp.join(f))?;
-            }
-        }
-        if std::fs::rename(&tmp, &dir).is_err() && !dir.join(&exe_name).is_file() {
-            return Err(io::Error::other("could not set up the session host"));
-        }
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-    // A hidden console, and no new process group (that turns Ctrl+C off in everything the host starts); out of the
-    // window's job when allowed, so the host outlives the window whatever started it
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-    let build = build();
-    let run = |flags: u32| {
-        std::process::Command::new(dir.join(&exe_name))
-            .arg(ARG)
-            .arg(&build)
-            .current_dir(&dir)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .creation_flags(flags)
-            .spawn()
-    };
-    run(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| run(CREATE_NO_WINDOW)).map(|_| ())
-}
+// ---- the host's side -----------------------------------------------------------------------------------------------
 
 // ---- the host's side -----------------------------------------------------------------------------------------------
 
 struct Session {
     /// The build of the host that runs it (a process has one host, except in tests).
     build: String,
-    console: Console,
-    input: Mutex<Owned>,
+    pty: Pty,
     pid: u32,
     inner: Mutex<Inner>,
 }
@@ -720,187 +442,55 @@ impl Inner {
 
 impl Session {
     fn close(&self) {
-        let console = self.console.clone();
-        // closing can wait for the output to be read: the reader goes on meanwhile
-        let _ = std::thread::Builder::new().name("host-close".into()).spawn(move || console.close());
+        self.pty.close();
+    }
+
+    /// Output of the shell: into the replay and to every client. A window that went without a word is let go: its
+    /// reader ends the session (or keeps it, detached).
+    fn output(&self, chunk: &[u8]) {
+        let mut i = self.inner.lock().unwrap();
+        i.replay.push(chunk);
+        i.broadcast(OUTPUT, chunk);
     }
 }
 
-/// The security a pipe instance gets: this user and SYSTEM only.
-struct PipeSecurity {
-    sa: SECURITY_ATTRIBUTES,
-    sd: PSECURITY_DESCRIPTOR,
+/// Puts a session the platform started into the table.
+fn new_session(build: &str, pty: Pty, pid: u32, cols: u16, rows: u16) -> (u64, Arc<Session>) {
+    let id = next_id();
+    let session = Arc::new(Session {
+        build: build.to_string(),
+        pty,
+        pid,
+        inner: Mutex::new(Inner {
+            replay: Replay::new(REPLAY_BYTES),
+            client: None,
+            generation: 0,
+            watchers: Vec::new(),
+            watcher_seq: 0,
+            meta: SessionMeta::default(),
+            cols,
+            rows,
+            detached_until: None,
+            exit: None,
+        }),
+    });
+    sessions().lock().unwrap().insert(id, session.clone());
+    (id, session)
 }
 
-impl PipeSecurity {
-    fn new() -> io::Result<PipeSecurity> {
-        let (sid, _) = identity()?;
-        // elevated: a high integrity label, so a process of this user that is not elevated can neither read nor write it
-        let label = if elevated() { "S:(ML;;NWNR;;;HI)" } else { "" };
-        let sddl = wide(OsStr::new(&format!("D:P(A;;GA;;;{sid})(A;;GA;;;SY){label}")));
-        let mut sd = PSECURITY_DESCRIPTOR::default();
-        unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(sddl.as_ptr()), SDDL_REVISION_1, &mut sd, None)? };
-        let sa = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd.0, bInheritHandle: false.into() };
-        Ok(PipeSecurity { sa, sd })
-    }
-}
-
-impl Drop for PipeSecurity {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = LocalFree(Some(HLOCAL(self.sd.0)));
+/// The shell ended (its last output was read): every client hears its code, and the session leaves the table.
+fn ended(id: u64, s: &Session, code: Option<u32>) {
+    {
+        let mut i = s.inner.lock().unwrap();
+        i.exit = Some(code);
+        if let Some(c) = i.client.clone() {
+            let _ = c.send(EXIT, &exit_payload(code));
+        }
+        for (_, w) in &i.watchers {
+            let _ = w.send(EXIT, &exit_payload(code));
         }
     }
-}
-
-fn new_instance(name: &[u16], sec: &PipeSecurity, first: bool) -> io::Result<HANDLE> {
-    let mut mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
-    if first {
-        mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
-    }
-    let h = unsafe {
-        CreateNamedPipeW(
-            PCWSTR(name.as_ptr()),
-            FILE_FLAGS_AND_ATTRIBUTES(mode.0),
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-            PIPE_UNLIMITED_INSTANCES,
-            256 * 1024,
-            256 * 1024,
-            0,
-            Some(&sec.sa),
-        )
-    };
-    if h.is_invalid() { Err(io::Error::last_os_error()) } else { Ok(h) }
-}
-
-fn accept(h: HANDLE) -> io::Result<()> {
-    unsafe {
-        let ev = Owned(CreateEventW(None, true, false, None)?);
-        let mut ov = OVERLAPPED { hEvent: ev.0, ..Default::default() };
-        match ConnectNamedPipe(h, Some(&mut ov)) {
-            Ok(()) => Ok(()),
-            Err(e) if e.code() == ERROR_PIPE_CONNECTED.to_hresult() => Ok(()),
-            Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {
-                let mut n = 0u32;
-                GetOverlappedResult(h, &ov, &mut n, true)?;
-                Ok(())
-            }
-            Err(e) => Err(e.into()),
-        }
-    }
-}
-
-/// Runs build `build`'s host until it has had no session for a while. Returns at once when that host already runs.
-pub fn run(build: &str) {
-    // the host itself never ends on a console signal (a Ctrl+C meant for a shell must not take every session down);
-    // the shells get Ctrl+C as usual (see `conpty::spawn`)
-    unsafe extern "system" fn keep(event: u32) -> windows::core::BOOL {
-        // Ctrl+C and Ctrl+Break: ignored; closing, logoff and shutdown: the default (end)
-        (event <= 1).into()
-    }
-    unsafe {
-        let _ = windows::Win32::System::Console::SetConsoleCtrlHandler(Some(keep), true);
-    }
-    let Ok(name) = pipe_name(build) else { return };
-    let name = wide(OsStr::new(&name));
-    let Ok(sec) = PipeSecurity::new() else { return };
-    // the first instance can only be made by the first host: a second one leaves quietly
-    let Ok(next) = new_instance(&name, &sec, true) else { return };
-    prune_old_hosts(build);
-    std::thread::Builder::new()
-        .name("host-reaper".into())
-        .spawn(|| {
-            let mut idle_since = Some(Instant::now());
-            loop {
-                std::thread::sleep(Duration::from_secs(1));
-                let now = Instant::now();
-                let list: Vec<Arc<Session>> = sessions().lock().unwrap().values().cloned().collect();
-                for s in &list {
-                    let expired = {
-                        let i = s.inner.lock().unwrap();
-                        i.client.is_none() && i.detached_until.is_some_and(|t| t <= now)
-                    };
-                    if expired {
-                        s.close();
-                    }
-                }
-                if list.is_empty() {
-                    let since = *idle_since.get_or_insert(now);
-                    if now - since >= IDLE_EXIT {
-                        std::process::exit(0);
-                    }
-                } else {
-                    idle_since = None;
-                }
-            }
-        })
-        .ok();
-    accept_loop(build, &name, &sec, next);
-}
-
-/// Serves connections on the pipe, starting with the instance `next`, until no new instance can be made.
-fn accept_loop(build: &str, name: &[u16], sec: &PipeSecurity, mut next: HANDLE) {
-    loop {
-        if accept(next).is_ok() {
-            if let Ok(conn) = Conn::new(next) {
-                let conn = Arc::new(conn);
-                let build = build.to_string();
-                let _ = std::thread::Builder::new().name("host-client".into()).spawn(move || serve(conn, &build));
-            }
-        } else {
-            let _ = Owned(next);
-        }
-        match new_instance(name, sec, false) {
-            Ok(h) => next = h,
-            Err(_) => {
-                std::thread::sleep(Duration::from_millis(200));
-                match new_instance(name, sec, false) {
-                    Ok(h) => next = h,
-                    Err(_) => return,
-                }
-            }
-        }
-    }
-}
-
-/// Runs a host's accept loop on a thread, for a build string of the test's own (no reaper, so the process lives on):
-/// returns once the pipe exists.
-#[cfg(test)]
-pub(crate) fn serve_in_thread(build: &str) -> io::Result<()> {
-    let build = build.to_string();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new().name("test-host".into()).spawn(move || {
-        let bound = pipe_name(&build).and_then(|n| {
-            let name = wide(OsStr::new(&n));
-            let sec = PipeSecurity::new()?;
-            let next = new_instance(&name, &sec, true)?;
-            Ok((name, sec, next))
-        });
-        match bound {
-            Ok((name, sec, next)) => {
-                let _ = tx.send(Ok(()));
-                accept_loop(&build, &name, &sec, next);
-            }
-            Err(e) => {
-                let _ = tx.send(Err(e));
-            }
-        }
-    })?;
-    rx.recv().map_err(io::Error::other)?
-}
-
-/// Removes copies of earlier builds no host runs from any more.
-fn prune_old_hosts(build: &str) {
-    let Some(root) = dirs::data_local_dir().map(|d| d.join("inalterm-host")) else { return };
-    let mine = root.join(build);
-    let Ok(dir) = std::fs::read_dir(&root) else { return };
-    for e in dir.flatten() {
-        let p = e.path();
-        if p != mine && p.is_dir() {
-            // a host still running from it keeps its exe locked, and the removal fails: fine
-            let _ = std::fs::remove_file(p.join("inalterm.exe")).and_then(|_| std::fs::remove_dir_all(&p));
-        }
-    }
+    sessions().lock().unwrap().remove(&id);
 }
 
 /// How a connection takes part in its session.
@@ -924,7 +514,7 @@ fn serve(conn: Arc<Conn>, build: &str) {
                     return;
                 }
             };
-            match start_session(&req, build) {
+            match sys::start_session(&req, build) {
                 Ok(s) => s,
                 Err(e) => {
                     let _ = conn.send(ERROR, e.to_string().as_bytes());
@@ -990,7 +580,7 @@ fn serve(conn: Arc<Conn>, build: &str) {
         std::fs::OpenOptions::new().append(true).create(true).open(p).ok()
     });
     loop {
-        let f = match frames.next(INFINITE) {
+        let f = match frames.next(FOREVER) {
             Ok(Some(f)) => f,
             Ok(None) => continue,
             Err(_) => break,
@@ -1001,21 +591,13 @@ fn serve(conn: Arc<Conn>, build: &str) {
                 if let Some(f) = &mut log {
                     let _ = std::io::Write::write_all(f, &frame_payload);
                 }
-                let input = session.input.lock().unwrap();
-                let mut rest: &[u8] = &f.payload;
-                while !rest.is_empty() {
-                    let mut n = 0u32;
-                    if unsafe { WriteFile(input.0, Some(rest), Some(&mut n), None) }.is_err() || n == 0 {
-                        break;
-                    }
-                    rest = &rest[n as usize..];
-                }
+                session.pty.write(&f.payload);
             }
             RESIZE if f.payload.len() >= 4 => {
                 let cols = u16::from_le_bytes([f.payload[0], f.payload[1]]);
                 let rows = u16::from_le_bytes([f.payload[2], f.payload[3]]);
                 // (not under the lock: resizing can wait for the output to be read, and the reader needs the lock)
-                session.console.resize(cols, rows);
+                session.pty.resize(cols, rows);
                 let mut i = session.inner.lock().unwrap();
                 i.cols = cols;
                 i.rows = rows;
@@ -1071,106 +653,14 @@ fn session_infos(build: &str) -> Vec<SessionInfo> {
     out
 }
 
-fn start_session(req: &SpawnRequest, build: &str) -> io::Result<(u64, Arc<Session>)> {
-    let vars = crate::env::child_env(crate::env::user_environment(), std::env::vars_os(), &req.env);
-    let block = crate::env::to_block(&vars);
-    let cmdline = conpty::command_line(&req.program, &req.args);
-    let spawned = conpty::spawn(&cmdline, req.cwd.as_deref().filter(|p| p.is_dir()), &block, req.cols.max(1), req.rows.max(1), conpty::api().flags())?;
-    let id = next_id();
-    let process = Arc::new(spawned.process);
-    let session = Arc::new(Session {
-        build: build.to_string(),
-        console: spawned.console.clone(),
-        input: Mutex::new(spawned.input),
-        pid: spawned.pid,
-        inner: Mutex::new(Inner {
-            replay: Replay::new(REPLAY_BYTES),
-            client: None,
-            generation: 0,
-            watchers: Vec::new(),
-            watcher_seq: 0,
-            meta: SessionMeta::default(),
-            cols: req.cols.max(1),
-            rows: req.rows.max(1),
-            detached_until: None,
-            exit: None,
-        }),
-    });
-    sessions().lock().unwrap().insert(id, session.clone());
-
-    // the shell ends: its pseudoconsole closes, so the output pipe ends after the last bytes
-    let console = spawned.console.clone();
-    let p = process.clone();
-    std::thread::Builder::new().name("host-wait".into()).spawn(move || {
-        unsafe { WaitForSingleObject(p.0, INFINITE) };
-        console.close();
-    })?;
-
-    let s = session.clone();
-    let output = spawned.output;
-    std::thread::Builder::new().name("host-read".into()).spawn(move || {
-        read_session(id, &s, output, &process);
-    })?;
-    Ok((id, session))
-}
-
-/// Reads a session's output into its replay and to its window, until the shell ends.
-fn read_session(id: u64, s: &Session, output: Owned, process: &Owned) {
-    let Ok(ev) = (unsafe { CreateEventW(None, true, false, None) }) else { return };
-    let ev = Owned(ev);
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        let mut ov = OVERLAPPED { hEvent: ev.0, ..Default::default() };
-        let mut n = 0u32;
-        let ok = unsafe {
-            match ReadFile(output.0, Some(&mut buf), None, Some(&mut ov)) {
-                Ok(()) => true,
-                Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => true,
-                Err(_) => false,
-            }
-        } && unsafe { GetOverlappedResult(output.0, &ov, &mut n, true) }.is_ok();
-        if !ok {
-            break;
-        }
-        if n == 0 {
-            continue;
-        }
-        let chunk = &buf[..n as usize];
-        let mut i = s.inner.lock().unwrap();
-        i.replay.push(chunk);
-        // a window that went without a word is let go: its reader ends the session (or keeps it, detached)
-        i.broadcast(OUTPUT, chunk);
-    }
-    let mut code = 0u32;
-    let code = unsafe {
-        WaitForSingleObject(process.0, 1000);
-        (GetExitCodeProcess(process.0, &mut code).is_ok() && code != STILL_ACTIVE.0 as u32).then_some(code)
-    };
-    {
-        let mut i = s.inner.lock().unwrap();
-        i.exit = Some(code);
-        if let Some(c) = i.client.clone() {
-            let _ = c.send(EXIT, &exit_payload(code));
-        }
-        for (_, w) in &i.watchers {
-            let _ = w.send(EXIT, &exit_payload(code));
-        }
-    }
-    sessions().lock().unwrap().remove(&id);
-    let _ = ERROR_BROKEN_PIPE;
-}
-
-/// Whether `path` is inside the folder hosts run from (for tests and diagnostics).
-pub fn is_host_copy(path: &Path) -> bool {
-    dirs::data_local_dir().is_some_and(|d| path.starts_with(d.join("inalterm-host")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn the_pipe_is_per_user_session_protocol_and_build() {
+        use sys::pipe_name;
         let n = pipe_name("0.1.3-ab-cd").unwrap();
         // an elevated process (a CI runner, an administrator window) has a host of its own
         let end = if elevated() { "-0.1.3-ab-cd-admin" } else { "-0.1.3-ab-cd" };
@@ -1203,9 +693,10 @@ mod tests {
     }
 
     /// The enumeration of `\\.\pipe\` works (Windows always has some pipes open).
+    #[cfg(windows)]
     #[test]
     fn pipe_names_lists_the_pipes() {
-        assert!(!pipe_names().is_empty());
+        assert!(!sys::pipe_names().is_empty());
     }
 
     #[test]
@@ -1230,6 +721,7 @@ mod tests {
 
     /// Against a running host (start inalterm first): a session survives its window, and takes input after it is
     /// taken over. `cargo test -p inal-term host_round_trip -- --ignored`
+    #[cfg(windows)]
     #[test]
     #[ignore]
     fn host_round_trip() {
@@ -1253,12 +745,38 @@ mod tests {
     /// A host of this test's own (its own build string, so never the user's), and a cmd session in it.
     fn test_host(name: &str) -> String {
         let build = format!("t{}-{}-{:x}", name, std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
-        serve_in_thread(&build).unwrap();
+        sys::serve_in_thread(&build).unwrap();
         build
     }
 
+    /// The platform's plain shell: cmd on Windows, sh elsewhere (with `args`, it runs them and ends).
+    #[cfg(windows)]
     fn cmd(args: &[&str]) -> SpawnRequest {
         SpawnRequest { program: r"C:\Windows\System32\cmd.exe".into(), args: args.iter().map(|a| a.to_string()).collect(), cwd: None, env: vec![], cols: 80, rows: 24 }
+    }
+
+    #[cfg(unix)]
+    fn cmd(args: &[&str]) -> SpawnRequest {
+        SpawnRequest { program: "/bin/sh".into(), args: args.iter().map(|a| a.to_string()).collect(), cwd: None, env: vec![], cols: 80, rows: 24 }
+    }
+
+    /// A line that makes the shell print `a` and `b` joined, while the echoed line itself does not hold them joined.
+    #[cfg(windows)]
+    fn say(a: &str, b: &str) -> Vec<u8> {
+        format!("echo {a}%COMPUTERNAME:~0,0%{b}\r\n").into_bytes()
+    }
+
+    #[cfg(unix)]
+    fn say(a: &str, b: &str) -> Vec<u8> {
+        format!("echo {a}''{b}\r").into_bytes()
+    }
+
+    /// `cmd(&[])`'s prompt ends with this.
+    const PROMPT: &str = if cfg!(windows) { ">" } else { "$" };
+
+    /// A command that prints hello and lives a few seconds more.
+    fn hello_then_wait() -> SpawnRequest {
+        if cfg!(windows) { cmd(&["/c", "echo hello & ping -n 4 127.0.0.1 >nul"]) } else { cmd(&["-c", "echo hello; sleep 3"]) }
     }
 
     /// What `replay` and the output that follows say, until it holds `needle`.
@@ -1273,7 +791,7 @@ mod tests {
     #[test]
     fn watch_gets_replay_and_output() {
         let build = test_host("watch");
-        let (owner, mut owner_reader, owner_replay) = spawn_in(&build, false, &cmd(&["/c", "echo hello & ping -n 4 127.0.0.1 >nul"])).unwrap();
+        let (owner, mut owner_reader, owner_replay) = spawn_in(&build, false, &hello_then_wait()).unwrap();
         let (_watcher, mut watcher_reader, watcher_replay) = watch(&owner.session_ref()).unwrap();
         let seen = heard(&watcher_replay, &mut watcher_reader, "hello");
         assert!(seen.contains("hello"), "the watcher hears the session: {seen:?}");
@@ -1286,7 +804,7 @@ mod tests {
         let build = test_host("input");
         let (owner, mut owner_reader, _) = spawn_in(&build, false, &cmd(&[])).unwrap();
         let (watcher, mut watcher_reader, _) = watch(&owner.session_ref()).unwrap();
-        watcher.send(ToHost::Input(b"echo w%COMPUTERNAME:~0,0%1\r\n".to_vec())).unwrap();
+        watcher.send(ToHost::Input(say("w", "1"))).unwrap();
         // (the typed line is echoed with the variable unexpanded, so only the shell's answer has "w1")
         assert!(read_until(&mut watcher_reader, "w1", 10).contains("w1"));
         assert!(read_until(&mut owner_reader, "w1", 10).contains("w1"));
@@ -1305,7 +823,7 @@ mod tests {
         let infos = list_in(&build).unwrap();
         assert_eq!(infos.len(), 1, "the session lives on");
         assert_eq!(infos[0].watchers, 0, "the watcher is gone");
-        owner.send(ToHost::Input(b"echo al%COMPUTERNAME:~0,0%ive\r\n".to_vec())).unwrap();
+        owner.send(ToHost::Input(say("al", "ive"))).unwrap();
         // (the typed line is echoed with the variable unexpanded, so only the shell's answer has "alive" whole)
         let said = read_until(&mut owner_reader, "alive", 10);
         assert!(said.contains("alive"), "{said:?}");
@@ -1360,7 +878,7 @@ mod tests {
         let (owner, mut owner_reader, replay) = spawn_in(&build, false, &cmd(&[])).unwrap();
         let (_watcher, _wr, _) = watch(&owner.session_ref()).unwrap();
         // (closing a pseudoconsole whose shell is still starting can take long: wait for the prompt)
-        assert!(heard(&replay, &mut owner_reader, ">").contains('>'));
+        assert!(heard(&replay, &mut owner_reader, PROMPT).contains(PROMPT));
         drop(owner_reader);
         drop(owner);
         let until = Instant::now() + Duration::from_secs(10);

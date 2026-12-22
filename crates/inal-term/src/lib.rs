@@ -20,7 +20,6 @@ mod conpty;
 mod element;
 mod engine;
 mod env;
-#[cfg(windows)]
 pub mod host;
 mod keys;
 mod layout;
