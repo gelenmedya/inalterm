@@ -33,9 +33,31 @@ pub struct HandoffWindow {
 
 /// The open windows' workspaces, for a restart to reach every one.
 #[derive(Default)]
-pub struct Workspaces(pub Vec<(AnyWindowHandle, WeakEntity<Workspace>)>);
+pub struct Workspaces(pub Vec<(AnyWindowHandle, WeakEntity<Workspace>)>, pub Option<AnyWindowHandle>);
 
 impl Global for Workspaces {}
+
+#[cfg(windows)]
+/// The window the user was last in (a device's "+" opens its tab there).
+pub fn note_active(window: AnyWindowHandle, cx: &mut App) {
+    cx.default_global::<Workspaces>().1 = Some(window);
+}
+
+/// A remote device asked for a new tab: it opens in the window last active (else the newest), in the folder of that
+/// window's active terminal.
+#[cfg(windows)]
+pub fn open_tab_in_last_window(cx: &mut App) {
+    let (list, active) = {
+        let w = cx.default_global::<Workspaces>();
+        (w.0.clone(), w.1)
+    };
+    let target = active.and_then(|a| list.iter().find(|(h, ws)| *h == a && ws.upgrade().is_some()).cloned()).or_else(|| list.iter().rev().find(|(_, ws)| ws.upgrade().is_some()).cloned());
+    let Some((handle, ws)) = target else { return };
+    let Some(ws) = ws.upgrade() else { return };
+    if let Err(e) = handle.update(cx, |_, window, cx| ws.update(cx, |ws, cx| ws.open_default_tab(window, cx))) {
+        log::warn!("a new tab for a remote device: {e}");
+    }
+}
 
 pub fn register(window: AnyWindowHandle, ws: WeakEntity<Workspace>, cx: &mut App) {
     let list = &mut cx.default_global::<Workspaces>().0;

@@ -89,6 +89,9 @@ fn main() {
         inal_ui::theme::init(&first, look::is_dark(cx.window_appearance()), cx);
         inal_zed::init(cx);
         shells::init(cx);
+        // sharing terminals with paired devices (off until Settings › Remote is on; Windows only until the Mac has a session host)
+        #[cfg(windows)]
+        remote::init(cx);
         keys::bind_keys(cx);
         #[cfg(target_os = "macos")]
         keys::set_menus(cx);

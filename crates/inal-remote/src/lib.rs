@@ -9,11 +9,18 @@ pub mod server;
 pub mod store;
 
 use anyhow::Result;
+use std::time::Duration;
+
 use iroh::{
     Endpoint, RelayMode, RelayUrl, SecretKey,
-    endpoint::presets,
+    endpoint::{QuicTransportConfig, presets},
 };
 use iroh_mdns_address_lookup::MdnsAddressLookup;
+
+/// A connection that hears nothing for this long is over (a phone that vanished without closing is noticed then).
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
+/// How often an idle connection sends a keep-alive (well inside `IDLE_TIMEOUT`, so a quiet but healthy one lives on).
+pub const KEEP_ALIVE: Duration = Duration::from_secs(4);
 
 /// The mDNS service name inalterm computers advertise and look for on the LAN.
 pub const LAN_SERVICE: &str = "inalterm";
@@ -22,7 +29,11 @@ pub const LAN_SERVICE: &str = "inalterm";
 /// discovery. A computer that shares (`serve`) accepts `proto::ALPN` and advertises itself on the LAN; a client only
 /// looks.
 pub async fn bind_endpoint(key: SecretKey, relay: Option<&str>, serve: bool, advertise: bool) -> Result<Endpoint> {
-    let mut builder = Endpoint::builder(presets::N0).secret_key(key);
+    let transport = QuicTransportConfig::builder()
+        .max_idle_timeout(Some(IDLE_TIMEOUT.try_into()?))
+        .keep_alive_interval(KEEP_ALIVE)
+        .build();
+    let mut builder = Endpoint::builder(presets::N0).secret_key(key).transport_config(transport);
     if serve {
         builder = builder.alpns(vec![proto::ALPN.to_vec()]);
     }
