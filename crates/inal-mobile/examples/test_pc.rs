@@ -1,32 +1,25 @@
-//! A stand-in computer for trying the phone app before the real inalterm shares its terminals on this Mac: inal-remote's
-//! real server (n0 relay and LAN discovery, as inalterm uses it) with each "terminal" a real login shell in a PTY.
+//! A stand-in computer for trying the phone apps before the real inalterm shares its terminals: inal-remote's real
+//! server (n0 relay and LAN discovery, as inalterm uses it) with each "terminal" a real shell in a PTY (ConPTY on
+//! Windows, where it runs PowerShell; a login shell on macOS and Linux).
 //!
 //! cargo run -p inal-mobile --example test_pc -- [PIN]
 //!
-//! It prints a pairing link (also written to `$TMPDIR/inal-test-pc/link.txt`) and accepts every pairing request by
+//! It prints a pairing link (also written to `inal-test-pc/link.txt` in the temp folder) and accepts every pairing request by
 //! itself, printing the six digits to compare. The PIN is 1234 unless given. Keys and paired devices stay in
-//! `$TMPDIR/inal-test-pc/`, so a phone paired once signs in again after a restart.
+//! the temp folder's `inal-test-pc/` (`link.txt` there too), so a phone paired once signs in again after a restart.
 
-#[cfg(unix)]
 fn main() -> anyhow::Result<()> {
-    unix::main()
+    app::main()
 }
 
-#[cfg(not(unix))]
-fn main() {
-    eprintln!("test_pc runs on macOS and Linux only");
-}
-
-#[cfg(unix)]
-mod unix {
-    use std::fs::File;
+mod app {
     use std::io::{Read, Write};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
     use alacritty_terminal::event::{OnResize, WindowSize};
-    use alacritty_terminal::tty::{self, Options, Pty, Shell};
+    use alacritty_terminal::tty::{self, EventedPty, EventedReadWrite, Options, Pty, Shell};
     use inal_remote::proto::{TermMsg, TerminalInfo};
     use inal_remote::server::{Bridge, BridgeSession, Server, ServerEvent};
     use tokio::sync::watch;
@@ -37,7 +30,6 @@ mod unix {
     struct ShellTerm {
         info: Mutex<TerminalInfo>,
         pty: Mutex<Pty>,
-        writer: Mutex<File>,
         history: Mutex<Vec<u8>>,
         viewers: Mutex<Vec<mpsc::Sender<TermMsg>>>,
         exited: AtomicBool,
@@ -53,14 +45,15 @@ mod unix {
         fn spawn(self: &Arc<Self>) -> anyhow::Result<()> {
             let n = self.next.fetch_add(1, Ordering::SeqCst);
             let size = WindowSize { num_lines: 30, num_cols: 100, cell_width: 8, cell_height: 16 };
-            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-            let mut opts = Options { shell: Some(Shell::new(shell.clone(), vec!["-l".into()])), ..Default::default() };
-            opts.working_directory = std::env::var_os("HOME").map(Into::into);
+            #[cfg(windows)]
+            let (shell, args) = ("powershell.exe".to_string(), vec!["-NoLogo".to_string()]);
+            #[cfg(not(windows))]
+            let (shell, args) = (std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()), vec!["-l".to_string()]);
+            let mut opts = Options { shell: Some(Shell::new(shell.clone(), args)), ..Default::default() };
+            opts.working_directory = dirs_home();
             opts.env.insert("TERM".into(), "xterm-256color".into());
             let pty = tty::new(&opts, size, n)?;
-            let reader = pty.file().try_clone()?;
-            let writer = pty.file().try_clone()?;
-            let name = std::path::Path::new(&shell).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = std::path::Path::new(&shell).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let info = TerminalInfo {
                 session: format!("t{n}"),
                 title: format!("{name} {n}"),
@@ -75,7 +68,6 @@ mod unix {
             let t = Arc::new(ShellTerm {
                 info: Mutex::new(info),
                 pty: Mutex::new(pty),
-                writer: Mutex::new(writer),
                 history: Mutex::new(Vec::new()),
                 viewers: Mutex::new(Vec::new()),
                 exited: AtomicBool::new(false),
@@ -83,20 +75,51 @@ mod unix {
             self.terms.lock().unwrap().push(t.clone());
             self.changed.send_modify(|v| *v += 1);
             let pc = self.clone();
-            std::thread::spawn(move || pump(pc, t, reader));
+            std::thread::spawn(move || pump(pc, t));
             Ok(())
         }
     }
 
+    fn dirs_home() -> Option<std::path::PathBuf> {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(Into::into)
+    }
+
     /// Copies the shell's output to its history and every viewer until it ends.
-    fn pump(pc: Arc<Pc>, t: Arc<ShellTerm>, mut reader: File) {
+    fn pump(pc: Arc<Pc>, t: Arc<ShellTerm>) {
         let mut buf = [0u8; 16 * 1024];
         loop {
-            match reader.read(&mut buf) {
-                // alacritty opens the PTY non-blocking (it polls); this simple reader waits a moment instead
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(4)),
+            // (the PTY is read without blocking: it is polled, and shared with the writer and resizes)
+            let (read, child_gone) = {
+                let mut pty = t.pty.lock().unwrap();
+                let r = pty.reader().read(&mut buf);
+                let gone = matches!(pty.next_child_event(), Some(tty::ChildEvent::Exited(_)));
+                (r, gone)
+            };
+            match read {
+                // (the ConPTY reader says Ok(0) for "nothing yet"; on Unix Ok(0) is the end)
+                Err(_) | Ok(0) if cfg!(windows) && !matches!(read, Err(ref e) if e.kind() != std::io::ErrorKind::WouldBlock) => {
+                    if child_gone {
+                        eprintln!("{}: the shell exited", t.info.lock().unwrap().session);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if child_gone {
+                        eprintln!("{}: the shell exited", t.info.lock().unwrap().session);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(4));
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Ok(0) | Err(_) => break,
+                Ok(0) => {
+                    eprintln!("{}: the shell's output ended", t.info.lock().unwrap().session);
+                    break;
+                }
+                Err(e) => {
+                    eprintln!("{}: reading the shell failed: {e}", t.info.lock().unwrap().session);
+                    break;
+                }
                 Ok(n) => {
                     let bytes = buf[..n].to_vec();
                     {
@@ -179,7 +202,7 @@ mod unix {
         }
 
         fn input(&self, bytes: Vec<u8>) {
-            let _ = self.t.writer.lock().unwrap().write_all(&bytes);
+            let _ = self.t.pty.lock().unwrap().writer().write_all(&bytes);
         }
 
         fn resize(&self, cols: u16, rows: u16) {
@@ -211,7 +234,7 @@ mod unix {
         pc.spawn()?;
         let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
         let first_start = !dir.join("remote.toml").exists();
-        let server = Server::start(key, dir.join("remote.toml"), "Test Mac".into(), pc.clone(), tx).await?;
+        let server = Server::start(key, dir.join("remote.toml"), "Test PC".into(), pc.clone(), tx).await?;
         // (setting the PIN forgets the phones' remembered tokens, as a changed PIN should: only on the first start)
         if first_start {
             server.set_pin(&pin)?;
