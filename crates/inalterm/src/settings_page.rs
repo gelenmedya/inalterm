@@ -23,14 +23,12 @@ use inal_ui::motion::{Clock, Motion, springs};
 use inal_ui::{Settings, TerminalColors, Theme, t};
 use inal_zed::{Draft, Role, Swatch, ThemeEntry};
 
-#[cfg(windows)]
 use crate::remote;
 use crate::{keys, shells, sound};
 
 pub enum SettingsEvent {
     OpenExtensions,
     /// "Add device": the window shows the device panel with the pairing open.
-    #[cfg(windows)]
     OpenRemotePanel,
 }
 
@@ -93,23 +91,17 @@ pub struct SettingsPage {
     /// Status message from the last WSL shell integration install attempt.
     wsl_status: Option<(bool, SharedString)>,
     /// The masked field a PIN is typed in, and what became of the last try (done, text).
-    #[cfg(windows)]
     pin_input: Entity<InputState>,
-    #[cfg(windows)]
     pin_note: Option<(bool, SharedString)>,
-    #[cfg(windows)]
     remote_name_input: Entity<InputState>,
     /// The relay remote.toml names (read when the page opens).
-    #[cfg(windows)]
     relay: Option<String>,
     /// Frames still to try scrolling to Remote (it needs the layout of the page first).
-    #[cfg(windows)]
     show_remote: u8,
     _subs: Vec<Subscription>,
 }
 
 /// Where Remote sits among the sections (after Shortcuts).
-#[cfg(windows)]
 const REMOTE_SECTION: usize = 4;
 const CONTENT_W: f32 = 720.;
 const NAV_W: f32 = 196.;
@@ -131,9 +123,7 @@ impl SettingsPage {
         let accent_input = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB"));
         let current_accent = Settings::get(cx).accent.clone();
         accent_input.update(cx, |i, cx| i.set_value(current_accent, window, cx));
-        #[cfg(windows)]
         let pin_input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t!("PIN")));
-        #[cfg(windows)]
         let remote_name_input = {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(remote::service::computer_name()));
             let name = Settings::get(cx).remote_name.clone();
@@ -182,7 +172,6 @@ impl SettingsPage {
                 }
             }),
         ];
-        #[cfg(windows)]
         {
             subs.push(cx.observe_global::<remote::service::RemoteState>(|_, cx| cx.notify()));
             subs.push(cx.subscribe_in(&pin_input, window, |this, input, ev: &InputEvent, window, cx| match ev {
@@ -246,15 +235,10 @@ impl SettingsPage {
             recorder: None,
             shortcut_conflict: None,
             wsl_status: None,
-            #[cfg(windows)]
             pin_input,
-            #[cfg(windows)]
             pin_note: None,
-            #[cfg(windows)]
             remote_name_input,
-            #[cfg(windows)]
             relay: remote::service::relay_in_use(),
-            #[cfg(windows)]
             show_remote: 0,
             _subs: subs,
         }
@@ -1314,14 +1298,12 @@ impl SettingsPage {
     // ---- remote ----------------------------------------------------------------------------------------------------
 
     /// Scrolls to Remote once the page has been laid out ("Remote settings" in the device panel).
-    #[cfg(windows)]
     pub fn show_remote(&mut self, cx: &mut Context<Self>) {
         self.show_remote = 30;
         cx.notify();
     }
 
     /// Sets the PIN typed in the field.
-    #[cfg(windows)]
     fn submit_pin(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let pin = self.pin_input.read(cx).value().to_string();
         self.pin_note = Some(match remote::service::set_pin(cx, &pin) {
@@ -1335,7 +1317,6 @@ impl SettingsPage {
     }
 
     /// A small button in the page's look.
-    #[cfg(windows)]
     fn button(&self, id: impl Into<ElementId>, label: &'static str, enabled: bool, danger_hover: bool, p: &Palette) -> Stateful<Div> {
         div()
             .id(id)
@@ -1359,7 +1340,6 @@ impl SettingsPage {
     }
 
     /// The rows of Remote: on/off, PIN, remembered PINs, this computer's name, the relay, the paired devices.
-    #[cfg(windows)]
     fn remote_rows(&mut self, s: &Settings, p: &Palette, stack: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use remote::service::{self, RemoteState};
         let state = cx.try_global::<RemoteState>().cloned().unwrap_or_default();
@@ -1626,7 +1606,6 @@ impl Render for SettingsPage {
         let stack = page_w < STACK_BELOW;
         let show_nav = page_w >= NAV_MIN_PAGE;
 
-        #[cfg(windows)]
         if self.show_remote > 0 {
             if self.scroll.bounds_for_item(REMOTE_SECTION).is_some() {
                 self.show_remote = 0;
@@ -1940,10 +1919,8 @@ impl Render for SettingsPage {
         ];
         let language_rows = vec![r(self, t!("Language"), None, language)];
 
-        #[cfg(windows)]
         let remote_rows = self.remote_rows(&s, &p, stack, cx);
         let mut titles = vec![t!("Look"), t!("Terminal"), t!("Notifications"), t!("Shortcuts")];
-        #[cfg(windows)]
         titles.push(t!("Remote"));
         titles.extend([t!("File tree"), t!("Language")]);
         let section = |ix: usize, top: Vec<AnyElement>, rows: Vec<AnyElement>| {
@@ -1971,7 +1948,6 @@ impl Render for SettingsPage {
             section(2, vec![], notification_rows),
             section(3, vec![], shortcut_rows),
         ];
-        #[cfg(windows)]
         sections.push(section(REMOTE_SECTION, vec![], remote_rows));
         let after = sections.len();
         sections.push(section(after, vec![], tree_rows));

@@ -2,8 +2,9 @@
 //! on a thread of its own, starts the iroh server while Settings › Remote is on and a PIN exists, stops it when it is
 //! turned off (every connection closes at once), and keeps a `RemoteState` global up to date for the interface.
 //!
-//! Only one process serves (a `Local\inalterm.remote` named mutex), and an elevated one never does; a process that
-//! wants to serve and cannot tries again every few seconds, so it takes over when the other exits.
+//! Only one process serves (a `Local\inalterm.remote` named mutex on Windows, an advisory lock on a file in the data
+//! folder on the Mac), and an elevated one never does; a process that wants to serve and cannot tries again every few
+//! seconds, so it takes over when the other exits.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -22,6 +23,7 @@ use inal_remote::{
     store::Store,
 };
 use tokio::sync::mpsc;
+#[cfg(windows)]
 use windows::{
     Win32::{
         Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE},
@@ -33,6 +35,7 @@ use windows::{
 use super::bridge::HostBridge;
 
 /// The named mutex of the serving process (per logon session).
+#[cfg(windows)]
 pub const MUTEX_NAME: &str = "Local\\inalterm.remote";
 /// How often a process that wants to serve but cannot (another one does) tries again.
 pub const RETRY: Duration = Duration::from_secs(5);
@@ -42,9 +45,17 @@ const QUIT_WAIT: Duration = Duration::from_millis(1500);
 // ---- who serves ----------------------------------------------------------------------------------------------------
 
 /// The right to serve: the named mutex, held while this exists.
+#[cfg(windows)]
 #[derive(Debug)]
 pub struct ServeLock(isize);
 
+/// The right to serve: an exclusive lock on the lock file, held while the file stays open (the system lets go of it
+/// when the process ends, however it ends).
+#[cfg(not(windows))]
+#[derive(Debug)]
+pub struct ServeLock(#[allow(dead_code)] std::fs::File);
+
+#[cfg(windows)]
 impl Drop for ServeLock {
     fn drop(&mut self) {
         unsafe {
@@ -56,10 +67,31 @@ impl Drop for ServeLock {
 /// Takes the right to serve for this process: `None` when it runs elevated (an administrator's inalterm never serves, and
 /// never takes the mutex either) or when another process holds the mutex.
 pub fn may_serve() -> Option<ServeLock> {
-    may_serve_with(inal_term::host::elevated(), MUTEX_NAME)
+    #[cfg(windows)]
+    let name = MUTEX_NAME.to_string();
+    #[cfg(not(windows))]
+    let name = inal_ui::paths::data_dir().join("remote.lock").to_string_lossy().into_owned();
+    may_serve_with(inal_term::host::elevated(), &name)
+}
+
+/// `may_serve` for a given elevation and lock: the lock file's path off Windows (the tests use places of their own).
+#[cfg(not(windows))]
+pub fn may_serve_with(elevated: bool, lock_path: &str) -> Option<ServeLock> {
+    if elevated {
+        return None;
+    }
+    let path = Path::new(lock_path);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).ok()?;
+    }
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
+    // (a lock per open file: a second open in this same process is refused like another process would be)
+    file.try_lock().ok()?;
+    Some(ServeLock(file))
 }
 
 /// `may_serve` for a given elevation and mutex name (the tests use names of their own).
+#[cfg(windows)]
 pub fn may_serve_with(elevated: bool, mutex_name: &str) -> Option<ServeLock> {
     if elevated {
         return None;
@@ -268,8 +300,27 @@ pub(crate) fn key_path() -> PathBuf {
 }
 
 /// This computer's name, for devices to show.
+#[cfg(windows)]
 pub fn computer_name() -> String {
     std::env::var("COMPUTERNAME").ok().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "inalterm".into())
+}
+
+/// This computer's name, for devices to show: the name set in System Settings › General › Sharing ("Özer's MacBook
+/// Pro"), which the host name only spells in a shortened form.
+#[cfg(not(windows))]
+pub fn computer_name() -> String {
+    let named = std::process::Command::new("/usr/sbin/scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty());
+    named.unwrap_or_else(|| {
+        let host = std::process::Command::new("/bin/hostname").arg("-s").output().ok().and_then(|o| String::from_utf8(o.stdout).ok());
+        host.map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).unwrap_or_else(|| "inalterm".into())
+    })
 }
 
 struct Runner {
@@ -559,7 +610,13 @@ mod tests {
 
     fn unique(name: &str) -> String {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        format!("Local\\inalterm.remote.test.{name}.{}.{nanos:x}", std::process::id())
+        #[cfg(windows)]
+        return format!("Local\\inalterm.remote.test.{name}.{}.{nanos:x}", std::process::id());
+        #[cfg(not(windows))]
+        return std::env::temp_dir()
+            .join(format!("inalterm-remote-lock-{name}-{}-{nanos:x}", std::process::id()))
+            .to_string_lossy()
+            .into_owned();
     }
 
     /// Two inalterm processes (rustyfiles' "Open in inalterm" starts one each time): only one serves, and when it

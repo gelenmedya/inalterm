@@ -148,18 +148,13 @@ pub struct Workspace {
     last_sound: Option<Instant>,
     save_task: Option<Task<()>>,
     /// What this window last told the session host about each terminal (for the devices that list them).
-    #[cfg(windows)]
     meta: crate::remote::meta::MetaSync,
     /// The device panel, open under the title bar's badge.
-    #[cfg(windows)]
     remote_panel: Option<Entity<crate::remote::ui::RemotePanel>>,
     /// The badge's place (the panel opens under it) and how far it has appeared.
-    #[cfg(windows)]
     remote_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    #[cfg(windows)]
     remote_badge: Motion,
     /// "Connect to a computer…", while open.
-    #[cfg(windows)]
     connect_dialog: Option<Entity<crate::remote::connect::ConnectDialog>>,
     focus_handle: FocusHandle,
     _subs: Vec<Subscription>,
@@ -230,11 +225,8 @@ impl Workspace {
         subs.push(cx.subscribe_in(&tree, window, Self::on_tree));
         // coming back to the window is looking at its active terminal
         subs.push(cx.observe_window_activation(window, |this, window, cx| {
-            #[cfg(windows)]
-            {
-                if window.is_window_active() {
-                    crate::handoff::note_active(window.window_handle(), cx);
-                }
+            if window.is_window_active() {
+                crate::handoff::note_active(window.window_handle(), cx);
             }
             if window.is_window_active()
                 && let Some(t) = this.active_terminal(cx)
@@ -252,7 +244,6 @@ impl Workspace {
         }));
         subs.push(cx.observe_global::<shells::Shells>(|_, cx| cx.notify()));
         // devices came and went, or one asked to pair: the badge, and the panel when its request needs an answer
-        #[cfg(windows)]
         subs.push(cx.observe_global_in::<crate::remote::service::RemoteState>(window, |this, window, cx| {
             let asked = cx.try_global::<crate::remote::service::RemoteState>().is_some_and(|s| s.pairing.as_ref().is_some_and(|p| p.request.is_some()));
             if asked && this.remote_panel.is_none() && window.is_window_active() {
@@ -311,15 +302,10 @@ impl Workspace {
             last_flash: None,
             last_sound: None,
             save_task: None,
-            #[cfg(windows)]
             meta: Default::default(),
-            #[cfg(windows)]
             remote_panel: None,
-            #[cfg(windows)]
             remote_bounds: Rc::default(),
-            #[cfg(windows)]
             remote_badge: Motion::at(springs::BOUNCY, 0.),
-            #[cfg(windows)]
             connect_dialog: None,
             focus_handle: cx.focus_handle(),
             _subs: subs,
@@ -332,7 +318,6 @@ impl Workspace {
         this.sync_icon_theme(cx);
         this.sync_backdrop(window, cx);
         this.dev_open(window, cx);
-        #[cfg(windows)]
         this.sync_meta(cx);
         this
     }
@@ -395,7 +380,6 @@ impl Workspace {
             Made::Settings(page) => {
                 cx.subscribe_in(&page, window, |this, _, e: &SettingsEvent, window, cx| match e {
                     SettingsEvent::OpenExtensions => this.open_extensions(window, cx),
-                    #[cfg(windows)]
                     SettingsEvent::OpenRemotePanel => {
                         if this.remote_panel.is_none() {
                             this.open_remote_panel(window, cx);
@@ -445,14 +429,12 @@ impl Workspace {
     }
 
     /// A new tab with the default shell in the folder of the active terminal (a remote device's "+").
-    #[cfg(windows)]
     pub fn open_default_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_terminal(None, None, window, cx);
     }
 
     /// Tells the session host what each terminal of this window is (title, tab name, shell, where it sits, status) when that
     /// changed.
-    #[cfg(windows)]
     fn sync_meta(&mut self, cx: &mut Context<Self>) {
         use crate::remote::meta::Placed;
         let mut placed = Vec::new();
@@ -526,7 +508,6 @@ impl Workspace {
     }
 
     /// The device panel under the badge (closes it when it is open).
-    #[cfg(windows)]
     fn open_remote_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::remote::ui::{self, PanelEvent, RemotePanel};
         if let Some(panel) = self.remote_panel.clone() {
@@ -559,7 +540,6 @@ impl Workspace {
     }
 
     /// "Connect to a computer…": the dialog over the window; a terminal chosen in it opens as a tab of the active pane.
-    #[cfg(windows)]
     fn open_connect_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::remote::connect::{ConnectDialog, DialogEvent};
         if self.connect_dialog.is_some() {
@@ -592,7 +572,6 @@ impl Workspace {
     }
 
     /// Settings, scrolled to Remote.
-    #[cfg(windows)]
     fn open_remote_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_settings(window, cx);
         if let Some(page) = self.settings_page.upgrade() {
@@ -602,7 +581,6 @@ impl Workspace {
 
     /// The badge next to the logo: a phone and the number of devices connected (shown while one is, or a pairing is open),
     /// arriving on a bouncy spring.
-    #[cfg(windows)]
     fn render_remote_badge(&mut self, now: f64, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::remote::ui;
         let theme = Theme::get(cx);
@@ -763,7 +741,6 @@ impl Workspace {
                 window.remove_window();
             }
             PaneGroupEvent::ActiveItemChanged => {
-                #[cfg(windows)]
                 self.sync_meta(cx);
                 self.sync_active(window, cx);
                 cx.notify();
@@ -784,7 +761,6 @@ impl Workspace {
                 cx.notify();
             }
             PaneGroupEvent::LayoutChanged => {
-                #[cfg(windows)]
                 self.sync_meta(cx);
                 self.prune_closed_terms();
                 self.save_soon(cx);
@@ -812,7 +788,6 @@ impl Workspace {
         let is_active = self.active_terminal(cx).is_some_and(|t| &t == term);
         match e {
             TerminalEvent::TitleChanged => {
-                #[cfg(windows)]
                 self.sync_meta(cx);
                 let term_id = term.entity_id();
                 let name = term.read(cx).name().map(|n| n.to_string());
@@ -872,7 +847,6 @@ impl Workspace {
                 cx.notify();
             }
             TerminalEvent::StatusChanged => {
-                #[cfg(windows)]
                 self.sync_meta(cx);
                 // a program that waits for the user or finished while the window is elsewhere
                 use inal_term::Activity;
@@ -1954,10 +1928,7 @@ impl Workspace {
                     })),
             );
 
-        #[cfg(windows)]
         let remote_badge = if bar_w >= 360. { self.render_remote_badge(now, window, cx) } else { None };
-        #[cfg(not(windows))]
-        let remote_badge: Option<AnyElement> = None;
 
         TitleBar::new().bg(p.titlebar_bg).border_color(Hsla { a: 0.0, ..p.divider }).child(
             div()
@@ -2405,7 +2376,6 @@ fn command_rows(cx: &App) -> Vec<Row> {
         );
     }
     // (another computer's terminals come through the remote service, which is Windows only for now)
-    #[cfg(windows)]
     rows.push(Row::new(t!("Connect to a computer…"), IconName::Monitor, a(Box::new(keys::ConnectToComputer))).keywords("remote connect computer pc another pair link lan"));
     rows.extend([
         Row::new(t!("New window"), IconName::AppWindow, a(Box::new(keys::NewWindow))).maybe_keys(hk("new_window")),
@@ -2582,10 +2552,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &keys::FocusFileTree, window, cx| this.focus_tree(window, cx)))
             .on_action(cx.listener(|this, _: &keys::OpenSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &keys::ConnectToComputer, window, cx| {
-                #[cfg(windows)]
                 this.open_connect_dialog(window, cx);
-                #[cfg(not(windows))]
-                let _ = (this, window, cx);
             }))
             .on_action(cx.listener(|this, _: &keys::RenameTab, window, cx| this.rename_tab(window, cx)))
             .on_action(cx.listener(|this, _: &keys::NewAdminWindow, _, cx| {
