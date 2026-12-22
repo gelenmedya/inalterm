@@ -1,4 +1,4 @@
-//! The phone's core, shared by the iOS app (and later the Android one): the connection to a computer (pairing, PIN,
+//! The phone's core, shared by the iOS and the Android app: the connection to a computer (pairing, PIN,
 //! its terminal list) and the terminals it views (`grid`). Exposed to Swift with UniFFI; the app draws the screens and
 //! keeps the keys and tokens in the Keychain.
 //!
@@ -16,11 +16,13 @@ use tokio::runtime::{Handle, Runtime};
 use tokio::sync::Mutex;
 
 mod grid;
-#[cfg(target_vendor = "apple")]
+#[cfg(any(target_vendor = "apple", target_os = "android"))]
 mod render;
+#[cfg(target_os = "android")]
+mod android;
 
 pub use grid::{GridSize, Terminal, TerminalListener};
-#[cfg(target_vendor = "apple")]
+#[cfg(any(target_vendor = "apple", target_os = "android"))]
 pub use render::{EmojiDrawer, Renderer};
 
 uniffi::setup_scaffolding!();

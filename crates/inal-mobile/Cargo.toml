@@ -1,6 +1,6 @@
 [package]
 name = "inal-mobile"
-description = "The phone's core: connection, pairing, PIN, the terminal grid, key input and the terminal renderer, exposed to Swift (and later Kotlin) with UniFFI"
+description = "The phone's core: connection, pairing, PIN, the terminal grid, key input and the terminal renderer, exposed to Swift and Kotlin with UniFFI"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,7 @@ publish.workspace = true
 
 [lib]
 name = "inal_mobile"
+# the Android build adds the cdylib: cargo rustc --crate-type cdylib (apps/android/build-rust.ps1); a cdylib for iOS is not wanted
 crate-type = ["lib", "staticlib"]
 
 # generates the Swift bindings from the built library: cargo run -p inal-mobile --features bindgen --bin uniffi-bindgen
@@ -31,11 +32,16 @@ postcard.workspace = true
 data-encoding.workspace = true
 uniffi = "0.33"
 
-# the renderer draws into a CAMetalLayer: Apple platforms only (Android gets its own surface later)
-[target.'cfg(target_vendor = "apple")'.dependencies]
-# wgpu 31's indirect-command-buffer probe aborts in the iOS simulator; 30 works
-wgpu = { version = "30", default-features = false, features = ["metal", "wgsl"] }
+# the renderer draws into a CAMetalLayer (Apple) or an ANativeWindow (Android); the CPU painter is shared
+[target.'cfg(any(target_vendor = "apple", target_os = "android"))'.dependencies]
 cosmic-text = "0.19"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
 unicode-script = "0.5"
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# wgpu 31's indirect-command-buffer probe aborts in the iOS simulator; 30 works
+wgpu = { version = "30", default-features = false, features = ["metal", "wgsl"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["vulkan", "gles", "wgsl"] }
