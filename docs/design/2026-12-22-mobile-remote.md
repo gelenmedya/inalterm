@@ -1,4 +1,4 @@
-# inalterm on the phone: remote terminals (design)
+# inalterm everywhere: remote terminals between phones, PCs and Macs (design)
 
 Status: design, not built. 2026-12-22.
 
@@ -7,7 +7,8 @@ Status: design, not built. 2026-12-22.
 The user runs Claude Code, Codex and Antigravity CLI in inalterm on a Windows PC for hours. They want to use those
 same terminals from their phone, exactly as they look on the PC: the same screen, colours and boxes, a full
 keyboard, from home or away. inalterm's main purpose is to be the best terminal for these agents on Windows, and this
-extends it to the phone.
+extends it to the phone. It also works between computers: any inalterm, on Windows or on a Mac, shares its
+terminals and opens another computer's.
 
 ## Goals
 
@@ -20,6 +21,11 @@ extends it to the phone.
 - On the PC, next to the inalterm logo: how many devices are connected now. A click lists paired devices with
   "Disconnect" and "Remove".
 - The phone can open a new tab on the PC.
+- Between computers: an inalterm on Windows or macOS opens a terminal of another inalterm (Windows or macOS) as a
+  tab of its own window, with that computer's name on the tab. Phones only connect; computers both share and
+  connect.
+- macOS shares its terminals as Windows does: the session host is ported to macOS, which also gives the Mac
+  updates that end nothing (as on Windows since 0.1.5).
 - The phone app's look follows inalterm's HyperGlass: Liquid Glass (SwiftUI) on iOS, a blurred glass surface on
   Android.
 
@@ -28,7 +34,7 @@ extends it to the phone.
 - Push notifications when the app is closed (the user said not needed). So: no server of ours at all.
 - The PC's desktop, files or file transfer. Only terminals.
 - Starting the PC or inalterm remotely. inalterm must be running.
-- A Mac or Linux host. The PC side is Windows (the session host is Windows only).
+- Linux. The Unix session host may work there, but it is not built for or tested on Linux.
 
 ## Anti-goals (a failure even if it works)
 
@@ -104,8 +110,32 @@ only the renderer switches to native drawing; the rest stays.
 - The PC's iroh secret key and the paired devices are kept in `%APPDATA%\inalterm\remote.toml` (the secret protected
   with DPAPI for the current user).
 - Terminals in an elevated window run in a separate elevated host; they are never listed to the phone.
+- The same holds on macOS once the host is ported: the app process runs the endpoint and bridges to the host.
 - With `INALTERM_NO_HOST=1` (no session host) the phone sees no terminals; the settings say so.
 - While inalterm restarts for an update, the phone shows "reconnecting" and reattaches when the new window is up.
+
+### Between computers
+
+- A desktop inalterm opens a remote terminal as a tab: the same `TerminalView` and engine, fed by a network source
+  instead of ConPTY or the local host (the engine already has a host-backed source to follow). The tab shows the
+  computer's name; the size rule is the same as for a phone (last device used).
+- Finding the other computer: inalterms on the same network show up in "Connect to a computer" by themselves (iroh's
+  local discovery); one elsewhere is reached by pasting a pairing link the other shows (its endpoint id and a
+  one-time secret, as in the phone's QR code). Then the same 6-digit comparison, the same PIN.
+- The device panel next to the logo shows both directions: who is connected to this computer, and which computers
+  this one has tabs open on.
+
+### Session host on macOS
+
+Today `host.rs` is Windows only (named pipes, ConPTY); on the Mac the shells live in the window's process (#28).
+The host is ported so the Mac works like Windows:
+- Same framing and the same protocol 2 (with `Watch`, `Meta`, `NewTab`), over a Unix domain socket in a folder only
+  the user can open (`~/Library/Application Support/inalterm/host/<build>.sock`, mode 0700 folder).
+- Shells on a PTY in the host (alacritty_terminal's `tty`, as the Mac window uses now), the same replay.
+- The host runs from its own copy outside the app bundle (`~/Library/Application Support/inalterm/host/<build>/`),
+  detached from the window (`setsid`), and ends a few seconds after its last session, as on Windows.
+- The window detaches its sessions on restart and attaches again, so a Mac restart or update ends nothing.
+- `INALTERM_NO_HOST=1` keeps today's in-window shells.
 
 ### Session host: several clients per session
 
@@ -164,17 +194,21 @@ ALPN `inalterm/remote/1`. Messages are length-prefixed, serialized with a compac
 
 ## Order of work
 
-1. Text spike on the iPhone (wgpu, fixed Claude Code screen): decides the renderer.
-2. PC: session host `Watch`, the iroh endpoint, pairing, PIN, the device panel, Settings › Remote.
-3. `inal-mobile` core and the iOS app (the user's iPhone and the Mac are ready: Xcode 27.3, Rust iOS targets,
+1. Text spike on the iPhone (wgpu, fixed Claude Code screen): decides the renderer. Built on the Mac, alongside 2.
+2. Windows: session host protocol 2 (`Watch`, `Meta`, `NewTab`), the iroh endpoint, pairing, PIN, the device panel,
+   Settings › Remote, and the desktop client (a remote terminal as a tab). Tested Windows to Windows with two
+   inalterm instances (separate config folders) on the PC.
+3. macOS: the session host port, then sharing and connecting (Mac to PC, PC to Mac).
+4. `inal-mobile` core and the iOS app (the user's iPhone and the Mac are ready: Xcode 27.3, Rust iOS targets,
    Apple Developer team; an "Apple Development" certificate is created on the first device build).
-4. Android app on the same core.
-5. App Store / Play Store release: a separate step, decided later.
+5. Android app on the same core.
+6. App Store / Play Store release: a separate step, decided later.
 
 ## Building and testing
 
-- The PC side is built and tested on the Windows PC. `inal-remote` gets a small desktop test client (connects,
-  pairs, lists, attaches, types) so the whole PC side is tested before any phone exists.
+- The Windows side is built and tested on the Windows PC; since a desktop inalterm is itself a client, two instances
+  test the whole path before any phone exists.
+- The macOS host and the Mac side are built and tested on the user's Mac by the Mac session.
 - iOS is built on the user's Mac by the Mac session (Claude Code there), coordinated by message; installing to the
   iPhone needs the user's one-time approval of Xcode's device support package. Minimum iOS 26 (Liquid Glass).
 - Android: minimum Android 10, tested on the user's Android phone (and an emulator on the PC).
