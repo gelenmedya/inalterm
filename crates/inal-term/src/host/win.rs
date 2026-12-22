@@ -456,6 +456,7 @@ fn accept_loop(build: &str, name: &[u16], sec: &PipeSecurity, mut next: HANDLE) 
 /// returns once the pipe exists.
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn serve_in_thread(build: &str) -> io::Result<()> {
+    test_job::enable();
     let build = build.to_string();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new().name("test-host".into()).spawn(move || {
@@ -476,6 +477,58 @@ pub(super) fn serve_in_thread(build: &str) -> io::Result<()> {
         }
     })?;
     rx.recv().map_err(io::Error::other)?
+}
+
+/// Shells of an in-process test host live in a job object that kills them when the test process ends (its last
+/// handle closes with the process): a test that leaves a session open leaves no shell behind. The real host never
+/// enables it, its shells outlive windows by design.
+#[cfg(any(test, feature = "test-support"))]
+mod test_job {
+    use super::Owned;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+
+    static ON: AtomicBool = AtomicBool::new(false);
+    /// The job's handle (as an integer: it lives as long as the process, never closed).
+    static JOB: OnceLock<usize> = OnceLock::new();
+
+    pub(super) fn enable() {
+        ON.store(true, Ordering::SeqCst);
+    }
+
+    fn job() -> Option<HANDLE> {
+        let h = *JOB.get_or_init(|| unsafe {
+            let Ok(job) = CreateJobObjectW(None, windows::core::PCWSTR::null()) else { return 0 };
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let set = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const std::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if set.is_err() {
+                drop(Owned(job));
+                return 0;
+            }
+            job.0 as usize
+        });
+        (h != 0).then_some(HANDLE(h as *mut _))
+    }
+
+    /// Puts a freshly started shell in the job, when this process runs a test host.
+    pub(super) fn adopt(process: &Owned) {
+        if ON.load(Ordering::SeqCst)
+            && let Some(job) = job()
+        {
+            let _ = unsafe { AssignProcessToJobObject(job, process.0) };
+        }
+    }
 }
 
 /// Removes copies of earlier builds no host runs from any more.
@@ -530,6 +583,8 @@ pub(super) fn start_session(req: &SpawnRequest, build: &str) -> io::Result<(u64,
     let block = crate::env::to_block(&vars);
     let cmdline = conpty::command_line(&req.program, &req.args);
     let spawned = conpty::spawn(&cmdline, req.cwd.as_deref().filter(|p| p.is_dir()), &block, req.cols.max(1), req.rows.max(1), conpty::api().flags())?;
+    #[cfg(any(test, feature = "test-support"))]
+    test_job::adopt(&spawned.process);
     let process = Arc::new(spawned.process);
     let pty = Pty { console: spawned.console.clone(), input: Mutex::new(spawned.input) };
     let (id, session) = super::new_session(build, pty, spawned.pid, req.cols.max(1), req.rows.max(1));
