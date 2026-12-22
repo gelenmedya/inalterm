@@ -23,13 +23,16 @@ const CURSOR: [f32; 4] = [0.85, 0.85, 0.85, 1.0];
 const PAD_PT: f32 = 4.0;
 
 /// Draws `text` (an emoji) with the platform's colour emoji font into a `width` × `height` premultiplied RGBA image.
-/// iOS ships Apple Color Emoji as `emjc` bitmaps, which swash cannot decode.
+/// iOS ships Apple Color Emoji as `emjc` bitmaps, which swash cannot decode. An empty image means "no platform
+/// drawer": the painter then draws the glyph with swash (Android's Noto Color Emoji, CBDT or COLR).
 pub type EmojiDraw<'a> = &'a dyn Fn(&str, f32, u32, u32, f32) -> Vec<u8>;
 
 /// iOS is `unix` but not `macos`, so cosmic-text would fall back to Noto/DejaVu names iOS doesn't have; these are the
 /// macOS names, which iOS shares.
+#[cfg(target_vendor = "apple")]
 struct AppleFallback;
 
+#[cfg(target_vendor = "apple")]
 impl Fallback for AppleFallback {
     fn common_fallback(&self) -> &[&'static str] {
         &["Apple Color Emoji", "PingFang SC", "Hiragino Sans", ".SF UI Text", "Menlo", "Arial Unicode MS"]
@@ -97,8 +100,54 @@ pub struct Painter {
     pub cell_h: f32,
     baseline: f32,
     bold_weight: u16,
+    /// Draw colour emoji with swash first (Android: CBDT and COLR v0 fonts) and ask the platform drawer only when
+    /// swash gives nothing (COLR v1, which swash cannot read). iOS asks CoreText at once.
+    swash_emoji: bool,
 }
 
+/// Android's system faces: Noto Color Emoji, Noto Sans CJK and Symbols, Roboto, as /system/fonts names them.
+#[cfg(target_os = "android")]
+struct AndroidFallback;
+
+#[cfg(target_os = "android")]
+impl Fallback for AndroidFallback {
+    fn common_fallback(&self) -> &[&'static str] {
+        &["Noto Color Emoji", "Noto Sans CJK JP", "Noto Sans CJK SC", "Noto Sans Symbols", "Noto Sans Symbols 2", "Roboto", "Droid Sans Mono"]
+    }
+
+    fn forbidden_fallback(&self) -> &[&'static str] {
+        &[]
+    }
+
+    fn script_fallback(&self, script: Script, _locale: &str) -> &[&'static str] {
+        match script {
+            Script::Han => &["Noto Sans CJK SC", "Noto Sans CJK JP"],
+            Script::Hiragana | Script::Katakana => &["Noto Sans CJK JP"],
+            Script::Hangul => &["Noto Sans CJK KR"],
+            Script::Arabic => &["Noto Naskh Arabic", "Noto Sans Arabic"],
+            Script::Hebrew => &["Noto Sans Hebrew"],
+            Script::Devanagari => &["Noto Sans Devanagari"],
+            Script::Thai => &["Noto Sans Thai"],
+            _ => &[],
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn load_fonts() -> FontSystem {
+    let mut db = cosmic_text::fontdb::Database::new();
+    db.load_font_data(FONT.to_vec());
+    db.load_font_data(FONT_BOLD.to_vec());
+    // fallback faces (emoji, CJK, symbols, other scripts) are the system's own
+    for dir in ["/system/fonts", "/system_ext/fonts", "/product/fonts"] {
+        if std::path::Path::new(dir).is_dir() {
+            db.load_fonts_dir(dir);
+        }
+    }
+    FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, AndroidFallback)
+}
+
+#[cfg(target_vendor = "apple")]
 fn load_fonts() -> FontSystem {
     let mut db = cosmic_text::fontdb::Database::new();
     db.load_font_data(FONT.to_vec());
@@ -302,6 +351,7 @@ impl Painter {
             cell_h: 1.0,
             baseline: 0.0,
             bold_weight,
+            swash_emoji: cfg!(target_os = "android"),
         };
         p.metrics();
         p
@@ -462,6 +512,12 @@ impl Painter {
                 }
             }
         }
+        if is_emoji && self.swash_emoji {
+            let pieces = self.swash_pieces(&found, true);
+            if !pieces.is_empty() {
+                return pieces;
+            }
+        }
         if is_emoji {
             let (w, h) = ((self.cell_w * 2.0) as u32, self.cell_h as u32);
             let mut rgba = emoji(text, size, w, h, self.baseline);
@@ -480,6 +536,12 @@ impl Painter {
                     .unwrap_or_default();
             }
         }
+        self.swash_pieces(&found, false)
+    }
+
+    /// The glyphs of a shaped run as swash draws them. `require_ink`: skip images with nothing in them (a font swash
+    /// cannot really read gives empty ones).
+    fn swash_pieces(&mut self, found: &[(cosmic_text::PhysicalGlyph, f32)], require_ink: bool) -> Vec<Piece> {
         let mut pieces = Vec::new();
         for (pg, line_y) in found {
             let Some(img) = self.swash.get_image_uncached(&mut self.fonts, pg.cache_key) else { continue };
@@ -489,6 +551,9 @@ impl Painter {
                 SwashContent::Color => (img.data.clone(), true),
                 SwashContent::SubpixelMask => (img.data.chunks(4).flat_map(|p| [255, 255, 255, p[1]]).collect(), false),
             };
+            if require_ink && !rgba.chunks(4).any(|p| p[3] != 0) {
+                continue;
+            }
             let (dx, dy) = ((pg.x + img.placement.left) as f32, (line_y.round() as i32 + pg.y - img.placement.top) as f32);
             if let Some((u, v)) = self.upload(w, h, rgba) {
                 pieces.push(Piece { dx, dy, w: w as f32, h: h as f32, u: u as f32, v: v as f32, color });

@@ -1,0 +1,4 @@
+# Kotlin objects are AutoCloseable, whose close() would clash with the core's own close methods (the Swift names stay).
+[bindings.kotlin.rename]
+"Connection.close" = "disconnect"
+"Terminal.close" = "stop"

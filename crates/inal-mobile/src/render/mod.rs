@@ -1,5 +1,6 @@
-//! The terminal renderer: wgpu (Metal) instanced quads into the view's CAMetalLayer, from the CPU painter's glyph
-//! atlas and quads. Swift owns the layer and calls `render` from its display link.
+//! The terminal renderer: wgpu instanced quads into the view's surface (Metal into a CAMetalLayer on iOS; Vulkan, or
+//! GLES as the fallback, into an ANativeWindow on Android), from the CPU painter's glyph atlas and quads. The app owns
+//! the surface and calls `render` from its frame callback.
 
 mod paint;
 
@@ -11,7 +12,8 @@ use paint::{ATLAS, BG, Inst, Painter};
 use crate::grid::{GridSize, Terminal};
 use crate::{MobileError, failed};
 
-/// Draws colour emoji with the platform's font (CoreText on iOS).
+/// Draws colour emoji with the platform's font (CoreText on iOS). On Android swash reads the system's Noto Color Emoji
+/// itself when it can (CBDT, COLR v0); the drawer is only for what it cannot (COLR v1, through android.graphics).
 #[uniffi::export(with_foreign)]
 pub trait EmojiDrawer: Send + Sync {
     /// `text` drawn at `px` pixels into a `width` × `height` image with its baseline `baseline` pixels from the top:
@@ -35,13 +37,27 @@ struct Gpu {
 
 impl Gpu {
     /// # Safety
-    /// `layer` is a live CAMetalLayer that outlives the renderer.
+    /// `layer` is a live CAMetalLayer (iOS) or ANativeWindow (Android) that outlives the renderer.
     unsafe fn new(layer: *mut std::ffi::c_void, width: u32, height: u32) -> Result<Gpu, MobileError> {
-        let desc = wgpu::InstanceDescriptor { backends: wgpu::Backends::METAL, ..wgpu::InstanceDescriptor::new_without_display_handle() };
+        #[cfg(target_vendor = "apple")]
+        let backends = wgpu::Backends::METAL;
+        #[cfg(target_os = "android")]
+        let backends = wgpu::Backends::VULKAN | wgpu::Backends::GL;
+        let desc = wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() };
         let instance = wgpu::Instance::new(desc);
-        // SAFETY: the caller promises a live CAMetalLayer
-        let surface = unsafe { instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer)) }
-            .map_err(|e| failed(format!("no drawing surface: {e}")))?;
+        #[cfg(target_vendor = "apple")]
+        let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer);
+        #[cfg(target_os = "android")]
+        let target = {
+            use wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
+            let window = std::ptr::NonNull::new(layer).ok_or_else(|| failed("no window to draw into"))?;
+            wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
+                raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window)),
+            }
+        };
+        // SAFETY: the caller promises a live surface
+        let surface = unsafe { instance.create_surface_unsafe(target) }.map_err(|e| failed(format!("no drawing surface: {e}")))?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
             ..Default::default()
@@ -53,7 +69,16 @@ impl Gpu {
         }))
         .map_err(|e| failed(format!("no GPU device: {e}")))?;
         let caps = surface.get_capabilities(&adapter);
-        let format = caps.formats.iter().copied().find(|f| *f == wgpu::TextureFormat::Bgra8Unorm).unwrap_or(caps.formats[0]);
+        // (the painter's colours are display values: a plain, not sRGB-encoding, format keeps them as they are)
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| *f == wgpu::TextureFormat::Bgra8Unorm)
+            .or_else(|| caps.formats.iter().copied().find(|f| !f.is_srgb()))
+            .unwrap_or(caps.formats[0]);
+        #[cfg(target_os = "android")]
+        crate::android::log(&format!("surface {:?} formats {:?} alpha {:?} adapter {:?}", format, caps.formats, caps.alpha_modes, adapter.get_info()));
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -228,6 +253,7 @@ impl Gpu {
 }
 
 struct State {
+    // (declared first: the GPU surface is dropped before the window it draws on is released)
     gpu: Gpu,
     painter: Painter,
     terminal: Option<Arc<Terminal>>,
@@ -249,32 +275,82 @@ impl State {
     }
 }
 
-/// Draws a terminal into a CAMetalLayer.
+/// Draws a terminal into a CAMetalLayer (iOS) or an ANativeWindow (Android).
 #[derive(uniffi::Object)]
 pub struct Renderer {
     state: Mutex<State>,
-    emoji: Arc<dyn EmojiDrawer>,
+    /// iOS draws emoji with CoreText; on Android this is the fallback for what swash cannot read.
+    emoji: Option<Arc<dyn EmojiDrawer>>,
+    /// The ANativeWindow reference this renderer owns (Android). Declared after `state`, so the GPU surface is dropped
+    /// before the window it draws on is released.
+    _window: WindowRef,
+}
+
+/// An `ANativeWindow` reference to release when the renderer goes (a no-op on iOS, where the layer is Swift's).
+struct WindowRef(usize);
+
+impl Drop for WindowRef {
+    fn drop(&mut self) {
+        #[cfg(target_os = "android")]
+        if self.0 != 0 {
+            // SAFETY: the reference came from `NativeWindow.fromSurface` and is released once, here
+            unsafe { crate::android::ANativeWindow_release(self.0 as *mut std::ffi::c_void) };
+        }
+    }
 }
 
 /// The cursor blinks at this period (on, then off).
 const BLINK_MS: u128 = 530;
 
+impl Renderer {
+    /// # Safety
+    /// `layer` is a live CAMetalLayer / ANativeWindow that outlives the renderer.
+    unsafe fn create(layer: usize, width: u32, height: u32, scale: f32, font_pt: f32, emoji: Option<Arc<dyn EmojiDrawer>>) -> Result<Arc<Renderer>, MobileError> {
+        if layer == 0 {
+            return Err(failed("no layer to draw into"));
+        }
+        let gpu = match unsafe { Gpu::new(layer as *mut std::ffi::c_void, width, height) } {
+            Ok(g) => g,
+            Err(e) => {
+                // the window reference is ours from the start (dropped renderers release it; a failed one never was)
+                drop(WindowRef(if cfg!(target_os = "android") { layer } else { 0 }));
+                return Err(e);
+            }
+        };
+        let painter = Painter::new(scale, font_pt.clamp(6.0, 32.0));
+        let state = State { gpu, painter, terminal: None, redraw: true, cursor_on: true, blink_at: Instant::now() };
+        let window = if cfg!(target_os = "android") { layer } else { 0 };
+        Ok(Arc::new(Renderer { state: Mutex::new(state), emoji, _window: WindowRef(window) }))
+    }
+}
+
+#[cfg(target_vendor = "apple")]
 #[uniffi::export]
 impl Renderer {
     /// `layer`: the address of the view's CAMetalLayer (it must outlive the renderer); `width`/`height`: its drawable
     /// size in pixels; `scale`: pixels per point; `font_pt`: the font size in points.
     #[uniffi::constructor]
     pub fn new(layer: u64, width: u32, height: u32, scale: f32, font_pt: f32, emoji: Arc<dyn EmojiDrawer>) -> Result<Arc<Renderer>, MobileError> {
-        if layer == 0 {
-            return Err(failed("no layer to draw into"));
-        }
         // SAFETY: Swift passes its view's live CAMetalLayer, kept until the renderer is dropped
-        let gpu = unsafe { Gpu::new(layer as usize as *mut std::ffi::c_void, width, height)? };
-        let painter = Painter::new(scale, font_pt.clamp(6.0, 32.0));
-        let state = State { gpu, painter, terminal: None, redraw: true, cursor_on: true, blink_at: Instant::now() };
-        Ok(Arc::new(Renderer { state: Mutex::new(state), emoji }))
+        unsafe { Renderer::create(layer as usize, width, height, scale, font_pt, Some(emoji)) }
     }
+}
 
+#[cfg(target_os = "android")]
+#[uniffi::export]
+impl Renderer {
+    /// `window`: an `ANativeWindow` from `NativeWindow.fromSurface` (the renderer owns that reference and releases it
+    /// when it is dropped); `width`/`height`: the surface's size in pixels; `scale`: pixels per dp; `font_pt`: the
+    /// font size in dp; `emoji`: asked for emoji swash cannot draw (the system's COLR v1 font on Android 13+).
+    #[uniffi::constructor]
+    pub fn new(window: u64, width: u32, height: u32, scale: f32, font_pt: f32, emoji: Option<Arc<dyn EmojiDrawer>>) -> Result<Arc<Renderer>, MobileError> {
+        // SAFETY: Kotlin passes the window of its live SurfaceView, and drops the renderer before the surface goes
+        unsafe { Renderer::create(window as usize, width, height, scale, font_pt, emoji) }
+    }
+}
+
+#[uniffi::export]
+impl Renderer {
     /// Shows `terminal` (sized to the view at once) or nothing.
     pub fn attach(&self, terminal: Option<Arc<Terminal>>) -> GridSize {
         let mut s = self.state.lock().unwrap();
@@ -332,7 +408,11 @@ impl Renderer {
         }
         s.redraw = false;
         let emoji = self.emoji.clone();
-        let draw = move |text: &str, px: f32, w: u32, h: u32, baseline: f32| emoji.draw(text.to_string(), px, w, h, baseline);
+        // without a platform drawer (Android) an empty image makes the painter use swash's own emoji glyphs
+        let draw = move |text: &str, px: f32, w: u32, h: u32, baseline: f32| match &emoji {
+            Some(e) => e.draw(text.to_string(), px, w, h, baseline),
+            None => Vec::new(),
+        };
         let State { gpu, painter, terminal, cursor_on, .. } = &mut *s;
         let inst = match terminal {
             Some(t) => painter.frame(&t.term, *cursor_on, &draw),
