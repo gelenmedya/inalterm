@@ -1,0 +1,32 @@
+[package]
+name = "inal-mobile"
+description = "The phone's core: connection, pairing, PIN, the terminal grid, key input and the terminal renderer, exposed to Swift (and later Kotlin) with UniFFI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "inal_mobile"
+crate-type = ["lib", "staticlib"]
+
+# generates the Swift bindings from the built library: cargo run -p inal-mobile --features bindgen --bin uniffi-bindgen
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+default = []
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+inal-remote.workspace = true
+inal-vt.workspace = true
+alacritty_terminal.workspace = true
+iroh.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+postcard.workspace = true
+data-encoding.workspace = true
+uniffi = "0.33"
