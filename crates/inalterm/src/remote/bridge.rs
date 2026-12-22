@@ -114,6 +114,8 @@ impl Bridge for HostBridge {
     fn open(&self, session: &str, device: &str) -> Result<Box<dyn BridgeSession>> {
         let (remote, reader, replay) = host::watch(session)?;
         log::info!("remote: {device} views {session}");
+        // the window that owns the terminal marks its tab "on <device>" (the host's, so it works across processes)
+        let _ = remote.send(ToHost::Viewer(device.to_string()));
         Ok(Box::new(HostSession { remote, reader: Mutex::new(reader), replay, closed: AtomicBool::new(false) }))
     }
 
@@ -150,7 +152,8 @@ impl BridgeSession for HostSession {
                 Ok(Some(FromHost::Output(bytes))) => return Some(TermMsg::Output(bytes)),
                 Ok(Some(FromHost::Size(cols, rows))) => return Some(TermMsg::Size { cols, rows }),
                 Ok(Some(FromHost::Exit(code))) => return Some(TermMsg::Exit(code)),
-                Ok(None) => {}
+                // (the owner's to hear, not a watcher's)
+                Ok(None | Some(FromHost::Viewer(_))) => {}
                 // the session is gone
                 Err(_) => return None,
             }

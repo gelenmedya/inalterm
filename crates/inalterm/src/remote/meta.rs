@@ -1,6 +1,6 @@
 //! What a window tells the session host about each of its terminals (title, tab name, shell, where it sits, the program's
 //! status mark), so a process that serves devices can list terminals of windows in other processes. Sent when something
-//! changes, never otherwise. Also the other way round: which device views a terminal, for the "on <device>" mark.
+//! changes, never otherwise. (Which device views a terminal comes the other way, from the host, to the terminal itself.)
 
 use std::{
     collections::HashMap,
@@ -9,8 +9,6 @@ use std::{
 
 use gpui_kit::{App, Entity, EntityId};
 use inal_term::{TerminalView, host::SessionMeta};
-
-use super::service::RemoteState;
 
 /// A terminal of the window with the numbers of its pane and tab.
 pub struct Placed {
@@ -38,13 +36,13 @@ impl Default for MetaSync {
 }
 
 impl MetaSync {
-    /// Sends the description of every terminal of the window that is not the one the host last heard, and shows (or
-    /// clears) the viewing device's name on each. A terminal whose shell runs in this process (no host) has nothing to send.
+    /// Sends the description of every terminal of the window that is not the one the host last heard. A terminal whose shell runs in this process (no host) has nothing to send.
     pub fn sync(&mut self, terms: &[Placed], cx: &mut App) {
         self.sent.retain(|id, _| terms.iter().any(|t| t.term.entity_id() == *id));
         for placed in terms {
-            let Some(session) = placed.term.read(cx).session_id() else { continue };
-            let viewer = cx.try_global::<RemoteState>().and_then(|s| s.viewer_of(&session)).map(str::to_string);
+            if placed.term.read(cx).session_id().is_none() {
+                continue;
+            }
             let meta = {
                 let t = placed.term.read(cx);
                 SessionMeta {
@@ -55,14 +53,13 @@ impl MetaSync {
                     tab: placed.tab,
                     pane: placed.pane,
                     status: t.status_name().to_string(),
-                    viewer: viewer.clone(),
+                    viewer: None,
                 }
             };
             if self.sent.get(&placed.term.entity_id()) != Some(&meta) {
                 placed.term.read(cx).send_meta(meta.clone());
                 self.sent.insert(placed.term.entity_id(), meta);
             }
-            placed.term.update(cx, |t, cx| t.set_foreign_device(viewer, cx));
         }
     }
 }

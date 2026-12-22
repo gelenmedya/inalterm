@@ -10,9 +10,10 @@
 //!
 //! Each session is one connection, framed both ways (`kind: u8, length: u32 LE, payload`):
 //! - to the host: `Spawn` (first; JSON), `Attach` (first; the id), `Watch` (first; the id) or `List` (first), then
-//!   `Input`, `Resize`, `Meta` (JSON), `Detach`, `Close`;
-//! - from the host: `Ready` (the id), `Replay` (the state and recent output, once), `Output`, `Size`, `Exit`, `Error`;
-//!   `Listed` (JSON, to `List` only, and the host closes).
+//!   `Input`, `Resize`, `Meta` (JSON), `Viewer` (a watcher's: its device name, empty for none), `Detach`, `Close`;
+//! - from the host: `Ready` (the id), `Replay` (the state and recent output, once), `Output`, `Size`, `ViewerIs` (to
+//!   the owner: the device looking now, empty for none), `Exit`, `Error`; `Listed` (JSON, to `List` only, and the host
+//!   closes).
 //!
 //! A connection that ends without `Detach` closes its session: a closed window ends its shells as before. After
 //! `Detach` the session waits the time asked for a window to attach, then ends.
@@ -68,6 +69,7 @@ const CLOSE: u8 = 6;
 const WATCH: u8 = 7;
 const META: u8 = 8;
 const LIST: u8 = 9;
+const VIEWER: u8 = 10;
 // frames from the host
 const READY: u8 = 64;
 const REPLAY: u8 = 65;
@@ -76,6 +78,7 @@ const EXIT: u8 = 67;
 const ERROR: u8 = 68;
 const LISTED: u8 = 69;
 const SIZE: u8 = 70;
+const VIEWER_IS: u8 = 71;
 
 /// What a window asks the host to start.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -99,7 +102,7 @@ pub struct SessionMeta {
     pub pane: u64,
     /// "", "working", "waiting" or "done".
     pub status: String,
-    /// The device looking at it, when one does.
+    /// The device looking at it, when one does (set by the host from a watcher's `Viewer`, never by a window).
     pub viewer: Option<String>,
 }
 
@@ -202,6 +205,8 @@ pub enum ToHost {
     Resize(u16, u16),
     /// The window's description of the session (the owner's only).
     Meta(SessionMeta),
+    /// A watcher's: the name of the device it stands for (empty for none), which the owner hears as `Viewer`.
+    Viewer(String),
     Detach(u32),
     Close,
 }
@@ -216,6 +221,7 @@ impl Remote {
                 self.conn.send(RESIZE, &p)
             }
             ToHost::Meta(m) => self.conn.send(META, &serde_json::to_vec(&m).map_err(io::Error::other)?),
+            ToHost::Viewer(name) => self.conn.send(VIEWER, name.as_bytes()),
             ToHost::Detach(secs) => self.conn.send(DETACH, &secs.to_le_bytes()),
             ToHost::Close => self.conn.send(CLOSE, &[]),
         }
@@ -227,6 +233,8 @@ pub enum FromHost {
     Output(Vec<u8>),
     /// Some client resized the session (columns, rows).
     Size(u16, u16),
+    /// The device looking at the session now, or none (to the owner).
+    Viewer(Option<String>),
     Exit(Option<u32>),
 }
 
@@ -244,6 +252,10 @@ impl RemoteReader {
                 OUTPUT | REPLAY => return Ok(Some(FromHost::Output(f.payload))),
                 SIZE if f.payload.len() >= 4 => {
                     return Ok(Some(FromHost::Size(u16::from_le_bytes([f.payload[0], f.payload[1]]), u16::from_le_bytes([f.payload[2], f.payload[3]]))));
+                }
+                VIEWER_IS => {
+                    let name = String::from_utf8_lossy(&f.payload).trim().to_string();
+                    return Ok(Some(FromHost::Viewer((!name.is_empty()).then_some(name))));
                 }
                 EXIT => {
                     let code = i64::from_le_bytes(f.payload.get(..8).and_then(|b| b.try_into().ok()).unwrap_or([0xff; 8]));
@@ -401,6 +413,8 @@ struct Inner {
     watchers: Vec<(u64, Arc<Conn>)>,
     watcher_seq: u64,
     meta: SessionMeta,
+    /// The device looking, with the id of the watcher that said so (its ending clears it).
+    viewer: Option<(u64, String)>,
     cols: u16,
     rows: u16,
     /// Detached: ends at this time unless a window attaches.
@@ -438,6 +452,18 @@ impl Inner {
     }
 }
 
+impl Inner {
+    /// Tells the owner who views the session now (nothing when no window holds it).
+    fn tell_owner_viewer(&mut self) {
+        let name = self.viewer.as_ref().map(|(_, n)| n.as_str()).unwrap_or("");
+        if let Some(c) = &self.client
+            && c.send(VIEWER_IS, name.as_bytes()).is_err()
+        {
+            self.client = None;
+        }
+    }
+}
+
 impl Session {
     fn close(&self) {
         self.pty.close();
@@ -466,6 +492,7 @@ fn new_session(build: &str, pty: Pty, pid: u32, cols: u16, rows: u16) -> (u64, A
             watchers: Vec::new(),
             watcher_seq: 0,
             meta: SessionMeta::default(),
+            viewer: None,
             cols,
             rows,
             detached_until: None,
@@ -549,6 +576,9 @@ fn serve(conn: Arc<Conn>, build: &str) {
         if let Some(code) = i.exit {
             let _ = conn.send(EXIT, &exit_payload(code));
         }
+        if !watching && let Some((_, name)) = &i.viewer {
+            let _ = conn.send(VIEWER_IS, name.as_bytes());
+        }
         if watching {
             if ok.is_err() {
                 return;
@@ -606,6 +636,22 @@ fn serve(conn: Arc<Conn>, build: &str) {
                     session.inner.lock().unwrap().meta = m;
                 }
             }
+            VIEWER if !owner => {
+                let name = String::from_utf8_lossy(&f.payload).trim().to_string();
+                if let Role::Watcher(wid) = role {
+                    let mut i = session.inner.lock().unwrap();
+                    // a watcher that names no one lets go of only what it set
+                    if name.is_empty() {
+                        if i.viewer.as_ref().is_some_and(|(w, _)| *w == wid) {
+                            i.viewer = None;
+                            i.tell_owner_viewer();
+                        }
+                    } else {
+                        i.viewer = Some((wid, name));
+                        i.tell_owner_viewer();
+                    }
+                }
+            }
             // a watcher lets go by ending, and cannot close what is not its own
             DETACH if owner => {
                 // the window lets go now, so another can attach at once
@@ -633,7 +679,13 @@ fn serve(conn: Arc<Conn>, build: &str) {
                 }
             }
         }
-        Role::Watcher(wid) => i.watchers.retain(|(w, _)| *w != wid),
+        Role::Watcher(wid) => {
+            i.watchers.retain(|(w, _)| *w != wid);
+            if i.viewer.as_ref().is_some_and(|(w, _)| *w == wid) {
+                i.viewer = None;
+                i.tell_owner_viewer();
+            }
+        }
     }
 }
 
@@ -644,7 +696,7 @@ fn session_infos(build: &str) -> Vec<SessionInfo> {
         .into_iter()
         .map(|(id, s)| {
             let i = s.inner.lock().unwrap();
-            SessionInfo { session: session_ref(build, id), meta: i.meta.clone(), cols: i.cols, rows: i.rows, watchers: i.watchers.len().min(u16::MAX as usize) as u16 }
+            SessionInfo { session: session_ref(build, id), meta: SessionMeta { viewer: i.viewer.as_ref().map(|(_, n)| n.clone()), ..i.meta.clone() }, cols: i.cols, rows: i.rows, watchers: i.watchers.len().min(u16::MAX as usize) as u16 }
         })
         .collect();
     out.sort_by(|a, b| a.session.cmp(&b.session));
@@ -867,6 +919,58 @@ mod tests {
         assert_eq!(infos[0].watchers, 1);
         assert_eq!(infos[0].session, owner.session_ref());
         assert_eq!((infos[0].cols, infos[0].rows), (80, 24));
+        owner.send(ToHost::Close).unwrap();
+    }
+
+    /// The next `Viewer` the owner hears, within `secs`.
+    fn next_viewer(reader: &mut RemoteReader, secs: u64) -> Option<Option<String>> {
+        let until = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < until {
+            if let Ok(Some(FromHost::Viewer(v))) = reader.next(200) {
+                return Some(v);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn viewer_reaches_owner() {
+        let build = test_host("viewer");
+        let (owner, mut owner_reader, _) = spawn_in(&build, false, &cmd(&[])).unwrap();
+        let (watcher, _wr, _) = watch(&owner.session_ref()).unwrap();
+        watcher.send(ToHost::Viewer("Pixel".into())).unwrap();
+        assert_eq!(next_viewer(&mut owner_reader, 10), Some(Some("Pixel".to_string())));
+        // the window's own Meta does not erase it, and the list carries it
+        owner.send(ToHost::Meta(SessionMeta { title: "t".into(), ..Default::default() })).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut infos = list_in(&build).unwrap();
+        while infos[0].meta.title != "t" && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+            infos = list_in(&build).unwrap();
+        }
+        assert_eq!(infos[0].meta.title, "t");
+        assert_eq!(infos[0].meta.viewer.as_deref(), Some("Pixel"));
+        // a window that attaches later is told too
+        owner.send(ToHost::Detach(30)).unwrap();
+        drop(owner_reader);
+        drop(owner);
+        std::thread::sleep(Duration::from_millis(300));
+        let (again, mut again_reader, _) = attach(&watcher.session_ref()).unwrap();
+        assert_eq!(next_viewer(&mut again_reader, 10), Some(Some("Pixel".to_string())));
+        again.send(ToHost::Close).unwrap();
+    }
+
+    #[test]
+    fn viewer_cleared_when_watcher_ends() {
+        let build = test_host("viewerend");
+        let (owner, mut owner_reader, _) = spawn_in(&build, false, &cmd(&[])).unwrap();
+        let (watcher, watcher_reader, _) = watch(&owner.session_ref()).unwrap();
+        watcher.send(ToHost::Viewer("Pixel".into())).unwrap();
+        assert_eq!(next_viewer(&mut owner_reader, 10), Some(Some("Pixel".to_string())));
+        drop(watcher_reader);
+        drop(watcher);
+        assert_eq!(next_viewer(&mut owner_reader, 10), Some(None), "the owner hears that nobody looks now");
+        assert_eq!(list_in(&build).unwrap()[0].meta.viewer, None);
         owner.send(ToHost::Close).unwrap();
     }
 

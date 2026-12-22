@@ -40,6 +40,8 @@ pub enum EngineEvent {
     /// Another client of the session (a phone, another computer) resized it to `(columns, rows)`; our own sizes coming
     /// back as the session's report are not reported.
     ForeignSize(u16, u16),
+    /// The device looking at the session changed (the host tells its owner); `None` when none looks.
+    Viewer(Option<String>),
 }
 
 /// An outside stream a terminal shows instead of a shell: another computer's terminal, say. One thread reads it
@@ -385,6 +387,8 @@ mod reader {
         Data,
         /// Some client resized the session.
         Size(u16, u16),
+        /// The device looking at the session now.
+        Viewer(Option<String>),
         Timeout,
         End,
     }
@@ -413,6 +417,7 @@ mod reader {
                     Got::End
                 }
                 Ok(Some(FromHost::Size(c, r))) => Got::Size(c, r),
+                Ok(Some(FromHost::Viewer(v))) => Got::Viewer(v),
                 Ok(None) => Got::Timeout,
                 Err(_) => Got::End,
             }
@@ -688,6 +693,9 @@ mod reader {
                     if let Some(e) = shared.size_report(c, r) {
                         let _ = tx.unbounded_send(e);
                     }
+                }
+                Got::Viewer(v) => {
+                    let _ = tx.unbounded_send(EngineEvent::Viewer(v));
                 }
                 Got::End => break,
             }

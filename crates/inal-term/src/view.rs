@@ -1265,6 +1265,7 @@ impl TerminalView {
                     cx.emit(TerminalEvent::SizeTakenBy(Some(self.foreign_device.clone().unwrap_or_default())));
                 }
             }
+            EngineEvent::Viewer(name) => self.set_foreign_device(name, cx),
             EngineEvent::ClearScreen => {
                 self.commands.clear();
                 self.copied_block = None;
