@@ -61,7 +61,7 @@ pub fn token_hash(token: &[u8; 32]) -> String {
 /// Records a wrong PIN answer; every 5th in a row locks the device, each lock twice as long, up to an hour.
 pub fn register_failure(dev: &mut Device, now: u64) {
     dev.failures = dev.failures.saturating_add(1);
-    if dev.failures % FAILURES_PER_LOCK == 0 {
+    if dev.failures.is_multiple_of(FAILURES_PER_LOCK) {
         let locks = dev.failures / FAILURES_PER_LOCK;
         let secs = (FIRST_LOCK_SECS << (locks - 1).min(10)).min(MAX_LOCK_SECS);
         dev.locked_until = now + secs;

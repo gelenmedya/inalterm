@@ -4,3 +4,4 @@ pub mod proto;
 pub mod auth;
 pub mod secret;
 pub mod store;
+pub mod link;
