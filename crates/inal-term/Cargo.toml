@@ -13,6 +13,7 @@ test-support = []
 [dependencies]
 gpui-kit.workspace = true
 inal-ui.workspace = true
+inal-vt.workspace = true
 log.workspace = true
 alacritty_terminal.workspace = true
 unicode-width = "0.2"

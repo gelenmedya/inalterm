@@ -4001,6 +4001,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "inal-ui",
+ "inal-vt",
  "libc",
  "log",
  "polling",
@@ -4032,6 +4033,14 @@ dependencies = [
  "log",
  "serde",
  "toml 0.8.23",
+ "windows",
+]
+
+[[package]]
+name = "inal-vt"
+version = "0.1.8"
+dependencies = [
+ "alacritty_terminal",
  "windows",
 ]
 

@@ -1,0 +1,13 @@
+[package]
+name = "inal-vt"
+description = "inalterm's terminal logic without GPUI: key encoding and the OSC/mode scanner, shared by the PC and the phone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+alacritty_terminal.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_UI_Input_KeyboardAndMouse"] }

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/inal-ui",
     "crates/inal-term",
+    "crates/inal-vt",
     "crates/inal-panes",
     "crates/inal-tree",
     "crates/inal-zed",
@@ -20,6 +21,7 @@ publish = false
 [workspace.dependencies]
 inal-ui = { path = "crates/inal-ui" }
 inal-term = { path = "crates/inal-term" }
+inal-vt = { path = "crates/inal-vt" }
 inal-panes = { path = "crates/inal-panes" }
 inal-tree = { path = "crates/inal-tree" }
 inal-zed = { path = "crates/inal-zed" }
