@@ -33,6 +33,10 @@ pub fn elevated() -> bool {
 
 /// The folder of the hosts' sockets and copies, made only this user's (0700). Refused when someone else owns it.
 fn host_root() -> io::Result<PathBuf> {
+    // (tests never touch the user's data folder)
+    if cfg!(test) {
+        return private_dir(std::env::temp_dir().join(format!("inalterm-test-{}", unsafe { libc::geteuid() })));
+    }
     private_dir(inal_ui::paths::data_dir().join("host"))
 }
 
