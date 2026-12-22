@@ -318,7 +318,9 @@ async fn pair_sign_in_view_and_type() {
     t.key("enter".into(), false, false, true, None);
     until("a win32 record", || pc.bridge.typed.lock().unwrap().ends_with(b"_")).await;
     let rec = String::from_utf8(pc.bridge.typed.lock().unwrap().clone()).unwrap();
-    assert!(rec.starts_with("\x1b[13;") && rec.contains(";16;"), "shift+enter as a win32 record: {rec:?}");
+    // Vk;Sc;Uc;Kd;Cs;Rc: the control-key state has Shift (0x10); Windows adds Num Lock (0x20) when it is on
+    let cs = rec.trim_start_matches("\x1b[").split(';').nth(4).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+    assert!(rec.starts_with("\x1b[13;") && cs & 0x10 != 0, "shift+enter as a win32 record: {rec:?}");
 
     // the phone's view changes size: the PC is told; the PC takes it back: the phone hears it
     t.resize(40, 18);
