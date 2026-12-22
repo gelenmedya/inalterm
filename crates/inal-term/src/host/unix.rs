@@ -31,10 +31,23 @@ pub fn elevated() -> bool {
     false
 }
 
-/// The folder of the hosts' sockets and copies, made only this user's (0700). Refused when someone else owns it or
-/// others can open it.
+/// The folder of the hosts' sockets and copies, made only this user's (0700). Refused when someone else owns it.
 fn host_root() -> io::Result<PathBuf> {
-    let dir = inal_ui::paths::data_dir().join("host");
+    private_dir(inal_ui::paths::data_dir().join("host"))
+}
+
+/// Where sockets go whose path in `host_root` is too long for a socket address (a long home folder or config dir): this
+/// user's temporary folder.
+fn short_root() -> io::Result<PathBuf> {
+    private_dir(std::env::temp_dir().join(format!("inalterm-{}", unsafe { libc::geteuid() })))
+}
+
+/// The folders sockets can be in, `host_root` first.
+fn socket_roots() -> Vec<PathBuf> {
+    [host_root(), short_root()].into_iter().flatten().collect()
+}
+
+fn private_dir(dir: PathBuf) -> io::Result<PathBuf> {
     std::fs::create_dir_all(&dir)?;
     let meta = std::fs::metadata(&dir)?;
     if meta.uid() != unsafe { libc::geteuid() } {
@@ -46,13 +59,15 @@ fn host_root() -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// Build `build`'s socket.
+/// Build `build`'s socket (its lock file is beside it).
 fn socket_path(build: &str) -> io::Result<PathBuf> {
-    let p = host_root()?.join(format!("{PROTOCOL}-{build}.sock"));
-    if p.as_os_str().len() > MAX_SOCKET_PATH {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the session host's socket path is too long"));
+    let name = format!("{PROTOCOL}-{build}.sock");
+    for p in [host_root()?.join(&name), short_root()?.join(&name)] {
+        if p.as_os_str().len() <= MAX_SOCKET_PATH {
+            return Ok(p);
+        }
     }
-    Ok(p)
+    Err(io::Error::new(io::ErrorKind::InvalidInput, "the session host's socket path is too long"))
 }
 
 // ---- a socket connection -------------------------------------------------------------------------------------------
@@ -81,11 +96,13 @@ pub struct Frames {
     rbuf: Box<[u8]>,
     buf: Vec<u8>,
     ended: bool,
+    /// The read timeout the socket has now.
+    timeout: Option<Option<Duration>>,
 }
 
 impl Frames {
     pub(super) fn new(conn: Arc<Conn>) -> io::Result<Frames> {
-        Ok(Frames { conn, rbuf: vec![0u8; 256 * 1024].into_boxed_slice(), buf: Vec::new(), ended: false })
+        Ok(Frames { conn, rbuf: vec![0u8; 256 * 1024].into_boxed_slice(), buf: Vec::new(), ended: false, timeout: None })
     }
 
     /// The next frame; `Ok(None)` when `wait_ms` passed first. An error once the other end is gone.
@@ -98,7 +115,10 @@ impl Frames {
             if self.ended {
                 return Err(io::ErrorKind::BrokenPipe.into());
             }
-            self.conn.s.set_read_timeout(timeout)?;
+            // (macOS refuses the option with EINVAL once the other end has gone: the read then says so)
+            if self.timeout != Some(timeout) && self.conn.s.set_read_timeout(timeout).is_ok() {
+                self.timeout = Some(timeout);
+            }
             match (&self.conn.s).read(&mut self.rbuf) {
                 Ok(0) => self.ended = true,
                 Ok(n) => self.buf.extend_from_slice(&self.rbuf[..n]),
@@ -143,8 +163,10 @@ pub(super) fn connect(build: &str, start: bool) -> io::Result<Arc<Conn>> {
 /// (as on Windows: this build's host and any older build's that still runs; a host that does not answer is skipped, an
 /// error comes only when none did).
 pub fn list() -> io::Result<Vec<SessionInfo>> {
-    let names: Vec<String> = std::fs::read_dir(host_root()?)?
-        .flatten()
+    let names: Vec<String> = socket_roots()
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flat_map(|d| d.flatten())
         .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".sock")).map(str::to_owned))
         .collect();
     super::list_builds(hosts_in(&names, &format!("{PROTOCOL}-")))
@@ -279,6 +301,8 @@ fn accept_loop(build: &str, listener: &UnixListener) {
 /// returns once the socket exists.
 #[cfg(test)]
 pub(super) fn serve_in_thread(build: &str) -> io::Result<()> {
+    // (a test host's files stay when the test process ends: the next run takes them away)
+    prune_stale_sockets();
     let bound = bind(build)?;
     let build = build.to_string();
     std::thread::Builder::new().name("test-host".into()).spawn(move || {
@@ -288,8 +312,10 @@ pub(super) fn serve_in_thread(build: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Removes copies of earlier builds no host runs from any more (a build whose lock nobody holds).
+/// Removes copies of earlier builds no host runs from any more (a build whose lock nobody holds), and the sockets such
+/// hosts left behind.
 fn prune_old_hosts(build: &str) {
+    prune_stale_sockets();
     let Ok(root) = host_root() else { return };
     let Ok(dir) = std::fs::read_dir(&root) else { return };
     for e in dir.flatten() {
@@ -298,13 +324,14 @@ fn prune_old_hosts(build: &str) {
         if name == build || !p.is_dir() {
             continue;
         }
-        let lock = root.join(format!("{PROTOCOL}-{name}.lock"));
+        let Ok(socket) = socket_path(&name) else { continue };
+        let lock = socket.with_extension("lock");
         let free = match File::open(&lock) {
             Ok(f) => {
                 let ok = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
                 if ok {
                     let _ = std::fs::remove_file(&lock);
-                    let _ = std::fs::remove_file(root.join(format!("{PROTOCOL}-{name}.sock")));
+                    let _ = std::fs::remove_file(&socket);
                 }
                 ok
             }
@@ -313,6 +340,28 @@ fn prune_old_hosts(build: &str) {
         };
         if free {
             let _ = std::fs::remove_dir_all(&p);
+        }
+    }
+}
+
+/// Removes the socket and lock of every host that no longer runs (its lock is free): one that crashed, or a test's.
+fn prune_stale_sockets() {
+    for root in socket_roots() {
+        let Ok(dir) = std::fs::read_dir(&root) else { continue };
+        for e in dir.flatten() {
+            let lock = e.path();
+            if lock.extension().is_none_or(|x| x != "lock") {
+                continue;
+            }
+            let Ok(f) = File::open(&lock) else { continue };
+            if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                let _ = std::fs::remove_file(lock.with_extension("sock"));
+                // (a lock file goes only when it is old: a host starting now may have it open, not yet locked)
+                let old = f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d > Duration::from_secs(3600)));
+                if old {
+                    let _ = std::fs::remove_file(&lock);
+                }
+            }
         }
     }
 }

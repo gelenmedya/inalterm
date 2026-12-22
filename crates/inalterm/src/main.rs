@@ -54,7 +54,6 @@ impl AssetSource for Assets {
 
 fn main() {
     // the session host: no window, no update hooks (it runs from its own copy, outside the install folder)
-    #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some(inal_term::host::ARG) {
         inal_term::host::run(&std::env::args().nth(2).unwrap_or_else(inal_term::host::build));
         return;

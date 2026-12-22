@@ -384,8 +384,6 @@ pub fn enabled() -> bool {
 
 // ---- the host's side -----------------------------------------------------------------------------------------------
 
-// ---- the host's side -----------------------------------------------------------------------------------------------
-
 struct Session {
     /// The build of the host that runs it (a process has one host, except in tests).
     build: String,

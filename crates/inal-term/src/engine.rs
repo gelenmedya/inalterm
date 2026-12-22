@@ -120,6 +120,9 @@ pub struct Shared {
     pub replaying: AtomicBool,
     /// The sizes this engine gave its source, to tell the source's reports of them from another client's.
     sent: Mutex<SentSizes>,
+    /// The engine's reader answers queries and paces wakeups (`reader`); on Windows it always does. Off for alacritty's
+    /// PTY loop (macOS without the host), whose queries go through the view.
+    pub(crate) answers: AtomicBool,
 }
 
 impl Shared {
@@ -147,7 +150,7 @@ pub struct Listener(UnboundedSender<EngineEvent>, Option<Arc<Shared>>);
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
-        if let Some(shared) = &self.1 {
+        if let Some(shared) = self.1.as_ref().filter(|s| cfg!(windows) || s.answers.load(std::sync::atomic::Ordering::Relaxed)) {
             if shared.replaying.load(std::sync::atomic::Ordering::Relaxed)
                 && matches!(event, Event::PtyWrite(_) | Event::ColorRequest(..) | Event::TextAreaSizeRequest(_) | Event::Bell)
             {
@@ -224,7 +227,7 @@ impl Engine {
     ) -> io::Result<(Engine, UnboundedReceiver<EngineEvent>)> {
         let (tx, rx) = unbounded();
         let shared = Shared::new(theme, cell_px, size);
-        let listener = Listener(tx.clone(), cfg!(windows).then(|| shared.clone()));
+        let listener = Listener(tx.clone(), Some(shared.clone()));
         let config = config(launch.scrollback, launch.cursor);
         let term = Arc::new(FairMutex::new(Term::new(config, &size, listener.clone())));
         let io = Io::spawn(launch, size, cell_px, term.clone(), listener, tx, shared.clone())?;
@@ -233,7 +236,6 @@ impl Engine {
 
     /// Takes over session `id` of the session host (a window detached it): its recent output is replayed into a
     /// fresh grid of `size`, then the program redraws for the new window.
-    #[cfg(windows)]
     pub fn attach(
         session: &str,
         scrollback: usize,
@@ -265,7 +267,7 @@ impl Engine {
     ) -> io::Result<(Engine, UnboundedReceiver<EngineEvent>)> {
         let (tx, rx) = unbounded();
         let shared = Shared::new(theme, cell_px, size);
-        let listener = Listener(tx.clone(), cfg!(windows).then(|| shared.clone()));
+        let listener = Listener(tx.clone(), Some(shared.clone()));
         let term = Arc::new(FairMutex::new(Term::new(config(scrollback, cursor), &size, listener.clone())));
         let io = Io::external(Arc::from(io), replay, term.clone(), listener, tx, shared.clone())?;
         Ok((Engine { term, shared, io, size }, rx))
@@ -344,44 +346,36 @@ pub fn window_size(size: GridSize, cell_px: (u16, u16)) -> WindowSize {
     }
 }
 
-#[cfg(windows)]
-mod win {
+/// What reads a shell's output into the grid when its stream is not alacritty's own PTY loop: ConPTY (Windows), a
+/// session of the session host and an outside stream (every platform). Queries are answered here, off the UI thread.
+mod reader {
     use std::borrow::Cow;
     use std::io;
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
     use std::os::windows::process::ExitStatusExt;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::Ordering;
     use std::sync::mpsc::{Sender, channel};
     use std::time::Instant;
 
-    use alacritty_terminal::event::{Event, EventListener, WindowSize};
+    use alacritty_terminal::event::{Event, EventListener};
     use alacritty_terminal::grid::Dimensions;
     use alacritty_terminal::sync::FairMutex;
     use alacritty_terminal::term::Term;
     use alacritty_terminal::vte::ansi::Processor;
     use futures::channel::mpsc::UnboundedSender;
-    use windows::Win32::Foundation::{ERROR_IO_PENDING, STILL_ACTIVE, WAIT_TIMEOUT};
-    use windows::Win32::Storage::FileSystem::{ReadFile, WriteFile};
-    use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED};
-    use windows::Win32::System::Threading::{CreateEventW, GetExitCodeProcess, INFINITE, WaitForSingleObject};
 
-    use super::{EngineEvent, ExternalIo, ExternalRead, GridSize, Launch, Listener, Shared};
-    use crate::conpty::{self, Console, Owned};
-    use crate::host::{self, FromHost, Remote, RemoteReader, SpawnRequest, ToHost};
+    use super::{EngineEvent, ExternalIo, ExternalRead, GridSize, Listener, Shared};
+    use crate::host::{FromHost, Remote, RemoteReader, ToHost};
     use crate::osc::{Found, OscScanner};
 
-    /// Bytes read from ConPTY at a time.
-    const READ_SIZE: usize = 256 * 1024;
-
-    /// Where the shell runs: a pseudoconsole of this process, or a session of the session host.
-    pub enum Io {
-        Local { console: Console, input: Sender<Cow<'static, [u8]>>, pid: u32 },
-        Remote { remote: Arc<Remote>, out: Sender<ToHost>, detached: AtomicBool },
-        External(Arc<dyn ExternalIo>),
-    }
+    /// Bytes read at a time.
+    pub(super) const READ_SIZE: usize = 256 * 1024;
 
     /// What the reader gets from its source.
-    enum Got {
+    pub(super) enum Got {
         Data,
         /// Some client resized the session.
         Size(u16, u16),
@@ -390,69 +384,9 @@ mod win {
     }
 
     /// The output side of a shell, read with a timeout (a synchronized update the program never ends is still shown).
-    trait Source {
+    pub(super) trait Source {
         fn read(&mut self, wait_ms: u32, out: &mut Vec<u8>) -> Got;
         fn exit_code(&mut self) -> Option<u32>;
-    }
-
-    struct LocalSource {
-        output: Owned,
-        process: Arc<Owned>,
-        ev: Owned,
-        ov: Box<OVERLAPPED>,
-        buf: Vec<u8>,
-        pending: bool,
-    }
-
-    // the OVERLAPPED's event is ours and moves with it: the reader thread is its only user
-    unsafe impl Send for LocalSource {}
-
-    impl Source for LocalSource {
-        fn read(&mut self, wait_ms: u32, out: &mut Vec<u8>) -> Got {
-            if !self.pending {
-                *self.ov = OVERLAPPED { hEvent: self.ev.0, ..Default::default() };
-                match unsafe { ReadFile(self.output.0, Some(&mut self.buf), None, Some(&mut *self.ov)) } {
-                    Ok(()) => {}
-                    Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {}
-                    Err(_) => return Got::End,
-                }
-                self.pending = true;
-            }
-            let mut n = 0u32;
-            match unsafe { GetOverlappedResultEx(self.output.0, &*self.ov, &mut n, wait_ms, false) } {
-                Ok(()) => {
-                    self.pending = false;
-                    out.clear();
-                    out.extend_from_slice(&self.buf[..n as usize]);
-                    Got::Data
-                }
-                Err(e) if e.code() == windows::core::HRESULT::from_win32(WAIT_TIMEOUT.0) => Got::Timeout,
-                Err(_) => {
-                    self.pending = false;
-                    Got::End
-                }
-            }
-        }
-
-        fn exit_code(&mut self) -> Option<u32> {
-            let mut code = 0u32;
-            unsafe {
-                WaitForSingleObject(self.process.0, 1000);
-                (GetExitCodeProcess(self.process.0, &mut code).is_ok() && code != STILL_ACTIVE.0 as u32).then_some(code)
-            }
-        }
-    }
-
-    impl Drop for LocalSource {
-        fn drop(&mut self) {
-            if self.pending {
-                unsafe {
-                    let _ = CancelIoEx(self.output.0, Some(&*self.ov));
-                    let mut n = 0u32;
-                    let _ = GetOverlappedResult(self.output.0, &*self.ov, &mut n, true);
-                }
-            }
-        }
     }
 
     struct RemoteSource {
@@ -507,232 +441,59 @@ mod win {
         }
     }
 
-    impl Io {
-        pub fn spawn(
-            launch: &Launch,
-            size: GridSize,
-            _cell_px: (u16, u16),
-            term: Arc<FairMutex<Term<Listener>>>,
-            listener: Listener,
-            tx: UnboundedSender<EngineEvent>,
-            shared: Arc<Shared>,
-        ) -> io::Result<Io> {
-            let cols = size.cols.min(i16::MAX as usize) as u16;
-            let rows = size.rows.min(i16::MAX as usize) as u16;
-            if host::enabled() {
-                let req = SpawnRequest { program: launch.program.clone(), args: launch.args.clone(), cwd: launch.cwd.clone(), env: launch.env.clone(), cols, rows };
-                match host::spawn(&req) {
-                    Ok((remote, reader, replay)) => return Ok(Self::remote(remote, reader, replay, false, term, listener, tx, shared)),
-                    Err(e) => log::warn!("the session host is not available ({e}); the shell runs in this process"),
+    /// Reads an outside stream on a thread of its own: `replay` first (quietly), then what it says.
+    pub(super) fn start_external(
+        io: Arc<dyn ExternalIo>,
+        replay: Vec<u8>,
+        term: Arc<FairMutex<Term<Listener>>>,
+        listener: Listener,
+        tx: UnboundedSender<EngineEvent>,
+        shared: Arc<Shared>,
+    ) -> io::Result<()> {
+        shared.answers.store(true, Ordering::Relaxed);
+        let source = ExternalSource { io: io.clone(), code: None };
+        let replay = (!replay.is_empty()).then_some(replay);
+        let write = move |b: Cow<'static, [u8]>| io.write(b.into_owned());
+        std::thread::Builder::new()
+            .name("inalterm-external-read".into())
+            .spawn(move || read_loop(source, replay, term, listener, tx, shared, write))?;
+        Ok(())
+    }
+
+    /// Starts the threads of a session of the host: a writer that sends everything in order (a paste is not held up by
+    /// the UI, nor mixed with a resize), and the reader. `replay` is parsed first when a window takes the session over.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn start_remote(
+        remote: Remote,
+        reader: RemoteReader,
+        replay: Vec<u8>,
+        attached: bool,
+        term: Arc<FairMutex<Term<Listener>>>,
+        listener: Listener,
+        tx: UnboundedSender<EngineEvent>,
+        shared: Arc<Shared>,
+    ) -> (Arc<Remote>, Sender<ToHost>) {
+        shared.answers.store(true, Ordering::Relaxed);
+        let remote = Arc::new(remote);
+        let (out_tx, out_rx) = channel::<ToHost>();
+        let r = remote.clone();
+        let _ = std::thread::Builder::new().name("inalterm-host-write".into()).spawn(move || {
+            for msg in out_rx {
+                if r.send(msg).is_err() {
+                    return;
                 }
             }
-            Self::local(launch, cols, rows, term, listener, tx, shared)
-        }
-
-        /// Takes over a detached session of the host.
-        pub fn attach(
-            session: &str,
-            size: GridSize,
-            term: Arc<FairMutex<Term<Listener>>>,
-            listener: Listener,
-            tx: UnboundedSender<EngineEvent>,
-            shared: Arc<Shared>,
-        ) -> io::Result<Io> {
-            let (remote, reader, replay) = host::attach(session)?;
-            let io = Self::remote(remote, reader, replay, true, term, listener, tx, shared.clone());
-            // the program redraws for this window: ConPTY repaints the screen when its width changes
-            let cols = size.cols.min(i16::MAX as usize) as u16;
-            let rows = size.rows.min(i16::MAX as usize) as u16;
-            if let Io::Remote { out, .. } = &io {
-                shared.sent_size(cols.saturating_sub(1).max(1), rows);
-                shared.sent_size(cols, rows);
-                let _ = out.send(ToHost::Resize(cols.saturating_sub(1).max(1), rows));
-                let _ = out.send(ToHost::Resize(cols, rows));
-            }
-            Ok(io)
-        }
-
-        /// Reads an outside stream: `replay` first (quietly), then what it says.
-        pub fn external(
-            io: Arc<dyn ExternalIo>,
-            replay: Vec<u8>,
-            term: Arc<FairMutex<Term<Listener>>>,
-            listener: Listener,
-            tx: UnboundedSender<EngineEvent>,
-            shared: Arc<Shared>,
-        ) -> io::Result<Io> {
-            let source = ExternalSource { io: io.clone(), code: None };
-            let replay = (!replay.is_empty()).then_some(replay);
-            let w = io.clone();
-            let write = move |b: Cow<'static, [u8]>| w.write(b.into_owned());
-            std::thread::Builder::new()
-                .name("inalterm-external-read".into())
-                .spawn(move || read_loop(source, replay, term, listener, tx, shared, write))?;
-            Ok(Io::External(io))
-        }
-
-        #[allow(clippy::too_many_arguments)]
-        fn remote(
-            remote: Remote,
-            reader: RemoteReader,
-            replay: Vec<u8>,
-            attached: bool,
-            term: Arc<FairMutex<Term<Listener>>>,
-            listener: Listener,
-            tx: UnboundedSender<EngineEvent>,
-            shared: Arc<Shared>,
-        ) -> Io {
-            let remote = Arc::new(remote);
-            // writer: one thread sends everything, in order (a paste is not held up by the UI, nor mixed with a resize)
-            let (out_tx, out_rx) = channel::<ToHost>();
-            let r = remote.clone();
-            let _ = std::thread::Builder::new().name("inalterm-host-write".into()).spawn(move || {
-                for msg in out_rx {
-                    if r.send(msg).is_err() {
-                        return;
-                    }
-                }
-            });
-            let write_tx = out_tx.clone();
-            let write = move |b: Cow<'static, [u8]>| {
-                let _ = write_tx.send(ToHost::Input(b.into_owned()));
-            };
-            let source = RemoteSource { reader, code: None };
-            let replay = (attached && !replay.is_empty()).then_some(replay);
-            let _ = std::thread::Builder::new()
-                .name("inalterm-pty-read".into())
-                .spawn(move || read_loop(source, replay, term, listener, tx, shared, write));
-            Io::Remote { remote, out: out_tx, detached: AtomicBool::new(false) }
-        }
-
-        fn local(
-            launch: &Launch,
-            cols: u16,
-            rows: u16,
-            term: Arc<FairMutex<Term<Listener>>>,
-            listener: Listener,
-            tx: UnboundedSender<EngineEvent>,
-            shared: Arc<Shared>,
-        ) -> io::Result<Io> {
-            let vars = crate::env::child_env(crate::env::user_environment(), std::env::vars_os(), &launch.env);
-            let block = crate::env::to_block(&vars);
-            let cmdline = conpty::command_line(&launch.program, &launch.args);
-            let spawned = conpty::spawn(&cmdline, launch.cwd.as_deref(), &block, cols, rows, conpty::api().flags())?;
-            let process = Arc::new(spawned.process);
-
-            // writer: blocking writes off the UI thread (a big paste can wait on ConPTY)
-            let (in_tx, in_rx) = channel::<Cow<'static, [u8]>>();
-            let input = spawned.input;
-            std::thread::Builder::new().name("inalterm-pty-write".into()).spawn(move || {
-                let input = input;
-                // development aid: with `INALTERM_PTY_LOG=<file>`, what is written goes to `<file>.in`
-                let mut log = std::env::var_os("INALTERM_PTY_LOG").and_then(|p| {
-                    let mut p = p;
-                    p.push(".in");
-                    std::fs::OpenOptions::new().append(true).create(true).open(p).ok()
-                });
-                for bytes in in_rx {
-                    if let Some(f) = &mut log {
-                        let _ = std::io::Write::write_all(f, &bytes);
-                    }
-                    let mut rest: &[u8] = &bytes;
-                    while !rest.is_empty() {
-                        let mut n = 0u32;
-                        if unsafe { WriteFile(input.0, Some(rest), Some(&mut n), None) }.is_err() || n == 0 {
-                            return;
-                        }
-                        rest = &rest[n as usize..];
-                    }
-                }
-            })?;
-
-            // exit watcher: once the child ends, close the pseudoconsole so its output pipe ends after the last bytes
-            let console = spawned.console.clone();
-            let p = process.clone();
-            std::thread::Builder::new().name("inalterm-pty-wait".into()).spawn(move || {
-                unsafe { WaitForSingleObject(p.0, INFINITE) };
-                console.close();
-            })?;
-
-            let ev = Owned(unsafe { CreateEventW(None, true, false, None)? });
-            let source = LocalSource { output: spawned.output, process, ev, ov: Box::default(), buf: vec![0u8; READ_SIZE], pending: false };
-            let write_tx = in_tx.clone();
-            let write = move |b: Cow<'static, [u8]>| {
-                let _ = write_tx.send(b);
-            };
-            std::thread::Builder::new()
-                .name("inalterm-pty-read".into())
-                .spawn(move || read_loop(source, None, term, listener, tx, shared, write))?;
-
-            Ok(Io::Local { console: spawned.console, input: in_tx, pid: spawned.pid })
-        }
-
-        pub fn write(&self, bytes: Cow<'static, [u8]>) {
-            match self {
-                Io::Local { input, .. } => {
-                    let _ = input.send(bytes);
-                }
-                Io::Remote { out, .. } => {
-                    let _ = out.send(ToHost::Input(bytes.into_owned()));
-                }
-                Io::External(io) => io.write(bytes.into_owned()),
-            }
-        }
-
-        pub fn resize(&self, size: WindowSize) {
-            match self {
-                Io::Local { console, .. } => console.resize(size.num_cols, size.num_lines),
-                Io::Remote { out, .. } => {
-                    let _ = out.send(ToHost::Resize(size.num_cols, size.num_lines));
-                }
-                Io::External(io) => io.resize(size.num_cols, size.num_lines),
-            }
-        }
-
-        pub fn session(&self) -> Option<String> {
-            match self {
-                Io::Local { .. } => None,
-                Io::External(_) => None,
-                Io::Remote { remote, .. } => Some(remote.session_ref()),
-            }
-        }
-
-        pub fn shell_pid(&self) -> u32 {
-            match self {
-                Io::Local { pid, .. } => *pid,
-                Io::Remote { remote, .. } => remote.pid,
-                Io::External(_) => 0,
-            }
-        }
-
-        pub fn detach(&self, keep_secs: u32) -> bool {
-            match self {
-                Io::Local { .. } => false,
-                Io::External(_) => false,
-                Io::Remote { remote, detached, .. } => {
-                    // straight to the pipe, not through the writer: the process may end right after
-                    let ok = remote.send(ToHost::Detach(keep_secs)).is_ok();
-                    detached.store(ok, Ordering::Relaxed);
-                    ok
-                }
-            }
-        }
-
-        pub fn shutdown(&self) {
-            match self {
-                Io::Local { console, .. } => {
-                    // closing can wait for the output to be read: not on the UI thread
-                    let console = console.clone();
-                    let _ = std::thread::Builder::new().name("inalterm-pty-close".into()).spawn(move || console.close());
-                }
-                Io::Remote { out, detached, .. } => {
-                    if !detached.load(Ordering::Relaxed) {
-                        let _ = out.send(ToHost::Close);
-                    }
-                }
-                Io::External(io) => io.close(),
-            }
-        }
+        });
+        let write_tx = out_tx.clone();
+        let write = move |b: Cow<'static, [u8]>| {
+            let _ = write_tx.send(ToHost::Input(b.into_owned()));
+        };
+        let source = RemoteSource { reader, code: None };
+        let replay = (attached && !replay.is_empty()).then_some(replay);
+        let _ = std::thread::Builder::new()
+            .name("inalterm-pty-read".into())
+            .spawn(move || read_loop(source, replay, term, listener, tx, shared, write));
+        (remote, out_tx)
     }
 
     /// Whether a chunk changed what is on screen: not when a synchronized update holds all of it, nor when all it did
@@ -773,7 +534,7 @@ mod win {
 
     /// Reads the shell's output into the parser until it ends. `replay` (a window taking over a session) is parsed
     /// first, quietly: no answers to its queries, no bells, no notifications.
-    fn read_loop(
+    pub(super) fn read_loop(
         mut source: impl Source,
         replay: Option<Vec<u8>>,
         term: Arc<FairMutex<Term<Listener>>>,
@@ -870,7 +631,7 @@ mod win {
         loop {
             let wait = match parser.sync_timeout().sync_timeout() {
                 Some(at) => at.saturating_duration_since(Instant::now()).as_millis().min(u32::MAX as u128 - 1) as u32,
-                None => INFINITE,
+                None => u32::MAX,
             };
             match source.read(wait, &mut chunk) {
                 Got::Data => {
@@ -930,11 +691,309 @@ mod win {
             parser.stop_sync(&mut *term.lock());
         }
         if let Some(code) = source.exit_code() {
-            listener.send_event(Event::ChildExit(std::process::ExitStatus::from_raw(code)));
+            // (a Unix status holds the code in its second byte)
+            let raw = if cfg!(windows) { code as _ } else { ((code as i32) << 8) as _ };
+            listener.send_event(Event::ChildExit(std::process::ExitStatus::from_raw(raw)));
         }
         term.lock().exit();
         listener.send_event(Event::Wakeup);
     }
+}
+
+#[cfg(windows)]
+mod win {
+    use std::borrow::Cow;
+    use std::io;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{Sender, channel};
+
+    use alacritty_terminal::event::WindowSize;
+    use alacritty_terminal::sync::FairMutex;
+    use alacritty_terminal::term::Term;
+    use futures::channel::mpsc::UnboundedSender;
+    use windows::Win32::Foundation::{ERROR_IO_PENDING, STILL_ACTIVE, WAIT_TIMEOUT};
+    use windows::Win32::Storage::FileSystem::{ReadFile, WriteFile};
+    use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED};
+    use windows::Win32::System::Threading::{CreateEventW, GetExitCodeProcess, INFINITE, WaitForSingleObject};
+
+    use super::reader::{self, Got};
+    use super::{EngineEvent, ExternalIo, GridSize, Launch, Listener, Shared};
+    use crate::conpty::{self, Console, Owned};
+    use crate::host::{self, Remote, RemoteReader, SpawnRequest, ToHost};
+
+    use reader::READ_SIZE;
+
+    /// Where the shell runs: a pseudoconsole of this process, or a session of the session host.
+    pub enum Io {
+        Local { console: Console, input: Sender<Cow<'static, [u8]>>, pid: u32 },
+        Remote { remote: Arc<Remote>, out: Sender<ToHost>, detached: AtomicBool },
+        External(Arc<dyn ExternalIo>),
+    }
+
+    struct LocalSource {
+        output: Owned,
+        process: Arc<Owned>,
+        ev: Owned,
+        ov: Box<OVERLAPPED>,
+        buf: Vec<u8>,
+        pending: bool,
+    }
+
+    // the OVERLAPPED's event is ours and moves with it: the reader thread is its only user
+    unsafe impl Send for LocalSource {}
+
+    impl reader::Source for LocalSource {
+        fn read(&mut self, wait_ms: u32, out: &mut Vec<u8>) -> Got {
+            if !self.pending {
+                *self.ov = OVERLAPPED { hEvent: self.ev.0, ..Default::default() };
+                match unsafe { ReadFile(self.output.0, Some(&mut self.buf), None, Some(&mut *self.ov)) } {
+                    Ok(()) => {}
+                    Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {}
+                    Err(_) => return Got::End,
+                }
+                self.pending = true;
+            }
+            let mut n = 0u32;
+            match unsafe { GetOverlappedResultEx(self.output.0, &*self.ov, &mut n, wait_ms, false) } {
+                Ok(()) => {
+                    self.pending = false;
+                    out.clear();
+                    out.extend_from_slice(&self.buf[..n as usize]);
+                    Got::Data
+                }
+                Err(e) if e.code() == windows::core::HRESULT::from_win32(WAIT_TIMEOUT.0) => Got::Timeout,
+                Err(_) => {
+                    self.pending = false;
+                    Got::End
+                }
+            }
+        }
+
+        fn exit_code(&mut self) -> Option<u32> {
+            let mut code = 0u32;
+            unsafe {
+                WaitForSingleObject(self.process.0, 1000);
+                (GetExitCodeProcess(self.process.0, &mut code).is_ok() && code != STILL_ACTIVE.0 as u32).then_some(code)
+            }
+        }
+    }
+
+    impl Drop for LocalSource {
+        fn drop(&mut self) {
+            if self.pending {
+                unsafe {
+                    let _ = CancelIoEx(self.output.0, Some(&*self.ov));
+                    let mut n = 0u32;
+                    let _ = GetOverlappedResult(self.output.0, &*self.ov, &mut n, true);
+                }
+            }
+        }
+    }
+
+    impl Io {
+        pub fn spawn(
+            launch: &Launch,
+            size: GridSize,
+            _cell_px: (u16, u16),
+            term: Arc<FairMutex<Term<Listener>>>,
+            listener: Listener,
+            tx: UnboundedSender<EngineEvent>,
+            shared: Arc<Shared>,
+        ) -> io::Result<Io> {
+            let cols = size.cols.min(i16::MAX as usize) as u16;
+            let rows = size.rows.min(i16::MAX as usize) as u16;
+            if host::enabled() {
+                let req = SpawnRequest { program: launch.program.clone(), args: launch.args.clone(), cwd: launch.cwd.clone(), env: launch.env.clone(), cols, rows };
+                match host::spawn(&req) {
+                    Ok((remote, reader, replay)) => return Ok(Self::remote(remote, reader, replay, false, term, listener, tx, shared)),
+                    Err(e) => log::warn!("the session host is not available ({e}); the shell runs in this process"),
+                }
+            }
+            Self::local(launch, cols, rows, term, listener, tx, shared)
+        }
+
+        /// Takes over a detached session of the host.
+        pub fn attach(
+            session: &str,
+            size: GridSize,
+            term: Arc<FairMutex<Term<Listener>>>,
+            listener: Listener,
+            tx: UnboundedSender<EngineEvent>,
+            shared: Arc<Shared>,
+        ) -> io::Result<Io> {
+            let (remote, reader, replay) = host::attach(session)?;
+            let io = Self::remote(remote, reader, replay, true, term, listener, tx, shared.clone());
+            // the program redraws for this window: ConPTY repaints the screen when its width changes
+            let cols = size.cols.min(i16::MAX as usize) as u16;
+            let rows = size.rows.min(i16::MAX as usize) as u16;
+            if let Io::Remote { out, .. } = &io {
+                shared.sent_size(cols.saturating_sub(1).max(1), rows);
+                shared.sent_size(cols, rows);
+                let _ = out.send(ToHost::Resize(cols.saturating_sub(1).max(1), rows));
+                let _ = out.send(ToHost::Resize(cols, rows));
+            }
+            Ok(io)
+        }
+
+        /// Reads an outside stream: `replay` first (quietly), then what it says.
+        pub fn external(
+            io: Arc<dyn ExternalIo>,
+            replay: Vec<u8>,
+            term: Arc<FairMutex<Term<Listener>>>,
+            listener: Listener,
+            tx: UnboundedSender<EngineEvent>,
+            shared: Arc<Shared>,
+        ) -> io::Result<Io> {
+            reader::start_external(io.clone(), replay, term, listener, tx, shared)?;
+            Ok(Io::External(io))
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn remote(
+            remote: Remote,
+            reader: RemoteReader,
+            replay: Vec<u8>,
+            attached: bool,
+            term: Arc<FairMutex<Term<Listener>>>,
+            listener: Listener,
+            tx: UnboundedSender<EngineEvent>,
+            shared: Arc<Shared>,
+        ) -> Io {
+            let (remote, out) = reader::start_remote(remote, reader, replay, attached, term, listener, tx, shared);
+            Io::Remote { remote, out, detached: AtomicBool::new(false) }
+        }
+
+        fn local(
+            launch: &Launch,
+            cols: u16,
+            rows: u16,
+            term: Arc<FairMutex<Term<Listener>>>,
+            listener: Listener,
+            tx: UnboundedSender<EngineEvent>,
+            shared: Arc<Shared>,
+        ) -> io::Result<Io> {
+            let vars = crate::env::child_env(crate::env::user_environment(), std::env::vars_os(), &launch.env);
+            let block = crate::env::to_block(&vars);
+            let cmdline = conpty::command_line(&launch.program, &launch.args);
+            let spawned = conpty::spawn(&cmdline, launch.cwd.as_deref(), &block, cols, rows, conpty::api().flags())?;
+            let process = Arc::new(spawned.process);
+
+            // writer: blocking writes off the UI thread (a big paste can wait on ConPTY)
+            let (in_tx, in_rx) = channel::<Cow<'static, [u8]>>();
+            let input = spawned.input;
+            std::thread::Builder::new().name("inalterm-pty-write".into()).spawn(move || {
+                let input = input;
+                // development aid: with `INALTERM_PTY_LOG=<file>`, what is written goes to `<file>.in`
+                let mut log = std::env::var_os("INALTERM_PTY_LOG").and_then(|p| {
+                    let mut p = p;
+                    p.push(".in");
+                    std::fs::OpenOptions::new().append(true).create(true).open(p).ok()
+                });
+                for bytes in in_rx {
+                    if let Some(f) = &mut log {
+                        let _ = std::io::Write::write_all(f, &bytes);
+                    }
+                    let mut rest: &[u8] = &bytes;
+                    while !rest.is_empty() {
+                        let mut n = 0u32;
+                        if unsafe { WriteFile(input.0, Some(rest), Some(&mut n), None) }.is_err() || n == 0 {
+                            return;
+                        }
+                        rest = &rest[n as usize..];
+                    }
+                }
+            })?;
+
+            // exit watcher: once the child ends, close the pseudoconsole so its output pipe ends after the last bytes
+            let console = spawned.console.clone();
+            let p = process.clone();
+            std::thread::Builder::new().name("inalterm-pty-wait".into()).spawn(move || {
+                unsafe { WaitForSingleObject(p.0, INFINITE) };
+                console.close();
+            })?;
+
+            let ev = Owned(unsafe { CreateEventW(None, true, false, None)? });
+            let source = LocalSource { output: spawned.output, process, ev, ov: Box::default(), buf: vec![0u8; READ_SIZE], pending: false };
+            let write_tx = in_tx.clone();
+            let write = move |b: Cow<'static, [u8]>| {
+                let _ = write_tx.send(b);
+            };
+            std::thread::Builder::new()
+                .name("inalterm-pty-read".into())
+                .spawn(move || reader::read_loop(source, None, term, listener, tx, shared, write))?;
+
+            Ok(Io::Local { console: spawned.console, input: in_tx, pid: spawned.pid })
+        }
+
+        pub fn write(&self, bytes: Cow<'static, [u8]>) {
+            match self {
+                Io::Local { input, .. } => {
+                    let _ = input.send(bytes);
+                }
+                Io::Remote { out, .. } => {
+                    let _ = out.send(ToHost::Input(bytes.into_owned()));
+                }
+                Io::External(io) => io.write(bytes.into_owned()),
+            }
+        }
+
+        pub fn resize(&self, size: WindowSize) {
+            match self {
+                Io::Local { console, .. } => console.resize(size.num_cols, size.num_lines),
+                Io::Remote { out, .. } => {
+                    let _ = out.send(ToHost::Resize(size.num_cols, size.num_lines));
+                }
+                Io::External(io) => io.resize(size.num_cols, size.num_lines),
+            }
+        }
+
+        pub fn session(&self) -> Option<String> {
+            match self {
+                Io::Local { .. } => None,
+                Io::External(_) => None,
+                Io::Remote { remote, .. } => Some(remote.session_ref()),
+            }
+        }
+
+        pub fn shell_pid(&self) -> u32 {
+            match self {
+                Io::Local { pid, .. } => *pid,
+                Io::Remote { remote, .. } => remote.pid,
+                Io::External(_) => 0,
+            }
+        }
+
+        pub fn detach(&self, keep_secs: u32) -> bool {
+            match self {
+                Io::Local { .. } => false,
+                Io::External(_) => false,
+                Io::Remote { remote, detached, .. } => {
+                    // straight to the pipe, not through the writer: the process may end right after
+                    let ok = remote.send(ToHost::Detach(keep_secs)).is_ok();
+                    detached.store(ok, Ordering::Relaxed);
+                    ok
+                }
+            }
+        }
+
+        pub fn shutdown(&self) {
+            match self {
+                Io::Local { console, .. } => {
+                    // closing can wait for the output to be read: not on the UI thread
+                    let console = console.clone();
+                    let _ = std::thread::Builder::new().name("inalterm-pty-close".into()).spawn(move || console.close());
+                }
+                Io::Remote { out, detached, .. } => {
+                    if !detached.load(Ordering::Relaxed) {
+                        let _ = out.send(ToHost::Close);
+                    }
+                }
+                Io::External(io) => io.close(),
+            }
+        }
+    }
+
 }
 
 #[cfg(not(windows))]
@@ -943,23 +1002,27 @@ mod unix {
     use std::collections::HashMap;
     use std::io::{self, Read};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::Sender;
 
-    use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
+    use alacritty_terminal::event::{OnResize, WindowSize};
     use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
     use alacritty_terminal::sync::FairMutex;
     use alacritty_terminal::term::Term;
     use alacritty_terminal::tty::{self, ChildEvent, EventedPty, EventedReadWrite};
-    use alacritty_terminal::vte::ansi::Processor;
-    use std::os::unix::process::ExitStatusExt;
-    use std::time::Instant;
     use futures::channel::mpsc::UnboundedSender;
     use polling::{Event as PollEvent, PollMode, Poller};
 
-    use super::{EngineEvent, ExternalIo, ExternalRead, GridSize, Launch, Listener, window_size};
+    use super::reader;
+    use super::{EngineEvent, ExternalIo, GridSize, Launch, Listener, Shared, window_size};
+    use crate::host::{self, Remote, SpawnRequest, ToHost};
     use crate::osc::OscScanner;
 
+    /// Where the shell runs: a PTY of this process (alacritty's event loop), a session of the session host, or an
+    /// outside stream.
     pub enum Io {
         Pty { sender: EventLoopSender },
+        Remote { remote: Arc<Remote>, out: Sender<ToHost>, detached: AtomicBool },
         External(Arc<dyn ExternalIo>),
     }
 
@@ -971,8 +1034,26 @@ mod unix {
             term: Arc<FairMutex<Term<Listener>>>,
             listener: Listener,
             tx: UnboundedSender<EngineEvent>,
-            _shared: Arc<super::Shared>,
+            shared: Arc<Shared>,
         ) -> io::Result<Io> {
+            if host::enabled() {
+                let ws = window_size(size, cell_px);
+                let req = SpawnRequest {
+                    program: launch.program.clone(),
+                    args: launch.args.clone(),
+                    cwd: launch.cwd.clone(),
+                    env: launch.env.clone(),
+                    cols: ws.num_cols,
+                    rows: ws.num_lines,
+                };
+                match host::spawn(&req) {
+                    Ok((remote, rd, replay)) => {
+                        let (remote, out) = reader::start_remote(remote, rd, replay, false, term, listener, tx, shared);
+                        return Ok(Io::Remote { remote, out, detached: AtomicBool::new(false) });
+                    }
+                    Err(e) => log::warn!("the session host is not available ({e}); the shell runs in this process"),
+                }
+            }
             let env: HashMap<String, String> =
                 launch.env.iter().cloned().filter(|(k, _)| !k.to_ascii_uppercase().starts_with("INALTERM_")).collect();
             let options = tty::Options {
@@ -989,60 +1070,37 @@ mod unix {
             Ok(Io::Pty { sender })
         }
 
-        /// Reads an outside stream on a thread of its own: `replay` first, then what it says.
+        /// Takes over a detached session of the host.
+        pub fn attach(
+            session: &str,
+            size: GridSize,
+            term: Arc<FairMutex<Term<Listener>>>,
+            listener: Listener,
+            tx: UnboundedSender<EngineEvent>,
+            shared: Arc<Shared>,
+        ) -> io::Result<Io> {
+            let (remote, rd, replay) = host::attach(session)?;
+            let (remote, out) = reader::start_remote(remote, rd, replay, true, term, listener, tx, shared.clone());
+            // the program redraws for this window: a size change sends it SIGWINCH (the same size twice would not)
+            let cols = size.cols.min(u16::MAX as usize) as u16;
+            let rows = size.rows.min(u16::MAX as usize) as u16;
+            shared.sent_size(cols.saturating_sub(1).max(1), rows);
+            shared.sent_size(cols, rows);
+            let _ = out.send(ToHost::Resize(cols.saturating_sub(1).max(1), rows));
+            let _ = out.send(ToHost::Resize(cols, rows));
+            Ok(Io::Remote { remote, out, detached: AtomicBool::new(false) })
+        }
+
+        /// Reads an outside stream: `replay` first (quietly), then what it says.
         pub fn external(
             io: Arc<dyn ExternalIo>,
             replay: Vec<u8>,
             term: Arc<FairMutex<Term<Listener>>>,
             listener: Listener,
             tx: UnboundedSender<EngineEvent>,
-            shared: Arc<super::Shared>,
+            shared: Arc<Shared>,
         ) -> io::Result<Io> {
-            let reader = io.clone();
-            std::thread::Builder::new().name("inalterm-external-read".into()).spawn(move || {
-                let mut parser: Processor = Processor::new();
-                let mut scanner = OscScanner::new();
-                if !replay.is_empty() {
-                    parser.advance(&mut *term.lock(), &replay);
-                    listener.send_event(Event::Wakeup);
-                }
-                let mut chunk = Vec::new();
-                let code = loop {
-                    let wait = match parser.sync_timeout().sync_timeout() {
-                        Some(at) => at.saturating_duration_since(Instant::now()).as_millis().min(u32::MAX as u128 - 1) as u32,
-                        None => u32::MAX,
-                    };
-                    match reader.read(wait, &mut chunk) {
-                        ExternalRead::Data => {
-                            scanner.feed(&chunk, |found| {
-                                if let crate::osc::Found::Cwd(path) = found {
-                                    let _ = tx.unbounded_send(EngineEvent::Cwd(path));
-                                }
-                            });
-                            parser.advance(&mut *term.lock(), &chunk);
-                            listener.send_event(Event::Wakeup);
-                        }
-                        ExternalRead::Size(c, r) => {
-                            if let Some(e) = shared.size_report(c, r) {
-                                let _ = tx.unbounded_send(e);
-                            }
-                        }
-                        ExternalRead::Timeout => {
-                            parser.stop_sync(&mut *term.lock());
-                            listener.send_event(Event::Wakeup);
-                        }
-                        ExternalRead::End(code) => break code,
-                    }
-                };
-                if parser.sync_bytes_count() > 0 {
-                    parser.stop_sync(&mut *term.lock());
-                }
-                if let Some(code) = code {
-                    listener.send_event(Event::ChildExit(std::process::ExitStatus::from_raw((code as i32) << 8)));
-                }
-                term.lock().exit();
-                listener.send_event(Event::Wakeup);
-            })?;
+            reader::start_external(io.clone(), replay, term, listener, tx, shared)?;
             Ok(Io::External(io))
         }
 
@@ -1050,6 +1108,9 @@ mod unix {
             match self {
                 Io::Pty { sender } => {
                     let _ = sender.send(Msg::Input(bytes));
+                }
+                Io::Remote { out, .. } => {
+                    let _ = out.send(ToHost::Input(bytes.into_owned()));
                 }
                 Io::External(io) => io.write(bytes.into_owned()),
             }
@@ -1060,6 +1121,9 @@ mod unix {
                 Io::Pty { sender } => {
                     let _ = sender.send(Msg::Resize(size));
                 }
+                Io::Remote { out, .. } => {
+                    let _ = out.send(ToHost::Resize(size.num_cols, size.num_lines));
+                }
                 Io::External(io) => io.resize(size.num_cols, size.num_lines),
             }
         }
@@ -1069,20 +1133,39 @@ mod unix {
                 Io::Pty { sender } => {
                     let _ = sender.send(Msg::Shutdown);
                 }
+                Io::Remote { out, detached, .. } => {
+                    if !detached.load(Ordering::Relaxed) {
+                        let _ = out.send(ToHost::Close);
+                    }
+                }
                 Io::External(io) => io.close(),
             }
         }
 
         pub fn session(&self) -> Option<String> {
-            None
+            match self {
+                Io::Remote { remote, .. } => Some(remote.session_ref()),
+                _ => None,
+            }
         }
 
         pub fn shell_pid(&self) -> u32 {
-            0
+            match self {
+                Io::Remote { remote, .. } => remote.pid,
+                _ => 0,
+            }
         }
 
-        pub fn detach(&self, _keep_secs: u32) -> bool {
-            false
+        pub fn detach(&self, keep_secs: u32) -> bool {
+            match self {
+                Io::Remote { remote, detached, .. } => {
+                    // straight to the socket, not through the writer: the process may end right after
+                    let ok = remote.send(ToHost::Detach(keep_secs)).is_ok();
+                    detached.store(ok, Ordering::Relaxed);
+                    ok
+                }
+                _ => false,
+            }
         }
     }
 
@@ -1284,7 +1367,7 @@ mod tests {
         let mut parser: Processor = Processor::new();
         parser.advance(&mut term, b"\x1b]11;?\x1b\\\x1b]10;?\x07\x1b]12;?\x07\x1b[?2026$p\x1b[?u\x1b[14t\x1b[>c\x1b[c");
         let (in_tx, in_rx) = std::sync::mpsc::channel::<std::borrow::Cow<'static, [u8]>>();
-        super::win::send_replies(&term, &shared, &|b| {
+        super::reader::send_replies(&term, &shared, &|b| {
             let _ = in_tx.send(b);
         });
         let got: Vec<String> = in_rx.try_iter().map(|b| String::from_utf8(b.into_owned()).unwrap()).collect();
@@ -1306,7 +1389,7 @@ mod tests {
 
     #[test]
     fn synchronized_updates_wake_the_view_once() {
-        use super::win::shows_something;
+        use super::reader::shows_something;
         // "BSU + content": held, nothing to show yet
         assert!(!shows_something(100, 0, 92));
         // a chunk that only adds to the update

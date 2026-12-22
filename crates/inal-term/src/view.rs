@@ -999,14 +999,11 @@ impl TerminalView {
             return;
         };
         // a session a window detached is taken over (once); when it is gone, a new shell starts
-        #[cfg(windows)]
         let attached = self.opts.attach.take().and_then(|session| {
             Engine::attach(&session, launch.scrollback, launch.cursor, size, self.cell_px, Some(Theme::get(cx).terminal))
                 .inspect_err(|e| log::info!("session {session} is gone ({e}); starting a new shell"))
                 .ok()
         });
-        #[cfg(not(windows))]
-        let attached = None;
         let started = match attached {
             Some(a) => Ok(a),
             None => Engine::spawn(&launch, size, self.cell_px, Some(Theme::get(cx).terminal)),
