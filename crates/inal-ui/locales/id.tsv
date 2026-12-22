@@ -252,3 +252,14 @@ just now	baru saja
 {n} h ago	{n} jam lalu
 {n} days ago	{n} hari lalu
 text	teks
+Font ligatures	Ligatur font
+Render coding arrows and operators like =>, !=, ->	Tampilkan panah dan operator kode (=>, !=, ->)
+Terminal padding	Margin terminal
+Inner breathing room around the terminal grid	Ruang dalam di sekitar kisi terminal
+Compact	Ringkas
+Comfort	Nyaman
+Wide	Lebar
+New tab folder	Folder tab baru
+Active folder	Folder aktif
+User home	Folder pengguna
+Splits always stay in the active folder	Panel terpisah selalu tetap di folder aktif

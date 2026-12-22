@@ -164,7 +164,8 @@ pub fn parse_key(key: &str) -> Option<Saved> {
 /// A page (settings, extensions) shown in a tab.
 pub struct PageItem<V: Render + Focusable> {
     pub view: Entity<V>,
-    pub title: SharedString,
+    /// English i18n key; translated dynamically in `title()` so switching languages updates open tabs live.
+    pub title: &'static str,
     pub icon: SharedString,
     pub key: &'static str,
 }
@@ -175,7 +176,7 @@ impl<V: Render + Focusable> PaneItem for PageItem<V> {
     }
 
     fn title(&self, _: &App) -> SharedString {
-        self.title.clone()
+        inal_ui::i18n::tr(self.title).into()
     }
 
     fn icon(&self, _: &App) -> Option<SharedString> {

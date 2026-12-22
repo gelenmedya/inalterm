@@ -252,3 +252,14 @@ just now	agora
 {n} h ago	há {n} h
 {n} days ago	há {n} dias
 text	texto
+Font ligatures	Ligaduras de fonte
+Render coding arrows and operators like =>, !=, ->	Renderiza setas e operadores de código (=>, !=, ->)
+Terminal padding	Espaçamento do terminal
+Inner breathing room around the terminal grid	Espaço interno ao redor do terminal
+Compact	Compacto
+Comfort	Confortável
+Wide	Amplo
+New tab folder	Pasta de nova aba
+Active folder	Pasta ativa
+User home	Pasta do usuário
+Splits always stay in the active folder	As divisões permanecem sempre na pasta ativa

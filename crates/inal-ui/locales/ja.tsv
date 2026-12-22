@@ -252,3 +252,14 @@ just now	たった今
 {n} h ago	{n}時間前
 {n} days ago	{n}日前
 text	テキスト
+Font ligatures	フォント合字 (リガチャ)
+Render coding arrows and operators like =>, !=, ->	=>, !=, -> などのコード記号を合字表示
+Terminal padding	ターミナル余白
+Inner breathing room around the terminal grid	ターミナル周囲の内側余白
+Compact	コンパクト
+Comfort	ゆったり
+Wide	広め
+New tab folder	新規タブのフォルダ
+Active folder	現在のフォルダ
+User home	ユーザーホーム
+Splits always stay in the active folder	分割ペインは常に現在のフォルダーで開きます

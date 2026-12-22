@@ -252,3 +252,14 @@ just now	à l'instant
 {n} h ago	il y a {n} h
 {n} days ago	il y a {n} j
 text	texte
+Font ligatures	Ligatures de police
+Render coding arrows and operators like =>, !=, ->	Afficher les flèches et opérateurs de code (=>, !=, ->)
+Terminal padding	Marge du terminal
+Inner breathing room around the terminal grid	Espace intérieur autour de la grille du terminal
+Compact	Compact
+Comfort	Confort
+Wide	Large
+New tab folder	Dossier des nouveaux onglets
+Active folder	Dossier actif
+User home	Dossier utilisateur
+Splits always stay in the active folder	Les divisions restent toujours dans le dossier actif

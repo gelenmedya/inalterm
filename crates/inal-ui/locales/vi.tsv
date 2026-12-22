@@ -252,3 +252,14 @@ just now	vừa xong
 {n} h ago	{n} giờ trước
 {n} days ago	{n} ngày trước
 text	văn bản
+Font ligatures	Chữ ghép lập trình
+Render coding arrows and operators like =>, !=, ->	Hiển thị mũi tên và toán tử lập trình (=>, !=, ->)
+Terminal padding	Lề trong terminal
+Inner breathing room around the terminal grid	Khoảng trống bên trong quanh terminal
+Compact	Gọn
+Comfort	Thoải mái
+Wide	Rộng
+New tab folder	Thư mục tab mới
+Active folder	Thư mục hiện tại
+User home	Thư mục người dùng
+Splits always stay in the active folder	Khung chia luôn mở trong thư mục hiện tại

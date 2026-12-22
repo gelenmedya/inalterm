@@ -252,3 +252,14 @@ just now	अभी-अभी
 {n} h ago	{n} घंटे पहले
 {n} days ago	{n} दिन पहले
 text	टेक्स्ट
+Font ligatures	फ़ॉन्ट लिगेचर
+Render coding arrows and operators like =>, !=, ->	=>, !=, -> जैसे कोडिंग ऑपरेटर दिखाएं
+Terminal padding	टर्मिनल पैडिंग
+Inner breathing room around the terminal grid	टर्मिनल ग्रिड के चारों ओर खाली स्थान
+Compact	सघन
+Comfort	आरामदायक
+Wide	विस्तृत
+New tab folder	नया टैब फ़ोल्डर
+Active folder	सक्रिय फ़ोल्डर
+User home	यूज़र होम
+Splits always stay in the active folder	स्प्लिट हमेशा सक्रिय फ़ोल्डर में ही रहते हैं

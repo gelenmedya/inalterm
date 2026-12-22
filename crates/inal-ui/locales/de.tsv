@@ -252,3 +252,14 @@ just now	gerade eben
 {n} h ago	vor {n} Std.
 {n} days ago	vor {n} Tagen
 text	Text
+Font ligatures	Schrift-Ligaturen
+Render coding arrows and operators like =>, !=, ->	Code-Pfeile und Operatoren (=>, !=, ->) rendern
+Terminal padding	Terminal-Abstand
+Inner breathing room around the terminal grid	Innenabstand rund um das Terminal
+Compact	Kompakt
+Comfort	Komfort
+Wide	Breit
+New tab folder	Ordner für neue Tabs
+Active folder	Aktiver Ordner
+User home	Benutzerordner
+Splits always stay in the active folder	Geteilte Bereiche bleiben immer im aktiven Ordner

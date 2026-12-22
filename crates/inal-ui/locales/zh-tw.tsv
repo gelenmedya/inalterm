@@ -252,3 +252,14 @@ just now	剛剛
 {n} h ago	{n} 小時前
 {n} days ago	{n} 天前
 text	文字
+Font ligatures	字型連字
+Render coding arrows and operators like =>, !=, ->	顯示 =>, !=, -> 等程式連字符號
+Terminal padding	終端機內邊距
+Inner breathing room around the terminal grid	終端機格線周圍的內留白
+Compact	緊湊
+Comfort	舒適
+Wide	寬鬆
+New tab folder	新分頁資料夾
+Active folder	目前資料夾
+User home	使用者家目錄
+Splits always stay in the active folder	分割窗格始終保持在目前資料夾

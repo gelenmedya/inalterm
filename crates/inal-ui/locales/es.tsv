@@ -252,3 +252,14 @@ just now	ahora mismo
 {n} h ago	hace {n} h
 {n} days ago	hace {n} días
 text	texto
+Font ligatures	Ligaduras de fuente
+Render coding arrows and operators like =>, !=, ->	Muestra flechas y operadores de código (=>, !=, ->)
+Terminal padding	Margen del terminal
+Inner breathing room around the terminal grid	Espacio interior alrededor del terminal
+Compact	Compacto
+Comfort	Cómodo
+Wide	Amplio
+New tab folder	Carpeta de nueva pestaña
+Active folder	Carpeta activa
+User home	Carpeta de usuario
+Splits always stay in the active folder	Las divisiones permanecen siempre en la carpeta activa

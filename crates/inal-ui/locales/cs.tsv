@@ -252,3 +252,14 @@ just now	právě teď
 {n} h ago	před {n} h
 {n} days ago	před {n} dny
 text	text
+Font ligatures	Ligatury písma
+Render coding arrows and operators like =>, !=, ->	Zobrazí programovací šipky a operátory (=>, !=, ->)
+Terminal padding	Odsazení terminálu
+Inner breathing room around the terminal grid	Vnitřní prostor kolem mřížky terminálu
+Compact	Kompaktní
+Comfort	Pohodlný
+Wide	Široký
+New tab folder	Složka nové karty
+Active folder	Aktivní složka
+User home	Domovská složka
+Splits always stay in the active folder	Rozdělené panely zůstávají vždy v aktivní složce

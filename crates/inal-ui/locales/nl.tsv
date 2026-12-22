@@ -252,3 +252,14 @@ just now	zojuist
 {n} h ago	{n} u geleden
 {n} days ago	{n} d geleden
 text	tekst
+Font ligatures	Lettertype-ligaturen
+Render coding arrows and operators like =>, !=, ->	Toon codepijlen en operatoren (=>, !=, ->)
+Terminal padding	Terminal-marge
+Inner breathing room around the terminal grid	Binnenruimte rond het terminalraster
+Compact	Compact
+Comfort	Comfort
+Wide	Ruim
+New tab folder	Map voor nieuw tabblad
+Active folder	Actieve map
+User home	Gebruikersmap
+Splits always stay in the active folder	Splitsingen blijven altijd in de actieve map

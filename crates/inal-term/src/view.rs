@@ -29,8 +29,11 @@ use crate::shells::{ShellProfile, launch_command, pick_shell};
 use crate::{Activity, ProgressState, ShellMark, SpawnOptions, TerminalEvent, actions, keys, mouse};
 
 /// Space between the view's edge and the grid.
-pub(crate) const PAD_X: f32 = 12.0;
-pub(crate) const PAD_Y: f32 = 8.0;
+fn pad(cx: &App) -> (f32, f32) {
+    let x = f32::from(Settings::get(cx).padding);
+    let y = (x * 2.0 / 3.0).round().max(4.0);
+    (x, y)
+}
 /// The cursor's glide: critically damped and quick (about 70 ms to settle), so it never overshoots a cell.
 const CURSOR_SPRING: Spring = Spring::critical(55.0);
 /// Smooth scrolling for wheel notches and keyboard paging.
@@ -274,7 +277,8 @@ impl TerminalView {
         let shell = opts.shell.clone().or_else(|| pick_shell(&Settings::get(cx).default_shell));
         let title: SharedString = shell.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| t!("Terminal").to_string()).into();
         let is_wsl = shell.as_ref().is_some_and(|s| s.id == "wsl" || s.id.starts_with("wsl:"));
-        let cwd = opts.cwd.clone().filter(|p| p.is_dir()).or_else(|| (!is_wsl).then(home_dir).flatten());
+        let profile_cwd = shell.as_ref().and_then(|s| s.cwd.clone()).filter(|p| p.is_dir());
+        let cwd = opts.cwd.clone().filter(|p| p.is_dir()).or(profile_cwd).or_else(|| (!is_wsl).then(home_dir).flatten());
         let name = opts.name.clone().filter(|n| !n.trim().is_empty()).map(SharedString::from);
         let focus_handle = cx.focus_handle();
         let subs = vec![
@@ -1503,8 +1507,9 @@ impl TerminalView {
         let cell = size(cell_w, line_h);
         self.cell_px = ((f32::from(cell_w) * scale).round() as u16, (f32::from(line_h) * scale).round() as u16);
 
-        let inner_w = (f32::from(bounds.size.width) - 2.0 * PAD_X).max(0.0);
-        let inner_h = (f32::from(bounds.size.height) - 2.0 * PAD_Y).max(0.0);
+        let (pad_x, pad_y) = pad(cx);
+        let inner_w = (f32::from(bounds.size.width) - 2.0 * pad_x).max(0.0);
+        let inner_h = (f32::from(bounds.size.height) - 2.0 * pad_y).max(0.0);
         let cols = ((inner_w / f32::from(cell_w)).floor() as usize).clamp(2, 2000);
         let rows = ((inner_h / f32::from(line_h)).floor() as usize).clamp(1, 1000);
         let grid = GridSize { cols, rows };
@@ -1548,7 +1553,7 @@ impl TerminalView {
 
         let mut frame = Frame {
             bounds,
-            origin: point(bounds.origin.x + px(PAD_X), bounds.origin.y + px(PAD_Y)),
+            origin: point(bounds.origin.x + px(pad_x), bounds.origin.y + px(pad_y)),
             cell,
             scale,
             font_size: size_px,
@@ -2092,8 +2097,9 @@ impl TerminalView {
             drop(term);
             // past the top or bottom edge: scroll while held there
             let g = self.geometry.unwrap();
-            let top = g.bounds.top() + px(PAD_Y);
-            let bottom = g.bounds.bottom() - px(PAD_Y);
+            let (_, pad_y) = pad(cx);
+            let top = g.bounds.top() + px(pad_y);
+            let bottom = g.bounds.bottom() - px(pad_y);
             self.autoscroll = if e.position.y < top {
                 (f32::from(top - e.position.y) / 4.0).clamp(1.0, 40.0)
             } else if e.position.y > bottom {
@@ -2402,12 +2408,101 @@ impl TerminalView {
             }
             line += 1;
         }
+        // Programs that wrap their own text (Claude Code, Codex) break a long path or URL with a real line break and
+        // go on after an indent. A row whose text reaches its last few columns, not wrapped by the terminal, may go on
+        // after the next row's leading spaces: those rows are joined too. A link across such a break is taken when it
+        // is a path that exists, or a URL whose row is filled to the very last column (prose that merely ends near the
+        // edge is not glued to a URL).
+        const SLACK: usize = 3;
+        let (mut xchars, mut xcells) = (chars.clone(), cells.clone());
+        // (position in the joined text, the row before it filled to the last column)
+        let mut joins: Vec<(usize, bool)> = Vec::new();
+        let row_of = |l: Line| -> Vec<(char, GridPoint)> {
+            (0..cols)
+                .map(|c| GridPoint::new(l, Column(c)))
+                .filter(|p| !grid[*p].flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER))
+                .map(|p| (if grid[p].c == '\0' { ' ' } else { grid[p].c }, p))
+                .collect()
+        };
+        // how far a row's text reaches: None when it is wrapped by the terminal or empty, else the columns left after it
+        let reach = |l: Line| -> Option<usize> {
+            if grid[GridPoint::new(l, Column(cols - 1))].flags.contains(Flags::WRAPLINE) {
+                return None;
+            }
+            let last = (0..cols).rev().find(|c| !matches!(grid[GridPoint::new(l, Column(*c))].c, ' ' | '\0'))?;
+            let left = cols - 1 - last;
+            (left <= SLACK).then_some(left)
+        };
+        let trim_end = |xchars: &mut Vec<char>, xcells: &mut Vec<GridPoint>| {
+            while xchars.last() == Some(&' ') {
+                xchars.pop();
+                xcells.pop();
+            }
+        };
+        // below: the rows after the logical line, from their first character
+        let mut below = line;
+        for _ in 0..2 {
+            if below >= grid.bottommost_line() {
+                break;
+            }
+            let Some(left) = reach(below) else { break };
+            let next = row_of(below + 1);
+            let Some(start) = next.iter().position(|(ch, _)| *ch != ' ') else { break };
+            trim_end(&mut xchars, &mut xcells);
+            joins.push((xchars.len(), left == 0));
+            xchars.extend(next[start..].iter().map(|(ch, _)| *ch));
+            xcells.extend(next[start..].iter().map(|(_, p)| *p));
+            below += 1;
+        }
+        // above: the rows before it, when this one starts after an indent (left out of the join)
+        let mut above = first;
+        for _ in 0..2 {
+            if above <= grid.topmost_line() {
+                break;
+            }
+            let Some(left) = reach(above - 1) else { break };
+            let indent = xchars.iter().zip(&xcells).take_while(|(ch, p)| p.line == above && **ch == ' ').count();
+            let row_len = xcells.iter().filter(|p| p.line == above).count();
+            if indent == 0 || indent == row_len {
+                break;
+            }
+            let (mut pchars, mut pcells): (Vec<char>, Vec<GridPoint>) = row_of(above - 1).into_iter().unzip();
+            trim_end(&mut pchars, &mut pcells);
+            xchars.drain(..indent);
+            xcells.drain(..indent);
+            for (j, _) in joins.iter_mut() {
+                *j = *j - indent + pchars.len();
+            }
+            joins.insert(0, (pchars.len(), left == 0));
+            xchars.splice(0..0, pchars);
+            xcells.splice(0..0, pcells);
+            above -= 1;
+        }
         drop(term);
-        let at = cells
-            .iter()
-            .position(|c| *c == pt)
-            .or_else(|| cells.iter().position(|c| c.line == pt.line && c.column.0 + 1 == pt.column.0))?;
-        let (candidate, range) = links::find(&chars, at)?;
+        let joined = (!joins.is_empty())
+            .then(|| {
+                let at = xcells.iter().position(|c| *c == pt)?;
+                let (candidate, range) = links::find(&xchars, at)?;
+                let crossed: Vec<bool> = joins.iter().filter(|(j, _)| range.start < *j && *j < range.end).map(|(_, full)| *full).collect();
+                let usable = match &candidate {
+                    Candidate::Url(_) => crossed.iter().all(|full| *full),
+                    Candidate::Path(p) => links::resolve_path(p, self.cwd.as_deref()).is_some(),
+                    Candidate::Web(_) => false,
+                };
+                (!crossed.is_empty() && usable).then_some((candidate, range))
+            })
+            .flatten();
+        let (chars, cells, (candidate, range)) = match joined {
+            Some(found) => (xchars, xcells, found),
+            None => {
+                let at = cells
+                    .iter()
+                    .position(|c| *c == pt)
+                    .or_else(|| cells.iter().position(|c| c.line == pt.line && c.column.0 + 1 == pt.column.0))?;
+                let found = links::find(&chars, at)?;
+                (chars, cells, found)
+            }
+        };
         let token: String = chars[range.clone()].iter().collect();
         let target = match &self.hover_cache {
             Some((t, result)) if *t == token => result.clone(),

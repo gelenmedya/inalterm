@@ -252,3 +252,14 @@ just now	przed chwilą
 {n} h ago	{n} godz. temu
 {n} days ago	{n} dni temu
 text	tekst
+Font ligatures	Ligatury czcionki
+Render coding arrows and operators like =>, !=, ->	Wyświetla strzałki i operatory kodu (=>, !=, ->)
+Terminal padding	Margines terminala
+Inner breathing room around the terminal grid	Wewnętrzny odstęp wokół terminala
+Compact	Zwarte
+Comfort	Wygodne
+Wide	Szerokie
+New tab folder	Folder nowej karty
+Active folder	Aktywny folder
+User home	Folder użytkownika
+Splits always stay in the active folder	Podziały zawsze pozostają w bieżącym folderze

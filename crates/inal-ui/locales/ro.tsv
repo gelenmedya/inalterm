@@ -252,3 +252,14 @@ just now	chiar acum
 {n} h ago	acum {n} h
 {n} days ago	acum {n} zile
 text	text
+Font ligatures	Ligaturi font
+Render coding arrows and operators like =>, !=, ->	Afișează săgeți și operatori de cod (=>, !=, ->)
+Terminal padding	Margine terminal
+Inner breathing room around the terminal grid	Spațiu interior în jurul terminalului
+Compact	Compact
+Comfort	Confort
+Wide	Larg
+New tab folder	Folder filă nouă
+Active folder	Folder activ
+User home	Folder utilizator
+Splits always stay in the active folder	Panourile împărțite rămân mereu în dosarul activ

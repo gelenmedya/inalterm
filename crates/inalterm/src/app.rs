@@ -409,14 +409,20 @@ impl Workspace {
         }
     }
 
-    fn new_terminal(&mut self, shell: Option<ShellProfile>, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Box<dyn PaneItem> {
-        let resolved_shell = shell.clone().or_else(|| inal_term::pick_shell(&Settings::get(cx).default_shell));
+    fn new_terminal(&mut self, shell: Option<ShellProfile>, cwd: Option<PathBuf>, inherit_cwd: bool, window: &mut Window, cx: &mut Context<Self>) -> Box<dyn PaneItem> {
+        let default_id = Settings::get(cx).default_shell.clone();
+        let shell = shell.or_else(|| shells::find(&default_id, cx));
+        let resolved_shell = shell.clone().or_else(|| inal_term::pick_shell(&default_id));
         let target_is_wsl = resolved_shell.as_ref().is_some_and(|s| s.id == "wsl" || s.id.starts_with("wsl:"));
         let target_wsl_distro = resolved_shell
             .as_ref()
             .and_then(|s| s.id.strip_prefix("wsl:"))
             .map(|d| d.to_ascii_lowercase());
-        let cwd = cwd.or_else(|| {
+        let profile_cwd = resolved_shell.as_ref().and_then(|s| s.cwd.clone()).filter(|p| p.is_dir());
+        let cwd = cwd.or(profile_cwd).or_else(|| {
+            if !inherit_cwd {
+                return None;
+            }
             let active = self.active_terminal(cx)?;
             let inherited = active.read(cx).cwd()?;
             let lower = inherited.to_string_lossy().to_ascii_lowercase();
@@ -471,19 +477,20 @@ impl Workspace {
     }
 
     fn open_terminal(&mut self, shell: Option<ShellProfile>, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        let item = self.new_terminal(shell, cwd, window, cx);
+        let inherit = Settings::get(cx).new_tab_dir != "home";
+        let item = self.new_terminal(shell, cwd, inherit, window, cx);
         self.panes.update(cx, |p, cx| p.add_tab(item, window, cx));
     }
 
     fn open_shell(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let shell = shells::list(cx).iter().find(|s| s.id == id).cloned().or_else(|| inal_term::pick_shell(id));
+        let shell = shells::find(id, cx).or_else(|| inal_term::pick_shell(id));
         self.open_terminal(shell, None, window, cx);
     }
 
     fn split(&mut self, dir: SplitDirection, window: &mut Window, cx: &mut Context<Self>) {
         // a split runs the same shell as the terminal it splits, in its folder
         let shell = self.active_terminal(cx).and_then(|t| t.read(cx).shell().cloned());
-        let item = self.new_terminal(shell, None, window, cx);
+        let item = self.new_terminal(shell, None, true, window, cx);
         self.panes.update(cx, |p, cx| p.split(dir, item, window, cx));
     }
 
@@ -665,7 +672,7 @@ impl Workspace {
     fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.prune_closed_terms();
         let Some(tab) = self.closed_tabs.pop() else { return };
-        let item = self.new_terminal(tab.shell, tab.cwd, window, cx);
+        let item = self.new_terminal(tab.shell, tab.cwd, true, window, cx);
         if let Some(name) = tab.name
             && let Some(last) = self.terms.last().and_then(|e| e.term.upgrade())
         {
@@ -2362,13 +2369,13 @@ fn make_terminal(opts: SpawnOptions, window: &mut Window, cx: &mut App) -> (Box<
 
 fn make_settings(window: &mut Window, cx: &mut App) -> (Box<dyn PaneItem>, Made) {
     let view = cx.new(|cx| SettingsPage::new(window, cx));
-    let item = PageItem { view: view.clone(), title: t!("Settings").into(), icon: names::SETTINGS.path(), key: "settings" };
+    let item = PageItem { view: view.clone(), title: "Settings", icon: names::SETTINGS.path(), key: "settings" };
     (Box::new(item), Made::Settings(view))
 }
 
 fn make_extensions(window: &mut Window, cx: &mut App) -> (Box<dyn PaneItem>, Made) {
     let view = cx.new(|cx| ExtensionsPage::new(window, cx));
-    let item = PageItem { view: view.clone(), title: t!("Extensions").into(), icon: names::EXTENSIONS.path(), key: "extensions" };
+    let item = PageItem { view: view.clone(), title: "Extensions", icon: names::EXTENSIONS.path(), key: "extensions" };
     (Box::new(item), Made::Extensions(view))
 }
 
@@ -2376,7 +2383,7 @@ fn make_extensions(window: &mut Window, cx: &mut App) -> (Box<dyn PaneItem>, Mad
 fn make_saved(key: &str, made: &Rc<std::cell::RefCell<Vec<Made>>>, window: &mut Window, cx: &mut App) -> Option<Box<dyn PaneItem>> {
     let (item, m) = match parse_key(key)? {
         Saved::Terminal { shell, cwd, session, name } => {
-            let shell = (!shell.is_empty()).then(|| inal_term::pick_shell(&shell)).flatten();
+            let shell = (!shell.is_empty()).then(|| shells::find(&shell, cx).or_else(|| inal_term::pick_shell(&shell))).flatten();
             make_terminal(SpawnOptions { shell, cwd: cwd.filter(|c| c.is_dir()), attach: session, name, ..Default::default() }, window, cx)
         }
         Saved::Settings => make_settings(window, cx),

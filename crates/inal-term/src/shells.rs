@@ -16,6 +16,8 @@ pub struct ShellProfile {
     pub args: Vec<String>,
     /// A hint for the icon: "powershell", "cmd", "git", "linux" or "shell".
     pub icon: Option<String>,
+    /// Optional default starting folder for custom shell profiles.
+    pub cwd: Option<PathBuf>,
 }
 
 impl ShellProfile {
@@ -26,6 +28,7 @@ impl ShellProfile {
             program,
             args: args.iter().map(|a| a.to_string()).collect(),
             icon: Some(icon.into()),
+            cwd: None,
         }
     }
 }
