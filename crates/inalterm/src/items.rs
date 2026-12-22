@@ -109,6 +109,10 @@ impl PaneItem for TerminalItem {
         self.term(cx).read(cx).tab_color()
     }
 
+    fn mark(&self, cx: &App) -> Option<SharedString> {
+        self.term(cx).read(cx).foreign_mark().map(Into::into)
+    }
+
     fn persist_id(&self, cx: &App) -> Option<String> {
         let t = self.term(cx).read(cx);
         let key = terminal_key(t.shell().map(|s| s.id.as_str()).unwrap_or(""), t.cwd().as_deref(), t.session_id());

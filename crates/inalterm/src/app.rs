@@ -148,6 +148,14 @@ pub struct Workspace {
     /// What this window last told the session host about each terminal (for the devices that list them).
     #[cfg(windows)]
     meta: crate::remote::meta::MetaSync,
+    /// The device panel, open under the title bar's badge.
+    #[cfg(windows)]
+    remote_panel: Option<Entity<crate::remote::ui::RemotePanel>>,
+    /// The badge's place (the panel opens under it) and how far it has appeared.
+    #[cfg(windows)]
+    remote_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    #[cfg(windows)]
+    remote_badge: Motion,
     focus_handle: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -238,9 +246,15 @@ impl Workspace {
             cx.notify();
         }));
         subs.push(cx.observe_global::<shells::Shells>(|_, cx| cx.notify()));
-        // a device started or stopped viewing a terminal: the host's description of it, and its "on <device>" mark
+        // devices came and went, or one asked to pair: the badge, and the panel when its request needs an answer
         #[cfg(windows)]
-        subs.push(cx.observe_global::<crate::remote::service::RemoteState>(|this, cx| this.sync_meta(cx)));
+        subs.push(cx.observe_global_in::<crate::remote::service::RemoteState>(window, |this, window, cx| {
+            let asked = cx.try_global::<crate::remote::service::RemoteState>().is_some_and(|s| s.pairing.as_ref().is_some_and(|p| p.request.is_some()));
+            if asked && this.remote_panel.is_none() && window.is_window_active() {
+                this.open_remote_panel(window, cx);
+            }
+            cx.notify();
+        }));
         subs.push(cx.observe_window_appearance(window, |_, window, cx| {
             Theme::set_system_dark(inal_ui::look::is_dark(window.appearance()), cx);
         }));
@@ -294,6 +308,12 @@ impl Workspace {
             save_task: None,
             #[cfg(windows)]
             meta: Default::default(),
+            #[cfg(windows)]
+            remote_panel: None,
+            #[cfg(windows)]
+            remote_bounds: Rc::default(),
+            #[cfg(windows)]
+            remote_badge: Motion::at(springs::BOUNCY, 0.),
             focus_handle: cx.focus_handle(),
             _subs: subs,
         };
@@ -367,6 +387,12 @@ impl Workspace {
             Made::Settings(page) => {
                 cx.subscribe_in(&page, window, |this, _, e: &SettingsEvent, window, cx| match e {
                     SettingsEvent::OpenExtensions => this.open_extensions(window, cx),
+                    #[cfg(windows)]
+                    SettingsEvent::OpenRemotePanel => {
+                        if this.remote_panel.is_none() {
+                            this.open_remote_panel(window, cx);
+                        }
+                    }
                 })
                 .detach();
                 self.settings_page = page.downgrade();
@@ -417,7 +443,7 @@ impl Workspace {
     }
 
     /// Tells the session host what each terminal of this window is (title, tab name, shell, where it sits, status) when that
-    /// changed, and shows which device views which terminal.
+    /// changed.
     #[cfg(windows)]
     fn sync_meta(&mut self, cx: &mut Context<Self>) {
         use crate::remote::meta::Placed;
@@ -489,6 +515,73 @@ impl Workspace {
         let (item, made) = make_extensions(window, cx);
         self.adopt(made, window, cx);
         self.panes.update(cx, |p, cx| p.add_tab(item, window, cx));
+    }
+
+    /// The device panel under the badge (closes it when it is open).
+    #[cfg(windows)]
+    fn open_remote_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::remote::ui::{self, PanelEvent, RemotePanel};
+        if let Some(panel) = self.remote_panel.clone() {
+            panel.update(cx, |p, cx| p.close(cx));
+            return;
+        }
+        // (the terminals of this window say what a device views; one in another window is not named)
+        let me = cx.weak_entity();
+        let resolve: ui::Resolve = Rc::new(move |session: &str, cx: &App| {
+            let ws = me.upgrade()?;
+            ws.read(cx).live_terms().find(|(_, t)| t.read(cx).session_id().as_deref() == Some(session)).map(|(_, t)| t.read(cx).title().to_string())
+        });
+        let badge = self.remote_bounds.clone();
+        let panel = cx.new(|cx| RemotePanel::new(badge, resolve, window, cx));
+        cx.subscribe_in(&panel, window, |this, _, e: &PanelEvent, window, cx| match e {
+            PanelEvent::Closed => {
+                this.remote_panel = None;
+                this.focus_terminal(window, cx);
+                cx.notify();
+            }
+            PanelEvent::OpenSettings => this.open_remote_settings(window, cx),
+        })
+        .detach();
+        self.remote_panel = Some(panel);
+        cx.notify();
+    }
+
+    /// Settings, scrolled to Remote.
+    #[cfg(windows)]
+    fn open_remote_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(window, cx);
+        if let Some(page) = self.settings_page.upgrade() {
+            page.update(cx, |p, cx| p.show_remote(cx));
+        }
+    }
+
+    /// The badge next to the logo: a phone and the number of devices connected (shown while one is, or a pairing is open),
+    /// arriving on a bouncy spring.
+    #[cfg(windows)]
+    fn render_remote_badge(&mut self, now: f64, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::remote::ui;
+        let theme = Theme::get(cx);
+        let (p, animate) = (*theme.palette(), theme.animate());
+        let state = cx.try_global::<crate::remote::service::RemoteState>()?;
+        let (wanted, count) = (ui::badge_wanted(state), ui::connected_count(state));
+        let open = self.remote_panel.is_some();
+        // an open panel keeps the badge (a pairing may have ended under it)
+        self.remote_badge.set_target(if wanted || open { 1. } else { 0. }, now, animate);
+        if self.remote_badge.running(now) {
+            window.request_animation_frame();
+        }
+        let appear = self.remote_badge.value(now);
+        if appear < 0.01 && !wanted && !open {
+            return None;
+        }
+        let slot = self.remote_bounds.clone();
+        Some(
+            ui::badge(count, open, appear, &p)
+                .child(canvas(move |b, _, _| slot.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
+                .tooltip(|window, cx| inal_ui::widgets::tooltip(t!("Remote devices").into(), None, window, cx))
+                .on_click(cx.listener(|this, _, window, cx| this.open_remote_panel(window, cx)))
+                .into_any_element(),
+        )
     }
 
     // ---- what is active --------------------------------------------------------------------------------------------
@@ -779,7 +872,7 @@ impl Workspace {
             TerminalEvent::ContextMenu(pos) => {
                 self.open_ctx_menu(*pos, ContextTarget::Terminal(term.downgrade()), cx);
             }
-            // the tab's "on <device>" badge comes with the remote settings and device panel
+            // a device took (or gave back) the terminal's size: the tab's "on <device>" mark follows it
             TerminalEvent::SizeTakenBy(_) => cx.notify(),
         }
     }
@@ -1814,6 +1907,11 @@ impl Workspace {
                     })),
             );
 
+        #[cfg(windows)]
+        let remote_badge = if bar_w >= 360. { self.render_remote_badge(now, window, cx) } else { None };
+        #[cfg(not(windows))]
+        let remote_badge: Option<AnyElement> = None;
+
         TitleBar::new().bg(p.titlebar_bg).border_color(Hsla { a: 0.0, ..p.divider }).child(
             div()
                 .flex()
@@ -1869,7 +1967,8 @@ impl Workspace {
                                 ),
                         )
                         // the wordmark's viewBox is 4010 x 780 font units: 12 px high
-                        .when(bar_w >= 560., |d| d.child(svg().path(LOGO_WORDMARK).w(px(61.7)).h(px(12.)).flex_none().text_color(p.text))),
+                        .when(bar_w >= 560., |d| d.child(svg().path(LOGO_WORDMARK).w(px(61.7)).h(px(12.)).flex_none().text_color(p.text)))
+                        .when_some(remote_badge, |d, b| d.child(b)),
                 )
                 .child(self.breadcrumb(cwd.as_deref(), shell.as_ref(), cx))
                 .child(
@@ -2552,10 +2651,22 @@ impl Render for Workspace {
             .when_some(ctx_menu, |d, m| d.child(m))
             .when_some(close_confirm, |d, c| d.child(c))
             .when_some(self.palette.clone(), |d, palette| d.child(palette))
+            .when_some(self.remote_overlay(), |d, panel| d.child(panel))
     }
 }
 
 impl Workspace {
+    /// The device panel, when open.
+    #[cfg(windows)]
+    fn remote_overlay(&self) -> Option<Entity<crate::remote::ui::RemotePanel>> {
+        self.remote_panel.clone()
+    }
+
+    #[cfg(not(windows))]
+    fn remote_overlay(&self) -> Option<AnyElement> {
+        None
+    }
+
     /// Alt+arrow: the pane that way, else the key goes on to the terminal (as in Windows Terminal), where Claude Code
     /// and shells have their own uses for it.
     fn focus_or_pass(&mut self, dir: SplitDirection, window: &mut Window, cx: &mut Context<Self>) {

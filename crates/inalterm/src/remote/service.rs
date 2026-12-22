@@ -130,13 +130,6 @@ pub struct RemoteState {
 
 impl Global for RemoteState {}
 
-impl RemoteState {
-    /// The name of the device looking at `session`, if one does.
-    pub fn viewer_of(&self, session: &str) -> Option<&str> {
-        self.devices.iter().find(|d| d.connected && d.viewing.as_deref() == Some(session)).map(|d| d.name.as_str())
-    }
-}
-
 // ---- the actions ---------------------------------------------------------------------------------------------------
 
 enum Command {
@@ -194,9 +187,10 @@ pub fn remove(cx: &App, id: &str) {
 }
 
 /// Sets the PIN (4 to 8 digits), whether serving is on or off; every device then asks for it afresh.
-pub fn set_pin(cx: &App, pin: &str) -> Result<(), String> {
+pub fn set_pin(cx: &App, pin: &str) -> Result<(), &'static str> {
     if !inal_remote::auth::pin_valid(pin) {
-        return Err("A PIN is 4 to 8 digits".into());
+        // (the interface translates it: it is a key of the Turkish table)
+        return Err("A PIN is 4 to 8 digits");
     }
     send(cx, Command::SetPin(pin.to_string()));
     Ok(())
@@ -205,6 +199,11 @@ pub fn set_pin(cx: &App, pin: &str) -> Result<(), String> {
 /// Devices must type the PIN again.
 pub fn forget_tokens(cx: &App) {
     send(cx, Command::ForgetTokens);
+}
+
+/// The relay devices use to reach this computer, when remote.toml names one (otherwise the default relays).
+pub fn relay_in_use() -> Option<String> {
+    Store::load(&store_path()).relay.filter(|r| !r.trim().is_empty())
 }
 
 /// Starts the service: the runtime thread, the state global, and the follow-up of Settings.
@@ -269,7 +268,7 @@ fn key_path() -> PathBuf {
 }
 
 /// This computer's name, for devices to show.
-fn computer_name() -> String {
+pub fn computer_name() -> String {
     std::env::var("COMPUTERNAME").ok().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "inalterm".into())
 }
 

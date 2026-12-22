@@ -245,6 +245,8 @@ mod tests {
         // opening: a replay, input reaches the shell, its answer comes back, and closing ends `next` soon
         let mut view = bridge.open(&owner.session_ref(), "Pixel").unwrap();
         let _replay = view.replay();
+        let marked = until(10, || testing::list(&build).ok().filter(|l| l.first().is_some_and(|i| i.meta.viewer.as_deref() == Some("Pixel"))));
+        assert!(marked.is_some(), "the host knows which device views the session (its window marks the tab)");
         view.input(b"echo br%COMPUTERNAME:~0,0%1\r\n".to_vec());
         let mut heard = String::new();
         let end = Instant::now() + Duration::from_secs(10);

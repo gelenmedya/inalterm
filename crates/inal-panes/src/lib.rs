@@ -61,6 +61,10 @@ pub trait PaneItem: 'static {
     fn color(&self, _cx: &App) -> Option<Hsla> {
         None
     }
+    /// A small label after the title ("on Pixel": another device holds the terminal's size).
+    fn mark(&self, _cx: &App) -> Option<SharedString> {
+        None
+    }
 }
 
 /// Claude's own colour, for Claude Code's star.
@@ -249,6 +253,8 @@ const BTN: f32 = 24.0;
 const GAP: f32 = 4.0;
 const MIN_PANE: f32 = 96.0;
 const LABEL: f32 = 12.0;
+/// The tab's small mark is this much smaller than its title.
+const MARK_SCALE: f32 = 0.85;
 
 // springs
 const PILL: Spring = Spring::new(30.0, 0.8);
@@ -274,6 +280,7 @@ struct Tab {
     title: SharedString,
     icon: Option<SharedString>,
     badge: Option<TabBadge>,
+    mark: Option<SharedString>,
     color: Option<Hsla>,
     /// Width in the bar at the last render (a closing tab folds from it).
     fit_w: f32,
@@ -292,6 +299,7 @@ impl Tab {
             title: item.title(cx),
             icon: item.icon(cx),
             badge: None,
+            mark: item.mark(cx),
             color: item.color(cx),
             item: Some(item),
             fit_w: 0.0,
@@ -1271,6 +1279,7 @@ impl PaneGroup {
                 t.title = item.title(cx);
                 t.icon = item.icon(cx);
                 t.badge = item.badge(cx);
+                t.mark = item.mark(cx);
                 t.color = item.color(cx);
             }
         }
@@ -1304,7 +1313,8 @@ impl PaneGroup {
             .map(|t| {
                 let text = measure(&mut self.widths, &t.title, window, cx);
                 // padding 10 + 4, icon 14, close 18, two gaps of 6, and a little air
-                (text.ceil() + if t.icon.is_some() || t.badge.is_some() { 64.0 } else { 44.0 }).clamp(TAB_MIN, TAB_MAX)
+                let mark = t.mark.as_ref().map_or(0.0, |m| measure(&mut self.widths, m, window, cx).ceil() * MARK_SCALE + 16.0);
+                (text.ceil() + mark + if t.icon.is_some() || t.badge.is_some() { 64.0 } else { 44.0 }).clamp(TAB_MIN, TAB_MAX)
             })
             .collect();
 
@@ -1478,7 +1488,22 @@ impl PaneGroup {
                         d.child(svg().path(path).size(px(14.)).flex_none().text_color(icon_color))
                     })
                 })
-                .child(div().flex_1().min_w_0().truncate().child(t.title.clone()));
+                .child(div().flex_1().min_w_0().truncate().child(t.title.clone()))
+                .when_some(t.mark.clone(), |d, m| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .max_w(px(96.))
+                            .truncate()
+                            .px(px(6.))
+                            .py(px(1.))
+                            .rounded_full()
+                            .bg(Hsla { a: 0.14, ..p.accent })
+                            .text_size(px(LABEL * MARK_SCALE))
+                            .text_color(p.text_secondary)
+                            .child(m),
+                    )
+                });
             if t.live() {
                 tab = tab
                     .child(

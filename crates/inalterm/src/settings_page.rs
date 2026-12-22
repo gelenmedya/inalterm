@@ -23,10 +23,15 @@ use inal_ui::motion::{Clock, Motion, springs};
 use inal_ui::{Settings, TerminalColors, Theme, t};
 use inal_zed::{Draft, Role, Swatch, ThemeEntry};
 
+#[cfg(windows)]
+use crate::remote;
 use crate::{keys, shells, sound};
 
 pub enum SettingsEvent {
     OpenExtensions,
+    /// "Add device": the window shows the device panel with the pairing open.
+    #[cfg(windows)]
+    OpenRemotePanel,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPage {}
@@ -87,9 +92,25 @@ pub struct SettingsPage {
     shortcut_conflict: Option<SharedString>,
     /// Status message from the last WSL shell integration install attempt.
     wsl_status: Option<(bool, SharedString)>,
+    /// The masked field a PIN is typed in, and what became of the last try (done, text).
+    #[cfg(windows)]
+    pin_input: Entity<InputState>,
+    #[cfg(windows)]
+    pin_note: Option<(bool, SharedString)>,
+    #[cfg(windows)]
+    remote_name_input: Entity<InputState>,
+    /// The relay remote.toml names (read when the page opens).
+    #[cfg(windows)]
+    relay: Option<String>,
+    /// Frames still to try scrolling to Remote (it needs the layout of the page first).
+    #[cfg(windows)]
+    show_remote: u8,
     _subs: Vec<Subscription>,
 }
 
+/// Where Remote sits among the sections (after Shortcuts).
+#[cfg(windows)]
+const REMOTE_SECTION: usize = 4;
 const CONTENT_W: f32 = 720.;
 const NAV_W: f32 = 196.;
 /// Below this the nav rail goes.
@@ -110,7 +131,17 @@ impl SettingsPage {
         let accent_input = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB"));
         let current_accent = Settings::get(cx).accent.clone();
         accent_input.update(cx, |i, cx| i.set_value(current_accent, window, cx));
-        let subs = vec![
+        #[cfg(windows)]
+        let pin_input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t!("PIN")));
+        #[cfg(windows)]
+        let remote_name_input = {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(remote::service::computer_name()));
+            let name = Settings::get(cx).remote_name.clone();
+            input.update(cx, |i, cx| i.set_value(name, window, cx));
+            input
+        };
+        #[allow(unused_mut)]
+        let mut subs = vec![
             cx.observe_global::<Settings>(|_, cx| cx.notify()),
             cx.observe_global::<Theme>(|_, cx| cx.notify()),
             cx.observe_global::<inal_zed::ZedStore>(|_, cx| cx.notify()),
@@ -151,6 +182,36 @@ impl SettingsPage {
                 }
             }),
         ];
+        #[cfg(windows)]
+        {
+            subs.push(cx.observe_global::<remote::service::RemoteState>(|_, cx| cx.notify()));
+            subs.push(cx.subscribe_in(&pin_input, window, |this, input, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => {
+                    // digits only, at most eight
+                    let text = input.read(cx).value().to_string();
+                    let clean: String = text.chars().filter(char::is_ascii_digit).take(8).collect();
+                    let typed = !clean.is_empty();
+                    if clean != text {
+                        this.set_input(input, clean, cx);
+                    }
+                    // (typing clears what the last try said; emptying the field after a save does not)
+                    if typed {
+                        this.pin_note = None;
+                    }
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => this.submit_pin(window, cx),
+                _ => {}
+            }));
+            subs.push(cx.subscribe(&remote_name_input, |_, input, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let name = input.read(cx).value().trim().to_string();
+                    if name != Settings::get(cx).remote_name {
+                        Settings::update(cx, |s| s.remote_name = name);
+                    }
+                }
+            }));
+        }
         // a theme shown for the pointer, or a draft being edited, goes when the page does
         cx.on_release(|this, cx| {
             if this.editor.is_some() {
@@ -185,6 +246,16 @@ impl SettingsPage {
             recorder: None,
             shortcut_conflict: None,
             wsl_status: None,
+            #[cfg(windows)]
+            pin_input,
+            #[cfg(windows)]
+            pin_note: None,
+            #[cfg(windows)]
+            remote_name_input,
+            #[cfg(windows)]
+            relay: remote::service::relay_in_use(),
+            #[cfg(windows)]
+            show_remote: 0,
             _subs: subs,
         }
     }
@@ -1240,6 +1311,180 @@ impl SettingsPage {
         rows
     }
 
+    // ---- remote ----------------------------------------------------------------------------------------------------
+
+    /// Scrolls to Remote once the page has been laid out ("Remote settings" in the device panel).
+    #[cfg(windows)]
+    pub fn show_remote(&mut self, cx: &mut Context<Self>) {
+        self.show_remote = 30;
+        cx.notify();
+    }
+
+    /// Sets the PIN typed in the field.
+    #[cfg(windows)]
+    fn submit_pin(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let pin = self.pin_input.read(cx).value().to_string();
+        self.pin_note = Some(match remote::service::set_pin(cx, &pin) {
+            Ok(()) => {
+                self.set_input(&self.pin_input.clone(), String::new(), cx);
+                (true, t!("PIN saved").into())
+            }
+            Err(why) => (false, inal_ui::i18n::tr(why).into()),
+        });
+        cx.notify();
+    }
+
+    /// A small button in the page's look.
+    #[cfg(windows)]
+    fn button(&self, id: impl Into<ElementId>, label: &'static str, enabled: bool, danger_hover: bool, p: &Palette) -> Stateful<Div> {
+        div()
+            .id(id)
+            .h(px(30.))
+            .px(px(10.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .rounded(px(7.))
+            .bg(p.tile_bg)
+            .border_1()
+            .border_color(p.divider)
+            .text_xs()
+            .text_color(p.text_secondary)
+            .when(enabled, |d| {
+                let (hover_text, hover_bg) = if danger_hover { (p.danger, p.hover) } else { (p.text, p.hover) };
+                d.cursor_pointer().hover(move |s| s.bg(hover_bg).text_color(hover_text))
+            })
+            .when(!enabled, |d| d.opacity(0.5))
+            .child(label)
+    }
+
+    /// The rows of Remote: on/off, PIN, remembered PINs, this computer's name, the relay, the paired devices.
+    #[cfg(windows)]
+    fn remote_rows(&mut self, s: &Settings, p: &Palette, stack: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use remote::service::{self, RemoteState};
+        let state = cx.try_global::<RemoteState>().cloned().unwrap_or_default();
+        let now = inal_remote::server::unix_now();
+        let mut rows = Vec::new();
+
+        // on / off: not before a PIN exists (turning off is always possible)
+        let usable = state.has_pin || s.remote_enabled;
+        let switch = self.switch("remote-on", s.remote_enabled, |s| s.remote_enabled = !s.remote_enabled, cx);
+        let control = if usable {
+            switch
+        } else {
+            div().relative().opacity(0.45).child(switch).child(div().absolute().inset_0().occlude()).into_any_element()
+        };
+        let hint = if state.has_pin { t!("Lets paired devices see and use this computer's terminals") } else { t!("Set a PIN first") };
+        rows.push(self.row(t!("Remote access"), Some(hint), control, stack, p));
+
+        // what is wrong or waiting
+        if s.remote_enabled && state.has_pin {
+            let note = if state.standby {
+                Some((false, t!("Another inalterm is sharing this computer's terminals").to_string()))
+            } else {
+                state.error.as_ref().map(|e| (true, inal_ui::i18n::fill(t!("The server did not start: {error}"), &[("error", e)])))
+            };
+            if let Some((bad, text)) = note {
+                let color = if bad { p.danger } else { p.text_secondary };
+                rows.push(self.row(t!("Status"), None, div().max_w(px(380.)).text_sm().text_color(color).child(text).into_any_element(), stack, p));
+            }
+        }
+
+        // the PIN
+        let typed = self.pin_input.read(cx).value().to_string();
+        let valid = inal_remote::auth::pin_valid(&typed);
+        let pin_control = div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(self.field(&self.pin_input, 130., None, p))
+                    .child(
+                        self.button("remote-set-pin", if state.has_pin { t!("Change PIN") } else { t!("Set PIN") }, valid, false, p)
+                            .on_click(cx.listener(|this, _, window, cx| this.submit_pin(window, cx))),
+                    ),
+            )
+            .when_some(self.pin_note.clone(), |d, (ok, text)| d.child(div().text_xs().text_color(if ok { p.accent } else { p.danger }).child(text)))
+            .into_any_element();
+        let pin_hint = if state.has_pin { t!("4 to 8 digits. A new PIN makes every device ask again") } else { t!("4 to 8 digits") };
+        rows.push(self.row(t!("PIN"), Some(pin_hint), pin_control, stack, p));
+
+        let forget = self.button("remote-forget", t!("Forget"), state.has_pin, false, p).when(state.has_pin, |d| {
+            d.on_click(cx.listener(|this, _, _, cx| {
+                service::forget_tokens(cx);
+                this.pin_note = Some((true, t!("Devices will ask for the PIN again").into()));
+                cx.notify();
+            }))
+        });
+        rows.push(self.row(t!("Forget remembered PINs"), Some(t!("Every device asks for the PIN again")), forget.into_any_element(), stack, p));
+
+        // this computer's name, and the relay
+        let name = self.field(&self.remote_name_input, 220., None, p);
+        rows.push(self.row(t!("Computer name"), Some(t!("Shown on your devices. Empty uses the computer's name")), name, stack, p));
+        let relay: SharedString = self.relay.clone().map(Into::into).unwrap_or_else(|| t!("Default relays").into());
+        let relay = div().max_w(px(380.)).text_sm().text_color(p.text_secondary).truncate().child(relay).into_any_element();
+        rows.push(self.row(t!("Relay"), Some(t!("Helps devices reach this computer from outside your network")), relay, stack, p));
+
+        // paired devices
+        let blocked = remote::ui::add_blocked(&state, cx);
+        let add = self.button("remote-add", t!("Add device"), blocked.is_none(), false, p).when(blocked.is_none(), |d| {
+            d.on_click(cx.listener(|_, _, _, cx| {
+                service::begin_pairing(cx);
+                cx.emit(SettingsEvent::OpenRemotePanel);
+            }))
+        });
+        let hint = blocked.unwrap_or(if state.devices.is_empty() { t!("No paired devices yet") } else { t!("Pair a phone or another computer") });
+        rows.push(self.row(t!("Paired devices"), Some(hint), add.into_any_element(), stack, p));
+        for (i, d) in state.devices.iter().enumerate() {
+            let status = remote::ui::device_status(d, None, now);
+            let (id, id2) = (d.id.clone(), d.id.clone());
+            let actions = div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .when(d.connected, |a| {
+                    a.child(self.button(("remote-disconnect", i), t!("Disconnect"), true, false, p).on_click(cx.listener(move |_, _, _, cx| service::disconnect(cx, &id))))
+                })
+                .child(self.button(("remote-remove", i), t!("Remove"), true, true, p).on_click(cx.listener(move |_, _, _, cx| service::remove(cx, &id2))));
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(16.))
+                    .py(px(10.))
+                    .pl(px(14.))
+                    .border_t_1()
+                    .border_color(p.divider)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .min_w_0()
+                            .child(icon(remote::ui::device_icon(d.kind), px(15.), if d.connected { p.accent } else { p.text_tertiary }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .min_w_0()
+                                    .child(div().text_sm().text_color(p.text).truncate().child(d.name.clone()))
+                                    .child(div().text_xs().text_color(if d.connected { p.accent } else { p.text_tertiary }).child(status)),
+                            ),
+                    )
+                    .child(actions)
+                    .into_any_element(),
+            );
+        }
+        rows
+    }
+
     fn row(&self, label: &'static str, hint: Option<&'static str>, control: AnyElement, stack: bool, p: &Palette) -> AnyElement {
         div()
             .flex()
@@ -1380,6 +1625,17 @@ impl Render for SettingsPage {
         let page_w = self.width.get();
         let stack = page_w < STACK_BELOW;
         let show_nav = page_w >= NAV_MIN_PAGE;
+
+        #[cfg(windows)]
+        if self.show_remote > 0 {
+            if self.scroll.bounds_for_item(REMOTE_SECTION).is_some() {
+                self.show_remote = 0;
+                self.go_to(REMOTE_SECTION, cx);
+            } else {
+                self.show_remote -= 1;
+                window.request_animation_frame();
+            }
+        }
 
         if let Some(m) = &self.gliding {
             self.scroll.set_offset(point(px(0.), px(m.value(now))));
@@ -1684,7 +1940,12 @@ impl Render for SettingsPage {
         ];
         let language_rows = vec![r(self, t!("Language"), None, language)];
 
-        let titles = [t!("Look"), t!("Terminal"), t!("Notifications"), t!("Shortcuts"), t!("File tree"), t!("Language")];
+        #[cfg(windows)]
+        let remote_rows = self.remote_rows(&s, &p, stack, cx);
+        let mut titles = vec![t!("Look"), t!("Terminal"), t!("Notifications"), t!("Shortcuts")];
+        #[cfg(windows)]
+        titles.push(t!("Remote"));
+        titles.extend([t!("File tree"), t!("Language")]);
         let section = |ix: usize, top: Vec<AnyElement>, rows: Vec<AnyElement>| {
             div()
                 .id(("section", ix))
@@ -1704,14 +1965,17 @@ impl Render for SettingsPage {
                         .child(div().flex().flex_col().border_b_1().border_color(p.divider).children(rows)),
                 )
         };
-        let sections = vec![
+        let mut sections = vec![
             section(0, vec![specimen, themes], look_rows),
             section(1, vec![], terminal_rows),
             section(2, vec![], notification_rows),
             section(3, vec![], shortcut_rows),
-            section(4, vec![], tree_rows),
-            section(5, vec![], language_rows),
         ];
+        #[cfg(windows)]
+        sections.push(section(REMOTE_SECTION, vec![], remote_rows));
+        let after = sections.len();
+        sections.push(section(after, vec![], tree_rows));
+        sections.push(section(after + 1, vec![], language_rows));
 
         // ---- the nav rail ----
         let active = self.current_section(sections.len());

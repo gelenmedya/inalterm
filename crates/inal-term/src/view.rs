@@ -3048,13 +3048,19 @@ impl TerminalView {
         Some(div().absolute().inset_0().children(buttons).into_any_element())
     }
 
-    /// "on <device>" at the top right while another device holds the terminal's size (nothing when its name is unknown).
-    fn render_foreign_mark(&self, cx: &App) -> Option<AnyElement> {
+    /// "on <device>" while another device holds the terminal's size (nothing when it does not, or its name is unknown): the
+    /// text of the mark at the top right and of the tab's.
+    pub fn foreign_mark(&self) -> Option<String> {
         let device = self.foreign_device.as_deref()?;
         self.foreign?;
+        Some(inal_ui::i18n::fill(t!("on {device}"), &[("device", device)]))
+    }
+
+    /// The mark at the top right (nothing when `foreign_mark` is none).
+    fn render_foreign_mark(&self, cx: &App) -> Option<AnyElement> {
+        let label = self.foreign_mark()?;
         let theme = Theme::get(cx);
         let p = theme.palette();
-        let label = inal_ui::i18n::fill(t!("on {device}"), &[("device", device)]);
         Some(
             div()
                 .absolute()
