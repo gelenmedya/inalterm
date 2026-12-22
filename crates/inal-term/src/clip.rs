@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// What the clipboard has besides text.
+// (only the Windows clipboard reader makes these so far)
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Other {
     /// PNG bytes as they were on the clipboard (browsers, the Snipping Tool): written out as they are.
     Png(Vec<u8>),

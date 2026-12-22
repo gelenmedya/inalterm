@@ -3,6 +3,7 @@
 //! Uses Windows' built-in `PlaySoundW` (`SND_MEMORY | SND_ASYNC`) with tiny PCM WAV buffers generated once in memory
 //! (and `MessageBeep` for the `"system"` preset), so no external audio files or extra crates are required.
 
+#[cfg(windows)]
 use std::sync::OnceLock;
 
 /// What happened in the terminal.
@@ -125,6 +126,8 @@ fn cached_wav(preset: &str, cue: Cue) -> &'static [u8] {
 
 /// Synthesizes a 44.1 kHz 16-bit mono PCM WAV buffer from a list of notes:
 /// `(freq_hz, start_sec, duration_sec, gain, overtone_mix)`.
+// (only Windows plays these; the tests run everywhere)
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn synthesize(notes: &[(f32, f32, f32, f32, f32)]) -> Vec<u8> {
     const SAMPLE_RATE: u32 = 44_100;
     let total_sec = notes.iter().map(|n| n.1 + n.2).fold(0.0f32, f32::max);

@@ -733,6 +733,7 @@ mod tests {
         assert_eq!(kitty("enter", "", None, all, KeyEvent::Press).as_deref(), Some("\x1b[13u"));
     }
 
+    #[cfg(windows)]
     fn win32(key: &str, mods: &str, key_char: Option<&str>, ev: KeyEvent) -> Option<String> {
         encode_event(&ks(key, mods, key_char), TermMode::empty(), true, ev).map(|b| String::from_utf8(b).unwrap())
     }

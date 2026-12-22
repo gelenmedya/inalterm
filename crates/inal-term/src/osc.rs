@@ -440,7 +440,9 @@ pub fn normalize(path: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, OscScanner, ProgressState, ShellMark, parse_cwd_osc, parse_linux_cwd_osc, parse_progress, parse_shell_mark};
+    #[cfg(windows)]
+    use super::parse_linux_cwd_osc;
+    use super::{Found, OscScanner, ProgressState, ShellMark, parse_cwd_osc, parse_progress, parse_shell_mark};
     use std::path::PathBuf;
 
     fn found(chunks: &[&[u8]]) -> Vec<Found> {

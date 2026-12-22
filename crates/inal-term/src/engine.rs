@@ -1055,7 +1055,7 @@ mod unix {
                 }
             }
             let env: HashMap<String, String> =
-                launch.env.iter().cloned().filter(|(k, _)| !k.to_ascii_uppercase().starts_with("INALTERM_")).collect();
+                launch.env.iter().filter(|&(k, _)| !k.to_ascii_uppercase().starts_with("INALTERM_")).cloned().collect();
             let options = tty::Options {
                 shell: Some(tty::Shell::new(launch.program.clone(), launch.args.clone())),
                 working_directory: launch.cwd.clone(),

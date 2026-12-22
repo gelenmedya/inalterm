@@ -2,6 +2,8 @@
 //! (user + system variables, a fresh PATH), not whatever launched inalterm. Then the terminal's own variables, then the
 //! caller's. Without the registry block (the API failed), the inherited environment is used minus the identity
 //! variables of other terminals.
+// (only ConPTY and the Windows session host build a child's environment this way; the tests run everywhere)
+#![cfg_attr(not(windows), allow(dead_code))]
 
 use std::ffi::OsString;
 
