@@ -610,13 +610,17 @@ async fn terminal_inner(
     send: &mut SendStream,
     recv: &mut RecvStream,
 ) -> Result<()> {
-    let Some(TermMsg::Open { session, .. }) = timeout(STEP_TIMEOUT, read_msg::<TermMsg>(recv)).await.context("timed out")?? else {
+    let Some(TermMsg::Open { session, cols, rows }) = timeout(STEP_TIMEOUT, read_msg::<TermMsg>(recv)).await.context("timed out")?? else {
         bail!("expected Open");
     };
     let bridge = shared.bridge.clone();
     let (sess, dev) = (session.clone(), device_name.to_string());
     let opened = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut s = bridge.open(&sess, &dev)?;
+        // opening takes the terminal to this device's size (the last device used sets it); the program redraws for it
+        if cols > 0 && rows > 0 {
+            s.resize(cols, rows);
+        }
         let replay = s.replay();
         Ok((s, replay))
     })

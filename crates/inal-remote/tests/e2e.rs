@@ -456,6 +456,8 @@ async fn open_replay_then_echo() {
     assert!(out.ok);
     let mut t = timeout(WAIT, c.open("s1", 80, 24)).await.unwrap().unwrap();
     assert_eq!(t.replay(), b"replay:s1");
+    // opening took the terminal to this device's size
+    assert_eq!(timeout(WAIT, t.next()).await.unwrap(), Some(TermMsg::Size { cols: 80, rows: 24 }));
     let ServerEvent::Viewing { device_id, session } = pc.event_where(|e| matches!(e, ServerEvent::Viewing { .. })).await else {
         unreachable!()
     };
@@ -476,9 +478,11 @@ async fn resize_reaches_bridge_and_size_comes_back() {
     let key = paired_key(&mut pc, "Phone").await;
     let (c, _) = login(&pc, &key, PIN, false).await;
     let mut t = timeout(WAIT, c.open("s1", 40, 20)).await.unwrap().unwrap();
+    assert_eq!(timeout(WAIT, t.next()).await.unwrap(), Some(TermMsg::Size { cols: 40, rows: 20 }));
     t.resize(50, 20);
     assert_eq!(timeout(WAIT, t.next()).await.unwrap(), Some(TermMsg::Size { cols: 50, rows: 20 }));
-    assert_eq!(pc.bridge.resizes.lock().unwrap().as_slice(), &[(50, 20)]);
+    // the first is the open: a terminal takes the size of the device that opens it
+    assert_eq!(pc.bridge.resizes.lock().unwrap().as_slice(), &[(40, 20), (50, 20)]);
 }
 
 #[tokio::test]
