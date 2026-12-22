@@ -40,7 +40,7 @@ use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStr
 use windows::Win32::Security::{GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenSessionId, TokenUser};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_NONE, OPEN_EXISTING,
-    PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
+    FindClose, FindFirstFileW, FindNextFileW, PIPE_ACCESS_DUPLEX, ReadFile, WIN32_FIND_DATAW, WriteFile,
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED};
 use windows::Win32::System::Pipes::{
@@ -152,15 +152,20 @@ fn fnv(s: &str) -> u64 {
     s.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
 }
 
+/// What every pipe of this user's hosts (this logon session, any build) starts with, without `\\.\pipe\`.
+fn pipe_prefix() -> io::Result<String> {
+    static ID: OnceLock<Result<(String, u32), String>> = OnceLock::new();
+    let (sid, session) = ID.get_or_init(|| identity().map_err(|e| e.to_string())).clone().map_err(io::Error::other)?;
+    Ok(format!("inalterm-host-{PROTOCOL}-{session}-{:016x}-", fnv(&sid)))
+}
+
 /// The pipe of build `build`'s host for this user and logon session. Each build has a host of its own: new shells go
 /// to the newest, a session taken over after an update stays with the host that started it, and an older host ends
 /// with its last session (so a host's fixes reach everyone without ending anything).
 fn pipe_name(build: &str) -> io::Result<String> {
-    static ID: OnceLock<Result<(String, u32), String>> = OnceLock::new();
-    let (sid, session) = ID.get_or_init(|| identity().map_err(|e| e.to_string())).clone().map_err(io::Error::other)?;
     // an elevated window has a host of its own: its shells run as administrator, and no other window may reach them
     let admin = if elevated() { "-admin" } else { "" };
-    Ok(format!(r"\\.\pipe\inalterm-host-{PROTOCOL}-{session}-{:016x}-{build}{admin}", fnv(&sid)))
+    Ok(format!(r"\\.\pipe\{}{build}{admin}", pipe_prefix()?))
 }
 
 /// Whether this process runs elevated (as administrator).
@@ -506,10 +511,73 @@ pub fn watch(session: &str) -> io::Result<(Remote, RemoteReader, Vec<u8>)> {
     handshake(conn, build)
 }
 
-/// Every live session of this user's host of this build. Empty when no host runs, and for an elevated process (the
-/// elevated host's sessions are not for any device to see).
+/// Every live session of this user's hosts: this build's and any older build's that still runs (after an update a window's
+/// earlier sessions stay with the host that started them). Empty when no host runs, and for an elevated process (the
+/// elevated host's sessions are not for any device to see). A host that does not answer is skipped; an error comes only
+/// when none did.
 pub fn list() -> io::Result<Vec<SessionInfo>> {
-    if elevated() { Ok(Vec::new()) } else { list_in(&build()) }
+    if elevated() {
+        return Ok(Vec::new());
+    }
+    let own = build();
+    let mut builds = pipe_prefix().map(|p| hosts_in(&pipe_names(), &p)).unwrap_or_default();
+    if !builds.contains(&own) {
+        builds.push(own);
+    }
+    let (mut all, mut answered, mut failed) = (Vec::new(), false, None);
+    for b in &builds {
+        match list_in(b) {
+            Ok(mut v) => {
+                answered = true;
+                all.append(&mut v);
+            }
+            Err(e) => {
+                log::debug!("session host {b} did not list its sessions: {e}");
+                failed = Some(e);
+            }
+        }
+    }
+    match failed {
+        Some(e) if !answered => Err(e),
+        _ => Ok(all),
+    }
+}
+
+/// The builds whose (non-administrator) hosts have a pipe among `names` (pipe names without `\\.\pipe\`), starting with
+/// `prefix` (`pipe_prefix`), once each, in the order found.
+fn hosts_in(names: &[String], prefix: &str) -> Vec<String> {
+    let mut builds: Vec<String> = Vec::new();
+    for name in names {
+        let Some(rest) = name.strip_prefix(prefix) else { continue };
+        if rest.ends_with("-admin") {
+            continue;
+        }
+        // a build is spelled as `session_ref` takes it (the name must not lead out of the host folder)
+        let ok = !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'));
+        if ok && !builds.iter().any(|b| b == rest) {
+            builds.push(rest.to_string());
+        }
+    }
+    builds
+}
+
+/// The names of the named pipes that exist (`\\.\pipe\*`), without the folder.
+fn pipe_names() -> Vec<String> {
+    let pattern = wide(OsStr::new(r"\\.\pipe\*"));
+    let mut data = WIN32_FIND_DATAW::default();
+    let mut names = Vec::new();
+    unsafe {
+        let Ok(find) = FindFirstFileW(PCWSTR(pattern.as_ptr()), &mut data) else { return names };
+        loop {
+            let len = data.cFileName.iter().position(|&c| c == 0).unwrap_or(data.cFileName.len());
+            names.push(String::from_utf16_lossy(&data.cFileName[..len]));
+            if FindNextFileW(find, &mut data).is_err() {
+                break;
+            }
+        }
+        let _ = FindClose(find);
+    }
+    names
 }
 
 fn list_in(build: &str) -> io::Result<Vec<SessionInfo>> {
@@ -1108,6 +1176,36 @@ mod tests {
         let end = if elevated() { "-0.1.3-ab-cd-admin" } else { "-0.1.3-ab-cd" };
         assert!(n.starts_with(&format!(r"\\.\pipe\inalterm-host-{PROTOCOL}-")) && n.ends_with(end), "{n}");
         assert_ne!(n, pipe_name("0.1.4-ab-cd").unwrap());
+    }
+
+    /// Which hosts to ask: this user's and logon session's, any build, never the administrator's.
+    #[test]
+    fn the_pipe_name_filter_picks_this_users_builds() {
+        let p = "inalterm-host-2-1-00ff00ff00ff00ff-";
+        let names: Vec<String> = [
+            "inalterm-host-2-1-00ff00ff00ff00ff-0.1.8-2f4ba00-6b1fe2dd",
+            "inalterm-host-2-1-00ff00ff00ff00ff-0.1.7-2a0-6b1",
+            "inalterm-host-2-1-00ff00ff00ff00ff-0.1.8-2f4ba00-6b1fe2dd-admin",
+            "inalterm-host-2-1-00ff00ff00ff00ff-0.1.7-2a0-6b1",
+            "inalterm-host-2-2-00ff00ff00ff00ff-0.1.8-2f4ba00-6b1fe2dd",
+            "inalterm-host-2-1-aaaaaaaaaaaaaaaa-0.1.8-2f4ba00-6b1fe2dd",
+            "inalterm-host-1-1-00ff00ff00ff00ff-0.1.0-1-1",
+            "inalterm-host-2-1-00ff00ff00ff00ff-",
+            "inalterm-host-2-1-00ff00ff00ff00ff-..\\evil",
+            "mojo.123.456",
+            "inalterm-remote-lock",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(hosts_in(&names, p), vec!["0.1.8-2f4ba00-6b1fe2dd".to_string(), "0.1.7-2a0-6b1".to_string()]);
+        assert!(hosts_in(&[], p).is_empty());
+    }
+
+    /// The enumeration of `\\.\pipe\` works (Windows always has some pipes open).
+    #[test]
+    fn pipe_names_lists_the_pipes() {
+        assert!(!pipe_names().is_empty());
     }
 
     #[test]

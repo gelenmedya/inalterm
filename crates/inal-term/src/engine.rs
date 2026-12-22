@@ -37,6 +37,69 @@ pub enum EngineEvent {
     Shell { mark: crate::osc::ShellMark, abs_line: usize, col: usize },
     /// CSI 2 J or CSI 3 J cleared the screen.
     ClearScreen,
+    /// Another client of the session (a phone, another computer) resized it to `(columns, rows)`; our own sizes coming
+    /// back as the session's report are not reported.
+    ForeignSize(u16, u16),
+}
+
+/// An outside stream a terminal shows instead of a shell: another computer's terminal, say. One thread reads it
+/// (`read`, which waits); the others write and resize, so every method takes `&self`.
+pub trait ExternalIo: Send + Sync + 'static {
+    /// The next thing the stream says, waiting up to `wait_ms` (`u32::MAX` for as long as it takes). `Data` has put
+    /// the bytes in `out` (replacing what it held).
+    fn read(&self, wait_ms: u32, out: &mut Vec<u8>) -> ExternalRead;
+    /// Keys, a paste or a reply for the program at the other end.
+    fn write(&self, bytes: Vec<u8>);
+    /// This terminal's size, as it should be everywhere.
+    fn resize(&self, cols: u16, rows: u16);
+    /// The terminal was closed: let go of the stream, so that `read` ends.
+    fn close(&self) {}
+}
+
+/// What an [`ExternalIo`] returns from `read`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExternalRead {
+    /// Bytes arrived, in the buffer.
+    Data,
+    /// Some client resized the stream's terminal to (columns, rows).
+    Size(u16, u16),
+    /// `wait_ms` passed.
+    Timeout,
+    /// The stream ended, with the program's exit code when known.
+    End(Option<u32>),
+}
+
+/// The sizes this engine told its source, to tell the source's size reports of our own from another client's.
+#[derive(Debug, Default)]
+pub(crate) struct SentSizes {
+    last: (u16, u16),
+    /// Sizes sent whose reports may still come back, oldest first.
+    echoes: std::collections::VecDeque<(u16, u16)>,
+}
+
+impl SentSizes {
+    const KEEP: usize = 8;
+
+    pub(crate) fn new(size: (u16, u16)) -> Self {
+        SentSizes { last: size, echoes: Default::default() }
+    }
+
+    pub(crate) fn sent(&mut self, cols: u16, rows: u16) {
+        self.last = (cols, rows);
+        self.echoes.push_back((cols, rows));
+        while self.echoes.len() > Self::KEEP {
+            self.echoes.pop_front();
+        }
+    }
+
+    /// Whether a size report is another client's. Our own reports (the earlier ones too) are used up as they pass.
+    pub(crate) fn is_foreign(&mut self, cols: u16, rows: u16) -> bool {
+        if let Some(i) = self.echoes.iter().position(|&s| s == (cols, rows)) {
+            self.echoes.drain(..=i);
+            return false;
+        }
+        (cols, rows) != self.last
+    }
 }
 
 /// What the view and the PTY reader share.
@@ -55,6 +118,25 @@ pub struct Shared {
     /// A session's earlier output is being replayed (a window attached): its queries were answered long ago and its
     /// bells rang, so neither happens again.
     pub replaying: AtomicBool,
+    /// The sizes this engine gave its source, to tell the source's reports of them from another client's.
+    sent: Mutex<SentSizes>,
+}
+
+impl Shared {
+    fn new(theme: Option<inal_ui::TerminalColors>, cell_px: (u16, u16), size: GridSize) -> Arc<Shared> {
+        let cells = (size.cols.min(u16::MAX as usize) as u16, size.rows.min(u16::MAX as usize) as u16);
+        Arc::new(Shared { theme: Mutex::new(theme), cell_px: Mutex::new(cell_px), sent: Mutex::new(SentSizes::new(cells)), ..Default::default() })
+    }
+
+    /// Records a size given to the source.
+    fn sent_size(&self, cols: u16, rows: u16) {
+        self.sent.lock().unwrap().sent(cols, rows);
+    }
+
+    /// The event for a size report from the source, unless it is our own coming back.
+    fn size_report(&self, cols: u16, rows: u16) -> Option<EngineEvent> {
+        self.sent.lock().unwrap().is_foreign(cols, rows).then_some(EngineEvent::ForeignSize(cols, rows))
+    }
 }
 
 /// Sends the terminal's events to the view; cloned into the `Term` and the PTY loop. With `Shared` (Windows), replies
@@ -141,7 +223,7 @@ impl Engine {
         theme: Option<inal_ui::TerminalColors>,
     ) -> io::Result<(Engine, UnboundedReceiver<EngineEvent>)> {
         let (tx, rx) = unbounded();
-        let shared = Arc::new(Shared { theme: Mutex::new(theme), cell_px: Mutex::new(cell_px), ..Default::default() });
+        let shared = Shared::new(theme, cell_px, size);
         let listener = Listener(tx.clone(), cfg!(windows).then(|| shared.clone()));
         let config = config(launch.scrollback, launch.cursor);
         let term = Arc::new(FairMutex::new(Term::new(config, &size, listener.clone())));
@@ -161,10 +243,31 @@ impl Engine {
         theme: Option<inal_ui::TerminalColors>,
     ) -> io::Result<(Engine, UnboundedReceiver<EngineEvent>)> {
         let (tx, rx) = unbounded();
-        let shared = Arc::new(Shared { theme: Mutex::new(theme), cell_px: Mutex::new(cell_px), ..Default::default() });
+        let shared = Shared::new(theme, cell_px, size);
         let listener = Listener(tx.clone(), Some(shared.clone()));
         let term = Arc::new(FairMutex::new(Term::new(config(scrollback, cursor), &size, listener.clone())));
         let io = Io::attach(session, size, term.clone(), listener, tx, shared.clone())?;
+        Ok((Engine { term, shared, io, size }, rx))
+    }
+
+
+    /// A terminal that shows an outside stream (`io`) instead of a shell: `replay` (what the stream held so far) is
+    /// parsed first, quietly, then everything it says. Keys and sizes go back through `io`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn external(
+        io: Box<dyn ExternalIo>,
+        replay: Vec<u8>,
+        scrollback: usize,
+        cursor: CursorStyle,
+        size: GridSize,
+        cell_px: (u16, u16),
+        theme: Option<inal_ui::TerminalColors>,
+    ) -> io::Result<(Engine, UnboundedReceiver<EngineEvent>)> {
+        let (tx, rx) = unbounded();
+        let shared = Shared::new(theme, cell_px, size);
+        let listener = Listener(tx.clone(), cfg!(windows).then(|| shared.clone()));
+        let term = Arc::new(FairMutex::new(Term::new(config(scrollback, cursor), &size, listener.clone())));
+        let io = Io::external(Arc::from(io), replay, term.clone(), listener, tx, shared.clone())?;
         Ok((Engine { term, shared, io, size }, rx))
     }
 
@@ -201,10 +304,28 @@ impl Engine {
         if size == self.size {
             return;
         }
+        self.send_size(size, cell_px);
+    }
+
+    /// Shows another client's size: the grid takes it, nothing is told to the shell (it already has it).
+    pub fn show_size(&mut self, size: GridSize) {
+        self.size = size;
+        self.term.lock().resize(size);
+    }
+
+    /// Gives the size back to this window's own (`size`): sent even when the grid already has it, as another client's
+    /// size may be the one the shell holds.
+    pub fn take_size_back(&mut self, size: GridSize, cell_px: (u16, u16)) {
+        self.send_size(size, cell_px);
+    }
+
+    fn send_size(&mut self, size: GridSize, cell_px: (u16, u16)) {
         self.size = size;
         *self.shared.cell_px.lock().unwrap() = cell_px;
+        let ws = window_size(size, cell_px);
+        self.shared.sent_size(ws.num_cols, ws.num_lines);
         self.term.lock().resize(size);
-        self.io.resize(window_size(size, cell_px));
+        self.io.resize(ws);
     }
 }
 
@@ -244,7 +365,7 @@ mod win {
     use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED};
     use windows::Win32::System::Threading::{CreateEventW, GetExitCodeProcess, INFINITE, WaitForSingleObject};
 
-    use super::{EngineEvent, GridSize, Launch, Listener, Shared};
+    use super::{EngineEvent, ExternalIo, ExternalRead, GridSize, Launch, Listener, Shared};
     use crate::conpty::{self, Console, Owned};
     use crate::host::{self, FromHost, Remote, RemoteReader, SpawnRequest, ToHost};
     use crate::osc::{Found, OscScanner};
@@ -256,11 +377,14 @@ mod win {
     pub enum Io {
         Local { console: Console, input: Sender<Cow<'static, [u8]>>, pid: u32 },
         Remote { remote: Arc<Remote>, out: Sender<ToHost>, detached: AtomicBool },
+        External(Arc<dyn ExternalIo>),
     }
 
     /// What the reader gets from its source.
     enum Got {
         Data,
+        /// Some client resized the session.
+        Size(u16, u16),
         Timeout,
         End,
     }
@@ -348,10 +472,33 @@ mod win {
                     self.code = code;
                     Got::End
                 }
-                // another client resized the session: not handled yet
-                Ok(Some(FromHost::Size(..))) => Got::Timeout,
+                Ok(Some(FromHost::Size(c, r))) => Got::Size(c, r),
                 Ok(None) => Got::Timeout,
                 Err(_) => Got::End,
+            }
+        }
+
+        fn exit_code(&mut self) -> Option<u32> {
+            self.code
+        }
+    }
+
+    /// An outside stream as a source.
+    struct ExternalSource {
+        io: Arc<dyn ExternalIo>,
+        code: Option<u32>,
+    }
+
+    impl Source for ExternalSource {
+        fn read(&mut self, wait_ms: u32, out: &mut Vec<u8>) -> Got {
+            match self.io.read(wait_ms, out) {
+                ExternalRead::Data => Got::Data,
+                ExternalRead::Size(c, r) => Got::Size(c, r),
+                ExternalRead::Timeout => Got::Timeout,
+                ExternalRead::End(code) => {
+                    self.code = code;
+                    Got::End
+                }
             }
         }
 
@@ -392,15 +539,36 @@ mod win {
             shared: Arc<Shared>,
         ) -> io::Result<Io> {
             let (remote, reader, replay) = host::attach(session)?;
-            let io = Self::remote(remote, reader, replay, true, term, listener, tx, shared);
+            let io = Self::remote(remote, reader, replay, true, term, listener, tx, shared.clone());
             // the program redraws for this window: ConPTY repaints the screen when its width changes
             let cols = size.cols.min(i16::MAX as usize) as u16;
             let rows = size.rows.min(i16::MAX as usize) as u16;
             if let Io::Remote { out, .. } = &io {
+                shared.sent_size(cols.saturating_sub(1).max(1), rows);
+                shared.sent_size(cols, rows);
                 let _ = out.send(ToHost::Resize(cols.saturating_sub(1).max(1), rows));
                 let _ = out.send(ToHost::Resize(cols, rows));
             }
             Ok(io)
+        }
+
+        /// Reads an outside stream: `replay` first (quietly), then what it says.
+        pub fn external(
+            io: Arc<dyn ExternalIo>,
+            replay: Vec<u8>,
+            term: Arc<FairMutex<Term<Listener>>>,
+            listener: Listener,
+            tx: UnboundedSender<EngineEvent>,
+            shared: Arc<Shared>,
+        ) -> io::Result<Io> {
+            let source = ExternalSource { io: io.clone(), code: None };
+            let replay = (!replay.is_empty()).then_some(replay);
+            let w = io.clone();
+            let write = move |b: Cow<'static, [u8]>| w.write(b.into_owned());
+            std::thread::Builder::new()
+                .name("inalterm-external-read".into())
+                .spawn(move || read_loop(source, replay, term, listener, tx, shared, write))?;
+            Ok(Io::External(io))
         }
 
         #[allow(clippy::too_many_arguments)]
@@ -507,6 +675,7 @@ mod win {
                 Io::Remote { out, .. } => {
                     let _ = out.send(ToHost::Input(bytes.into_owned()));
                 }
+                Io::External(io) => io.write(bytes.into_owned()),
             }
         }
 
@@ -516,12 +685,14 @@ mod win {
                 Io::Remote { out, .. } => {
                     let _ = out.send(ToHost::Resize(size.num_cols, size.num_lines));
                 }
+                Io::External(io) => io.resize(size.num_cols, size.num_lines),
             }
         }
 
         pub fn session(&self) -> Option<String> {
             match self {
                 Io::Local { .. } => None,
+                Io::External(_) => None,
                 Io::Remote { remote, .. } => Some(remote.session_ref()),
             }
         }
@@ -530,12 +701,14 @@ mod win {
             match self {
                 Io::Local { pid, .. } => *pid,
                 Io::Remote { remote, .. } => remote.pid,
+                Io::External(_) => 0,
             }
         }
 
         pub fn detach(&self, keep_secs: u32) -> bool {
             match self {
                 Io::Local { .. } => false,
+                Io::External(_) => false,
                 Io::Remote { remote, detached, .. } => {
                     // straight to the pipe, not through the writer: the process may end right after
                     let ok = remote.send(ToHost::Detach(keep_secs)).is_ok();
@@ -557,6 +730,7 @@ mod win {
                         let _ = out.send(ToHost::Close);
                     }
                 }
+                Io::External(io) => io.close(),
             }
         }
     }
@@ -743,6 +917,11 @@ mod win {
                     drop(t);
                     listener.send_event(Event::Wakeup);
                 }
+                Got::Size(c, r) => {
+                    if let Some(e) = shared.size_report(c, r) {
+                        let _ = tx.unbounded_send(e);
+                    }
+                }
                 Got::End => break,
             }
         }
@@ -765,19 +944,23 @@ mod unix {
     use std::io::{self, Read};
     use std::sync::Arc;
 
-    use alacritty_terminal::event::{OnResize, WindowSize};
+    use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
     use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
     use alacritty_terminal::sync::FairMutex;
     use alacritty_terminal::term::Term;
     use alacritty_terminal::tty::{self, ChildEvent, EventedPty, EventedReadWrite};
+    use alacritty_terminal::vte::ansi::Processor;
+    use std::os::unix::process::ExitStatusExt;
+    use std::time::Instant;
     use futures::channel::mpsc::UnboundedSender;
     use polling::{Event as PollEvent, PollMode, Poller};
 
-    use super::{EngineEvent, GridSize, Launch, Listener, window_size};
+    use super::{EngineEvent, ExternalIo, ExternalRead, GridSize, Launch, Listener, window_size};
     use crate::osc::OscScanner;
 
-    pub struct Io {
-        sender: EventLoopSender,
+    pub enum Io {
+        Pty { sender: EventLoopSender },
+        External(Arc<dyn ExternalIo>),
     }
 
     impl Io {
@@ -803,19 +986,91 @@ mod unix {
             let event_loop = EventLoop::new(term, listener, pty, true, false)?;
             let sender = event_loop.channel();
             event_loop.spawn();
-            Ok(Io { sender })
+            Ok(Io::Pty { sender })
+        }
+
+        /// Reads an outside stream on a thread of its own: `replay` first, then what it says.
+        pub fn external(
+            io: Arc<dyn ExternalIo>,
+            replay: Vec<u8>,
+            term: Arc<FairMutex<Term<Listener>>>,
+            listener: Listener,
+            tx: UnboundedSender<EngineEvent>,
+            shared: Arc<super::Shared>,
+        ) -> io::Result<Io> {
+            let reader = io.clone();
+            std::thread::Builder::new().name("inalterm-external-read".into()).spawn(move || {
+                let mut parser: Processor = Processor::new();
+                let mut scanner = OscScanner::new();
+                if !replay.is_empty() {
+                    parser.advance(&mut *term.lock(), &replay);
+                    listener.send_event(Event::Wakeup);
+                }
+                let mut chunk = Vec::new();
+                let code = loop {
+                    let wait = match parser.sync_timeout().sync_timeout() {
+                        Some(at) => at.saturating_duration_since(Instant::now()).as_millis().min(u32::MAX as u128 - 1) as u32,
+                        None => u32::MAX,
+                    };
+                    match reader.read(wait, &mut chunk) {
+                        ExternalRead::Data => {
+                            scanner.feed(&chunk, |found| {
+                                if let crate::osc::Found::Cwd(path) = found {
+                                    let _ = tx.unbounded_send(EngineEvent::Cwd(path));
+                                }
+                            });
+                            parser.advance(&mut *term.lock(), &chunk);
+                            listener.send_event(Event::Wakeup);
+                        }
+                        ExternalRead::Size(c, r) => {
+                            if let Some(e) = shared.size_report(c, r) {
+                                let _ = tx.unbounded_send(e);
+                            }
+                        }
+                        ExternalRead::Timeout => {
+                            parser.stop_sync(&mut *term.lock());
+                            listener.send_event(Event::Wakeup);
+                        }
+                        ExternalRead::End(code) => break code,
+                    }
+                };
+                if parser.sync_bytes_count() > 0 {
+                    parser.stop_sync(&mut *term.lock());
+                }
+                if let Some(code) = code {
+                    listener.send_event(Event::ChildExit(std::process::ExitStatus::from_raw((code as i32) << 8)));
+                }
+                term.lock().exit();
+                listener.send_event(Event::Wakeup);
+            })?;
+            Ok(Io::External(io))
         }
 
         pub fn write(&self, bytes: Cow<'static, [u8]>) {
-            let _ = self.sender.send(Msg::Input(bytes));
+            match self {
+                Io::Pty { sender } => {
+                    let _ = sender.send(Msg::Input(bytes));
+                }
+                Io::External(io) => io.write(bytes.into_owned()),
+            }
         }
 
         pub fn resize(&self, size: WindowSize) {
-            let _ = self.sender.send(Msg::Resize(size));
+            match self {
+                Io::Pty { sender } => {
+                    let _ = sender.send(Msg::Resize(size));
+                }
+                Io::External(io) => io.resize(size.num_cols, size.num_lines),
+            }
         }
 
         pub fn shutdown(&self) {
-            let _ = self.sender.send(Msg::Shutdown);
+            match self {
+                Io::Pty { sender } => {
+                    let _ = sender.send(Msg::Shutdown);
+                }
+                Io::External(io) => io.close(),
+            }
         }
 
         pub fn session(&self) -> Option<String> {
@@ -898,6 +1153,8 @@ mod unix {
 mod tests {
     use super::{Engine, EngineEvent, GridSize, Launch};
     use alacritty_terminal::event::Event;
+    use alacritty_terminal::grid::Dimensions;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     fn grid_text(engine: &Engine, cols: usize, rows: usize) -> String {
@@ -1082,5 +1339,192 @@ mod tests {
         assert!(ended, "the end was reported");
         assert_eq!(code, Some(7));
         assert!(grid_text(&engine, 80, 24).contains("last-words"));
+    }
+
+    /// An outside stream for `Engine::external`: what the test sends in comes out of `read`; what the engine writes
+    /// and resizes is kept.
+    enum Step {
+        Data(Vec<u8>),
+        Size(u16, u16),
+        End(Option<u32>),
+    }
+
+    type Written = Arc<Mutex<Vec<u8>>>;
+    type Resized = Arc<Mutex<Vec<(u16, u16)>>>;
+
+    struct Scripted {
+        rx: Mutex<std::sync::mpsc::Receiver<Step>>,
+        written: Written,
+        resized: Resized,
+    }
+
+    impl super::ExternalIo for Scripted {
+        fn read(&self, wait_ms: u32, out: &mut Vec<u8>) -> super::ExternalRead {
+            let wait = Duration::from_millis(wait_ms.min(50) as u64);
+            match self.rx.lock().unwrap().recv_timeout(wait) {
+                Ok(Step::Data(b)) => {
+                    *out = b;
+                    super::ExternalRead::Data
+                }
+                Ok(Step::Size(c, r)) => super::ExternalRead::Size(c, r),
+                Ok(Step::End(code)) => super::ExternalRead::End(code),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => super::ExternalRead::Timeout,
+                Err(_) => super::ExternalRead::End(None),
+            }
+        }
+
+        fn write(&self, bytes: Vec<u8>) {
+            self.written.lock().unwrap().extend_from_slice(&bytes);
+        }
+
+        fn resize(&self, cols: u16, rows: u16) {
+            self.resized.lock().unwrap().push((cols, rows));
+        }
+    }
+
+    type External = (Engine, futures::channel::mpsc::UnboundedReceiver<EngineEvent>, std::sync::mpsc::Sender<Step>, Written, Resized);
+
+    fn external(replay: Vec<u8>) -> External {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let written = Written::default();
+        let resized = Resized::default();
+        let io = Scripted { rx: Mutex::new(rx), written: written.clone(), resized: resized.clone() };
+        let (engine, events) =
+            Engine::external(Box::new(io), replay, 100, Default::default(), GridSize { cols: 80, rows: 24 }, (8, 16), None).unwrap();
+        (engine, events, tx, written, resized)
+    }
+
+    fn wait_for(mut done: impl FnMut() -> bool) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    /// A stream from outside feeds the grid like a shell does, and its end is the shell's exit.
+    #[test]
+    fn external_source_feeds_grid() {
+        let (engine, mut rx, steps, _, _) = external(Vec::new());
+        steps.send(Step::Data(b"\x1b[31mred\x1b[0m".to_vec())).unwrap();
+        steps.send(Step::End(Some(0))).unwrap();
+        let mut exit = None;
+        assert!(wait_for(|| {
+            while let Ok(e) = rx.try_recv() {
+                if let EngineEvent::Term(Event::ChildExit(s)) = e {
+                    exit = Some(s.code());
+                }
+            }
+            exit.is_some()
+        }));
+        assert_eq!(exit, Some(Some(0)));
+        assert!(grid_text(&engine, 80, 1).starts_with("red"), "{:?}", grid_text(&engine, 80, 1));
+    }
+
+    /// What the stream held before the tab opened is parsed first.
+    #[test]
+    fn external_replay_comes_first() {
+        let (engine, _rx, steps, _, _) = external(b"before\r\n".to_vec());
+        steps.send(Step::Data(b"after".to_vec())).unwrap();
+        assert!(wait_for(|| grid_text(&engine, 80, 2).contains("after")));
+        let text = grid_text(&engine, 80, 2);
+        assert!(text.starts_with("before"), "{text:?}");
+    }
+
+    /// Keys and sizes go out through the stream.
+    #[test]
+    fn external_writes_and_resizes_reach_the_stream() {
+        let (mut engine, _rx, _steps, written, resized) = external(Vec::new());
+        engine.write(b"ls\r".as_slice());
+        engine.resize(GridSize { cols: 50, rows: 20 }, (8, 16));
+        assert!(wait_for(|| written.lock().unwrap().as_slice() == b"ls\r"));
+        assert_eq!(*resized.lock().unwrap(), vec![(50, 20)]);
+    }
+
+    /// Another client's size is reported; the echo of our own is not.
+    #[test]
+    fn foreign_size_event() {
+        let (mut engine, mut rx, steps, _, _) = external(Vec::new());
+        steps.send(Step::Size(40, 10)).unwrap();
+        let mut got = None;
+        assert!(wait_for(|| {
+            while let Ok(e) = rx.try_recv() {
+                if let EngineEvent::ForeignSize(c, r) = e {
+                    got = Some((c, r));
+                }
+            }
+            got.is_some()
+        }));
+        assert_eq!(got, Some((40, 10)));
+
+        // our own size comes back as the session's report: nothing foreign in it
+        engine.resize(GridSize { cols: 60, rows: 30 }, (8, 16));
+        steps.send(Step::Size(60, 30)).unwrap();
+        steps.send(Step::Size(33, 7)).unwrap();
+        let mut later = Vec::new();
+        assert!(wait_for(|| {
+            while let Ok(e) = rx.try_recv() {
+                if let EngineEvent::ForeignSize(c, r) = e {
+                    later.push((c, r));
+                }
+            }
+            !later.is_empty()
+        }));
+        assert_eq!(later, vec![(33, 7)]);
+    }
+
+    /// Showing another client's size resizes the grid only; taking the size back tells the stream.
+    #[test]
+    fn foreign_size_is_shown_then_taken_back() {
+        let (mut engine, _rx, _steps, _, resized) = external(Vec::new());
+        engine.show_size(GridSize { cols: 40, rows: 10 });
+        assert_eq!(engine.size(), GridSize { cols: 40, rows: 10 });
+        assert_eq!(engine.term.lock().columns(), 40);
+        assert!(resized.lock().unwrap().is_empty(), "showing it tells nobody");
+        engine.take_size_back(GridSize { cols: 80, rows: 24 }, (8, 16));
+        assert_eq!(engine.size(), GridSize { cols: 80, rows: 24 });
+        assert_eq!(*resized.lock().unwrap(), vec![(80, 24)], "sent although it equals the size before");
+    }
+}
+
+#[cfg(test)]
+mod sent_tests {
+    use super::SentSizes;
+
+    #[test]
+    fn echoes_of_our_own_sizes_are_not_foreign() {
+        let mut s = SentSizes::new((80, 24));
+        assert!(!s.is_foreign(80, 24), "the size it started with");
+        assert!(s.is_foreign(40, 10));
+        s.sent(100, 30);
+        s.sent(101, 30);
+        assert!(!s.is_foreign(100, 30));
+        assert!(!s.is_foreign(101, 30));
+        // the echoes were used up; the size we hold now is still ours
+        assert!(!s.is_foreign(101, 30));
+        assert!(s.is_foreign(100, 30));
+    }
+
+    #[test]
+    fn a_foreign_size_between_two_echoes_still_shows() {
+        let mut s = SentSizes::new((80, 24));
+        s.sent(81, 24);
+        s.sent(82, 24);
+        assert!(!s.is_foreign(81, 24));
+        assert!(s.is_foreign(40, 10));
+        assert!(!s.is_foreign(82, 24));
+    }
+
+    #[test]
+    fn without_echoes_the_list_stays_short() {
+        let mut s = SentSizes::new((80, 24));
+        for i in 0..100u16 {
+            s.sent(10 + i, 24);
+        }
+        assert!(s.is_foreign(10, 24), "the oldest was forgotten");
+        assert!(!s.is_foreign(109, 24));
     }
 }

@@ -729,6 +729,8 @@ impl Workspace {
             TerminalEvent::ContextMenu(pos) => {
                 self.open_ctx_menu(*pos, ContextTarget::Terminal(term.downgrade()), cx);
             }
+            // the tab's "on <device>" badge comes with the remote settings and device panel
+            TerminalEvent::SizeTakenBy(_) => cx.notify(),
         }
     }
 

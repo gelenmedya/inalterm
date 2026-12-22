@@ -36,6 +36,7 @@ mod vt_tests;
 
 use std::path::PathBuf;
 
+pub use engine::{ExternalIo, ExternalRead};
 pub use osc::ProgressState;
 pub use osc::ShellMark;
 pub use shells::{ShellProfile, detect_shells, install_wsl_integration, pick_shell};
@@ -105,6 +106,32 @@ pub struct SpawnOptions {
     pub attach: Option<String>,
     /// A name the user gave the tab (kept in place of the program's title).
     pub name: Option<String>,
+    /// An outside stream the terminal shows instead of a shell (another computer's terminal): the shell, folder, `attach`
+    /// and `env` are not used then.
+    pub external: Option<ExternalSpawn>,
+}
+
+/// An outside stream for a terminal to show (see `SpawnOptions::external`).
+#[derive(Clone)]
+pub struct ExternalSpawn {
+    /// The stream; the view takes it once, when it starts the terminal.
+    pub io: std::sync::Arc<std::sync::Mutex<Option<Box<dyn ExternalIo>>>>,
+    /// What the stream held before the tab opened (parsed first, quietly).
+    pub replay: Vec<u8>,
+    /// The computer the stream comes from.
+    pub device: String,
+}
+
+impl ExternalSpawn {
+    pub fn new(io: Box<dyn ExternalIo>, replay: Vec<u8>, device: impl Into<String>) -> Self {
+        ExternalSpawn { io: std::sync::Arc::new(std::sync::Mutex::new(Some(io))), replay, device: device.into() }
+    }
+}
+
+impl std::fmt::Debug for ExternalSpawn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExternalSpawn").field("device", &self.device).field("replay", &self.replay.len()).finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -132,6 +159,9 @@ pub enum TerminalEvent {
     Prompt,
     /// Right-click in the terminal when `Settings::right_click_menu` is enabled (window coordinates).
     ContextMenu(gpui_kit::Point<gpui_kit::Pixels>),
+    /// Another device took this terminal's size (`Some(its name)`, empty while the name is not known), or it went back to
+    /// this window's own (`None`): see `TerminalView::foreign_size`.
+    SizeTakenBy(Option<String>),
 }
 
 /// What a terminal's tab shows about the program in it.

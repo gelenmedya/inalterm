@@ -173,6 +173,12 @@ pub struct TerminalView {
     _wake: Option<Task<()>>,
     /// A size the grid should get once it holds (see `RESIZE_SETTLE`).
     pending_resize: Option<(GridSize, Instant)>,
+    /// Another device sized this terminal: its grid is that size, and this view stops pushing its own.
+    foreign: Option<(u16, u16)>,
+    /// The name of the device that sized it, when known (for the mark).
+    foreign_device: Option<String>,
+    /// The grid size the pane has room for, as of the last frame.
+    pane_grid: Option<GridSize>,
 
     drag: Option<Drag>,
     autoscroll: f32,
@@ -253,6 +259,7 @@ static TURKISH: &[(&str, &str)] = &[
     ("Match case", "Büyük/küçük harf duyarlı"),
     ("Use regex", "Regex kullan"),
     ("Invalid regex", "Geçersiz regex"),
+    ("on {device}", "{device} cihazında"),
 ];
 
 impl TerminalView {
@@ -338,6 +345,9 @@ impl TerminalView {
             wake_at: None,
             _wake: None,
             pending_resize: None,
+            foreign: None,
+            foreign_device: None,
+            pane_grid: None,
             drag: None,
             autoscroll: 0.0,
             mouse_button: None,
@@ -450,6 +460,41 @@ impl TerminalView {
     }
 
     /// The grid's columns and rows as last laid out (`None` before the first paint).
+    /// The size (columns, rows) another device gave this terminal, while it holds it: the grid is that size, drawn from the
+    /// top left. `None` while the terminal has the size of its pane.
+    pub fn foreign_size(&self) -> Option<(u16, u16)> {
+        self.foreign
+    }
+
+    /// The name of the device that sized this terminal (for the mark at its top right and the tab's badge); `None`
+    /// shows nothing.
+    pub fn set_foreign_device(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        let name = name.filter(|n| !n.trim().is_empty());
+        if self.foreign_device == name {
+            return;
+        }
+        self.foreign_device = name;
+        if self.foreign.is_some() {
+            cx.emit(TerminalEvent::SizeTakenBy(Some(self.foreign_device.clone().unwrap_or_default())));
+        }
+        cx.notify();
+    }
+
+    /// Takes the size back: the grid goes to the pane's own size, which is told to the shell (and so to the other devices).
+    /// A mouse-down or a key in the terminal does it.
+    pub fn take_size_back(&mut self, cx: &mut Context<Self>) {
+        if self.foreign.take().is_none() {
+            return;
+        }
+        self.pending_resize = None;
+        if let (Some(engine), Some(grid)) = (&mut self.engine, self.pane_grid) {
+            engine.take_size_back(grid, self.cell_px);
+        }
+        self.content_gen += 1;
+        cx.emit(TerminalEvent::SizeTakenBy(None));
+        cx.notify();
+    }
+
     pub fn grid_size(&self) -> Option<(usize, usize)> {
         self.geometry.map(|g| (g.cols, g.rows))
     }
@@ -853,6 +898,10 @@ impl TerminalView {
 
     /// Starts the shell again (after it ended, or to start over).
     pub fn restart(&mut self, cx: &mut Context<Self>) {
+        // an outside stream cannot be started again from here
+        if self.opts.external.is_some() {
+            return;
+        }
         let size = self.engine.as_ref().map(|e| e.size());
         self.engine = None;
         self._events = None;
@@ -940,6 +989,10 @@ impl TerminalView {
 
     fn spawn_engine(&mut self, size: GridSize, cx: &mut Context<Self>) {
         self._spawn_fallback = None;
+        if let Some(external) = self.opts.external.clone() {
+            self.spawn_external(external, size, cx);
+            return;
+        }
         let Some(launch) = self.launch(cx) else {
             self.spawn_error = Some("no shell found".into());
             cx.notify();
@@ -971,6 +1024,36 @@ impl TerminalView {
             }
             Err(e) => {
                 log::error!("could not start {}: {e}", launch.program);
+                self.spawn_error = Some(e.to_string());
+                self.exited = Some(None);
+                self.exit_reported = true;
+                self.overlay.set_target(1.0, self.clock.now(), inal_ui::motion::animate(cx));
+                cx.emit(TerminalEvent::Exited(None));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Starts the terminal on an outside stream (once: the stream is taken from `external`).
+    fn spawn_external(&mut self, external: crate::ExternalSpawn, size: GridSize, cx: &mut Context<Self>) {
+        let settings = Settings::get(cx);
+        let (scrollback, cursor) = (settings.scrollback as usize, settings_cursor(settings));
+        let started = match external.io.lock().unwrap().take() {
+            Some(io) => Engine::external(io, external.replay, scrollback, cursor, size, self.cell_px, Some(Theme::get(cx).terminal)),
+            None => Err(std::io::Error::other("the stream was taken already")),
+        };
+        match started {
+            Ok((engine, rx)) => {
+                if !self.pending_input.is_empty() {
+                    engine.write(std::mem::take(&mut self.pending_input));
+                }
+                self.engine = Some(engine);
+                self.spawn_error = None;
+                self._events = Some(self.listen(rx, cx));
+                self.content_gen += 1;
+            }
+            Err(e) => {
+                log::error!("could not open the outside stream: {e}");
                 self.spawn_error = Some(e.to_string());
                 self.exited = Some(None);
                 self.exit_reported = true;
@@ -1153,6 +1236,18 @@ impl TerminalView {
                     cx.notify();
                 }
             },
+            EngineEvent::ForeignSize(cols, rows) => {
+                let size = GridSize { cols: (cols as usize).clamp(2, 2000), rows: (rows as usize).clamp(1, 1000) };
+                if let Some(engine) = &mut self.engine {
+                    engine.show_size(size);
+                }
+                self.pending_resize = None;
+                let was = self.foreign.replace((size.cols as u16, size.rows as u16));
+                self.content_gen += 1;
+                if was.is_none() {
+                    cx.emit(TerminalEvent::SizeTakenBy(Some(self.foreign_device.clone().unwrap_or_default())));
+                }
+            }
             EngineEvent::ClearScreen => {
                 self.commands.clear();
                 self.copied_block = None;
@@ -1387,10 +1482,14 @@ impl TerminalView {
         let cols = ((inner_w / f32::from(cell_w)).floor() as usize).clamp(2, 2000);
         let rows = ((inner_h / f32::from(line_h)).floor() as usize).clamp(1, 1000);
         let grid = GridSize { cols, rows };
+        self.pane_grid = Some(grid);
 
         let mut resize_wake = None;
         if self.engine.is_none() && self.exited.is_none() && self.spawn_error.is_none() {
             self.spawn_engine(grid, cx);
+        } else if self.foreign.is_some() {
+            // another device sized the terminal: this pane's size is not pushed until the size is taken back
+            self.pending_resize = None;
         } else if let Some(engine) = &mut self.engine
             && engine.size() != grid
         {
@@ -1411,9 +1510,13 @@ impl TerminalView {
         }
         // while a new size settles, the grid keeps its size: drawn from the top, or from the bottom when it is taller
         // than the view (the prompt stays in sight)
-        let fit_rows = rows;
+        let foreign = self.foreign.is_some();
+        let fit_rows = match &self.engine {
+            Some(e) if foreign => e.size().rows,
+            _ => rows,
+        };
         let (cols, rows) = match &self.engine {
-            Some(e) if resize_wake.is_some() => (e.size().cols, e.size().rows),
+            Some(e) if resize_wake.is_some() || foreign => (e.size().cols, e.size().rows),
             _ => (cols, rows),
         };
 
@@ -1792,6 +1895,7 @@ impl TerminalView {
     }
 
     pub(crate) fn mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_size_back(cx);
         self.focus_handle.focus(window, cx);
         self.last_mouse = Some(e.position);
         // the scrollbar
@@ -2314,6 +2418,7 @@ impl TerminalView {
     // ---- keyboard --------------------------------------------------------------------------------------------------
 
     fn key_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_size_back(cx);
         let ks = &e.keystroke;
         let m = ks.modifiers;
         let key = ks.key.as_str();
@@ -2925,6 +3030,32 @@ impl TerminalView {
         Some(div().absolute().inset_0().children(buttons).into_any_element())
     }
 
+    /// "on <device>" at the top right while another device holds the terminal's size (nothing when its name is unknown).
+    fn render_foreign_mark(&self, cx: &App) -> Option<AnyElement> {
+        let device = self.foreign_device.as_deref()?;
+        self.foreign?;
+        let theme = Theme::get(cx);
+        let p = theme.palette();
+        let label = inal_ui::i18n::fill(t!("on {device}"), &[("device", device)]);
+        Some(
+            div()
+                .absolute()
+                .top(px(8.0))
+                .right(px(12.0))
+                .px_2()
+                .py_0p5()
+                .rounded_full()
+                .bg(p.card_bg)
+                .border_1()
+                .border_color(p.border)
+                .text_size(px(11.5))
+                .font_family(theme.fonts.ui_family.clone())
+                .text_color(p.text_secondary)
+                .child(label)
+                .into_any_element(),
+        )
+    }
+
     fn render_exit_overlay(&self, v: f32, cx: &App) -> AnyElement {
         let theme = Theme::get(cx);
         let p = theme.palette();
@@ -3336,6 +3467,7 @@ impl Render for TerminalView {
             .when_some(self.render_paste_confirm(cx), |d, el| d.child(el))
             .when_some(self.render_command_copy_buttons(cx), |d, el| d.child(el))
             .when(show_overlay, |d| d.child(self.render_exit_overlay(overlay_v, cx)))
+            .when_some(self.render_foreign_mark(cx), |d, el| d.child(el))
             .when(find_v > 0.01 || self.find.is_some(), |d| d.child(self.render_find_bar(find_v, cx)))
     }
 }
