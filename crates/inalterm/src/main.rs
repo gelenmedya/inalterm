@@ -11,6 +11,8 @@ mod i18n_tr;
 mod items;
 mod keys;
 mod palette;
+#[cfg(windows)]
+mod remote;
 mod settings_page;
 mod shells;
 mod sound;

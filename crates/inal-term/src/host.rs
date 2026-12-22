@@ -865,7 +865,7 @@ fn accept_loop(build: &str, name: &[u16], sec: &PipeSecurity, mut next: HANDLE) 
 
 /// Runs a host's accept loop on a thread, for a build string of the test's own (no reaper, so the process lives on):
 /// returns once the pipe exists.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn serve_in_thread(build: &str) -> io::Result<()> {
     let build = build.to_string();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1163,6 +1163,28 @@ fn read_session(id: u64, s: &Session, output: Owned, process: &Owned) {
 /// Whether `path` is inside the folder hosts run from (for tests and diagnostics).
 pub fn is_host_copy(path: &Path) -> bool {
     dirs::data_local_dir().is_some_and(|d| path.starts_with(d.join("inalterm-host")))
+}
+
+/// Helpers for other crates' tests: a session host of the test's own (its own build string, so never the user's).
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod testing {
+    use super::*;
+
+    /// Runs a host's accept loop on a thread for `build`.
+    pub fn serve(build: &str) -> io::Result<()> {
+        serve_in_thread(build)
+    }
+
+    /// Starts a shell in `build`'s host (not this build's).
+    pub fn spawn(build: &str, req: &SpawnRequest) -> io::Result<(Remote, RemoteReader, Vec<u8>)> {
+        spawn_in(build, false, req)
+    }
+
+    /// The sessions of `build`'s host only.
+    pub fn list(build: &str) -> io::Result<Vec<SessionInfo>> {
+        list_in(build)
+    }
 }
 
 #[cfg(test)]

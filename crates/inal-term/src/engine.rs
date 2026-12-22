@@ -287,6 +287,13 @@ impl Engine {
         self.io.detach(keep_secs)
     }
 
+    /// Tells the session host what this terminal is called, where it sits and what it reports, for the devices that list
+    /// it. Does nothing when the shell runs in this process.
+    #[cfg(windows)]
+    pub fn send_meta(&self, meta: crate::host::SessionMeta) {
+        self.io.send_meta(meta);
+    }
+
     /// Bytes for the shell (typed keys, a paste, a reply to a query).
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
         let bytes = bytes.into();
@@ -686,6 +693,12 @@ mod win {
                     let _ = out.send(ToHost::Resize(size.num_cols, size.num_lines));
                 }
                 Io::External(io) => io.resize(size.num_cols, size.num_lines),
+            }
+        }
+
+        pub fn send_meta(&self, meta: host::SessionMeta) {
+            if let Io::Remote { out, .. } = self {
+                let _ = out.send(ToHost::Meta(meta));
             }
         }
 
