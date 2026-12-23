@@ -186,7 +186,11 @@ mod tests {
     }
 
     fn cmd() -> SpawnRequest {
-        SpawnRequest { program: r"C:\Windows\System32\cmd.exe".into(), args: vec![], cwd: None, env: vec![], cols: 80, rows: 24 }
+        #[cfg(windows)]
+        let program = r"C:\Windows\System32\cmd.exe";
+        #[cfg(not(windows))]
+        let program = "/bin/sh";
+        SpawnRequest { program: program.into(), args: vec![], cwd: None, env: vec![], cols: 80, rows: 24 }
     }
 
     fn until<T>(secs: u64, mut f: impl FnMut() -> Option<T>) -> Option<T> {
@@ -247,7 +251,11 @@ mod tests {
         let _replay = view.replay();
         let marked = until(10, || testing::list(&build).ok().filter(|l| l.first().is_some_and(|i| i.meta.viewer.as_deref() == Some("Pixel"))));
         assert!(marked.is_some(), "the host knows which device views the session (its window marks the tab)");
+        // (the typed line itself never reads "br1": only the shell's answer does)
+        #[cfg(windows)]
         view.input(b"echo br%COMPUTERNAME:~0,0%1\r\n".to_vec());
+        #[cfg(not(windows))]
+        view.input(b"echo br''1\r".to_vec());
         let mut heard = String::new();
         let end = Instant::now() + Duration::from_secs(10);
         while !heard.contains("br1") && Instant::now() < end {

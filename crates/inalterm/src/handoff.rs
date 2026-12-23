@@ -40,7 +40,6 @@ pub struct Workspaces(pub Vec<(AnyWindowHandle, WeakEntity<Workspace>)>, pub Opt
 
 impl Global for Workspaces {}
 
-#[cfg(windows)]
 /// The window the user was last in (a device's "+" opens its tab there).
 pub fn note_active(window: AnyWindowHandle, cx: &mut App) {
     cx.default_global::<Workspaces>().1 = Some(window);
@@ -48,7 +47,6 @@ pub fn note_active(window: AnyWindowHandle, cx: &mut App) {
 
 /// A remote device asked for a new tab: it opens in the window last active (else the newest), in the folder of that
 /// window's active terminal.
-#[cfg(windows)]
 pub fn open_tab_in_last_window(cx: &mut App) {
     let (list, active) = {
         let w = cx.default_global::<Workspaces>();
