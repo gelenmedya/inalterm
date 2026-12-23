@@ -252,3 +252,20 @@ just now	just nu
 {n} h ago	för {n} tim sedan
 {n} days ago	för {n} dagar sedan
 text	text
+Font ligatures	Teckenligaturer
+Render coding arrows and operators like =>, !=, ->	Visa kodpilar och operatorer (=>, !=, ->)
+Terminal padding	Terminalmarginal
+Inner breathing room around the terminal grid	Inre luft runt terminalrutnätet
+Compact	Kompakt
+Comfort	Bekväm
+Wide	Bred
+New tab folder	Mapp för ny flik
+Active folder	Aktiv mapp
+User home	Användarmapp
+Splits always stay in the active folder	Delade paneler stannar alltid i den aktiva mappen
+Move tab to new window	Flytta flik till nytt fönster
+Move tab to other window	Flytta flik till annat fönster
+Drop-down window	Rullgardinsfönster
+A shortcut shows and hides a terminal at the top of the screen, from any program, while inalterm runs	Ett kortkommando visar och döljer en terminal högst upp på skärmen, från alla program, medan inalterm är igång
+Drop-down shortcut	Kortkommando för rullgardinsfönstret
+Another program already uses this shortcut	Ett annat program använder redan det här kortkommandot

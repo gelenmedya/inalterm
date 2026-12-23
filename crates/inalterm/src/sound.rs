@@ -19,7 +19,11 @@ pub enum Cue {
     Notify,
 }
 
-/// Plays a notification sound for `cue` using the chosen `preset` (`"off"`, `"chime"`, `"ping"`, `"bell"`, `"system"`).
+/// inalterm's own sound: two soft rounded notes, a lower then a slightly higher one (mono 48 kHz 16-bit PCM).
+const INALTERM_WAV: &[u8] = include_bytes!("../assets/sounds/inalterm.wav");
+
+/// Plays a notification sound for `cue` using the chosen `preset` (`"off"`, `"inalterm"`, `"chime"`, `"ping"`, `"bell"`,
+/// `"system"`).
 pub fn play(preset: &str, cue: Cue) {
     if preset.eq_ignore_ascii_case("off") || preset.is_empty() {
         return;
@@ -68,6 +72,8 @@ fn play_wav_async(wav: &'static [u8]) {
 #[cfg(windows)]
 fn cached_wav(preset: &str, cue: Cue) -> &'static [u8] {
     match (preset, cue) {
+        // the same sound for every cue: it is short and says "look here"
+        ("inalterm", _) => INALTERM_WAV,
         ("ping", Cue::Done) => {
             static W: OnceLock<Vec<u8>> = OnceLock::new();
             W.get_or_init(|| synthesize(&[(1174.66, 0.0, 0.22, 0.28, 0.15)]))
@@ -187,5 +193,16 @@ mod tests {
         assert_eq!(&wav[12..16], b"fmt ");
         assert_eq!(&wav[36..40], b"data");
         assert!(wav.len() > 44);
+    }
+
+    #[test]
+    fn inalterms_own_sound_is_a_pcm_wav_playsound_reads() {
+        let w = super::INALTERM_WAV;
+        assert_eq!((&w[0..4], &w[8..12]), (&b"RIFF"[..], &b"WAVE"[..]));
+        // PCM (1), 16 bits: what PlaySoundW plays from memory
+        let u16_at = |i: usize| u16::from_le_bytes([w[i], w[i + 1]]);
+        assert_eq!(u16_at(20), 1);
+        assert_eq!(u16_at(34), 16);
+        assert!(w.len() < 256 * 1024, "kept small: it is in the exe");
     }
 }

@@ -14,7 +14,7 @@ members = [
 default-members = ["crates/inalterm"]
 
 [workspace.package]
-version = "0.1.8"
+version = "0.1.9"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -77,10 +77,12 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
     "Win32_System_Com",
     "Win32_Media_Audio",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
@@ -109,27 +111,27 @@ incremental = true
 [patch.crates-io]
 # rf-gpui: our fork of the official GPUI (github.com/gelenmedya/rf-gpui, branch `rf`), at the rev rustyfiles uses, so inalterm
 # draws and behaves like it. Every gpui crate comes from it, and gpui-component 1.0 with the one line the newer GPUI needs.
-gpui_bench_metrics = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_derive_refineable = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui-macros = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_platform = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_platform_apple = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_platform_ios = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_platform_linux = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_platform_macos = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_platform_web = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_platform_windows = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_renderer_d3d11 = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_renderer_metal = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_renderer_wgpu = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_scheduler = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_shared_string = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_util = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_http_client = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_refineable = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui_sum_tree = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
-gpui-component = { git = "https://github.com/gelenmedya/rf-gpui", rev = "554c317187cb72b63b8fdba12fe4bfba923784da" }
+gpui_bench_metrics = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_derive_refineable = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui-macros = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_platform = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_platform_apple = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_platform_ios = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_platform_linux = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_platform_macos = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_platform_web = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_platform_windows = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_renderer_d3d11 = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_renderer_metal = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_renderer_wgpu = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_scheduler = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_shared_string = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_util = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_http_client = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_refineable = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui_sum_tree = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
+gpui-component = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
 # rustyfiles' copy of Velopack: its update downloads trust the certificates Windows trusts (a proxy or a company network
 # that adds its own root), see vendor/velopack/VENDORED.md there.
 velopack = { git = "https://github.com/gelenmedya/rustyfiles", rev = "8a204b70a1d3a845d0e3fca29ae59ea169e86f4e" }

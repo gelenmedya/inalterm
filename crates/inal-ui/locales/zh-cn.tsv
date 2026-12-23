@@ -252,3 +252,20 @@ just now	刚刚
 {n} h ago	{n} 小时前
 {n} days ago	{n} 天前
 text	text
+Font ligatures	字体连字
+Render coding arrows and operators like =>, !=, ->	渲染 =>, !=, -> 等编程连字符号
+Terminal padding	终端内边距
+Inner breathing room around the terminal grid	终端网格周围的内留白
+Compact	紧凑
+Comfort	舒适
+Wide	宽松
+New tab folder	新标签页目录
+Active folder	当前目录
+User home	用户主目录
+Splits always stay in the active folder	分屏始终保持在当前文件夹
+Move tab to new window	移动标签页到新窗口
+Move tab to other window	移动标签页到其他窗口
+Drop-down window	下拉窗口
+A shortcut shows and hides a terminal at the top of the screen, from any program, while inalterm runs	inalterm 运行时，在任何程序中都可用快捷键显示或隐藏屏幕顶部的终端
+Drop-down shortcut	下拉窗口快捷键
+Another program already uses this shortcut	其他程序已在使用此快捷键

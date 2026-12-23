@@ -21,6 +21,7 @@ pub struct IconButton {
     keys: Option<SharedString>,
     active: bool,
     disabled: bool,
+    see_through: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -33,6 +34,7 @@ pub fn icon_button(id: impl Into<ElementId>, icon: IconName) -> IconButton {
         keys: None,
         active: false,
         disabled: false,
+        see_through: false,
         on_click: None,
     }
 }
@@ -71,6 +73,13 @@ impl IconButton {
         self
     }
 
+    /// What is behind the button still counts as hovered while the pointer is on it: for a row that shows its buttons
+    /// only while it is hovered. Not for a title bar, whose drag area would take the click.
+    pub fn see_through(mut self) -> Self {
+        self.see_through = true;
+        self
+    }
+
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(f));
         self
@@ -91,7 +100,7 @@ impl RenderOnce for IconButton {
         let mut el = div()
             .id(self.id)
             // a hitbox of its own, so a title bar's drag area does not take the click
-            .occlude()
+            .when(!self.see_through, |d| d.occlude())
             .flex()
             .flex_none()
             .items_center()

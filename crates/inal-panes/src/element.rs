@@ -318,6 +318,9 @@ impl Element for PaneLayoutElement {
                 }
                 return;
             }
+            if e.pressed_button == Some(MouseButton::Left) && view.read(cx).is_dragging_tab() {
+                view.update(cx, |this, cx| this.track_tab_drag(e.position, window, cx));
+            }
             let hovered = divs.iter().find(|(_, hb)| hb.is_hovered(window)).map(|(d, _)| d.key.clone());
             if view.read(cx).hovered_divider() != hovered.as_ref() {
                 view.update(cx, |this, cx| this.hover_divider(hovered, cx));
@@ -325,9 +328,13 @@ impl Element for PaneLayoutElement {
         });
 
         let view = self.view.clone();
-        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-            if phase == DispatchPhase::Bubble && view.read(cx).divider_drag().is_some() {
-                view.update(cx, |this, cx| this.end_divider_drag(cx));
+        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble {
+                if view.read(cx).divider_drag().is_some() {
+                    view.update(cx, |this, cx| this.end_divider_drag(cx));
+                } else if e.button == MouseButton::Left {
+                    view.update(cx, |this, cx| this.finish_outside_tab_drop(e.position, window, cx));
+                }
             }
         });
     }

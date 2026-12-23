@@ -252,3 +252,20 @@ just now	剛剛
 {n} h ago	{n} 小時前
 {n} days ago	{n} 天前
 text	文字
+Font ligatures	字型連字
+Render coding arrows and operators like =>, !=, ->	顯示 =>, !=, -> 等程式連字符號
+Terminal padding	終端機內邊距
+Inner breathing room around the terminal grid	終端機格線周圍的內留白
+Compact	緊湊
+Comfort	舒適
+Wide	寬鬆
+New tab folder	新分頁資料夾
+Active folder	目前資料夾
+User home	使用者家目錄
+Splits always stay in the active folder	分割窗格始終保持在目前資料夾
+Move tab to new window	將分頁移至新視窗
+Move tab to other window	將分頁移至其他視窗
+Drop-down window	下拉視窗
+A shortcut shows and hides a terminal at the top of the screen, from any program, while inalterm runs	inalterm 執行時，在任何程式中都可用快速鍵顯示或隱藏螢幕頂端的終端機
+Drop-down shortcut	下拉視窗快速鍵
+Another program already uses this shortcut	其他程式已在使用此快速鍵

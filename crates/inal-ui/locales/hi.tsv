@@ -252,3 +252,20 @@ just now	अभी-अभी
 {n} h ago	{n} घंटे पहले
 {n} days ago	{n} दिन पहले
 text	टेक्स्ट
+Font ligatures	फ़ॉन्ट लिगेचर
+Render coding arrows and operators like =>, !=, ->	=>, !=, -> जैसे कोडिंग ऑपरेटर दिखाएं
+Terminal padding	टर्मिनल पैडिंग
+Inner breathing room around the terminal grid	टर्मिनल ग्रिड के चारों ओर खाली स्थान
+Compact	सघन
+Comfort	आरामदायक
+Wide	विस्तृत
+New tab folder	नया टैब फ़ोल्डर
+Active folder	सक्रिय फ़ोल्डर
+User home	यूज़र होम
+Splits always stay in the active folder	स्प्लिट हमेशा सक्रिय फ़ोल्डर में ही रहते हैं
+Move tab to new window	टैब नई विंडो में ले जाएं
+Move tab to other window	टैब दूसरी विंडो में ले जाएं
+Drop-down window	ड्रॉप-डाउन विंडो
+A shortcut shows and hides a terminal at the top of the screen, from any program, while inalterm runs	inalterm चलते समय, किसी भी प्रोग्राम से एक शॉर्टकट स्क्रीन के ऊपर टर्मिनल दिखाता और छिपाता है
+Drop-down shortcut	ड्रॉप-डाउन शॉर्टकट
+Another program already uses this shortcut	कोई दूसरा प्रोग्राम पहले से इस शॉर्टकट का उपयोग कर रहा है

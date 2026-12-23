@@ -252,3 +252,20 @@ just now	vừa xong
 {n} h ago	{n} giờ trước
 {n} days ago	{n} ngày trước
 text	văn bản
+Font ligatures	Chữ ghép lập trình
+Render coding arrows and operators like =>, !=, ->	Hiển thị mũi tên và toán tử lập trình (=>, !=, ->)
+Terminal padding	Lề trong terminal
+Inner breathing room around the terminal grid	Khoảng trống bên trong quanh terminal
+Compact	Gọn
+Comfort	Thoải mái
+Wide	Rộng
+New tab folder	Thư mục tab mới
+Active folder	Thư mục hiện tại
+User home	Thư mục người dùng
+Splits always stay in the active folder	Khung chia luôn mở trong thư mục hiện tại
+Move tab to new window	Chuyển tab sang cửa sổ mới
+Move tab to other window	Chuyển tab sang cửa sổ khác
+Drop-down window	Cửa sổ thả xuống
+A shortcut shows and hides a terminal at the top of the screen, from any program, while inalterm runs	Một phím tắt hiện và ẩn terminal ở đầu màn hình từ bất kỳ chương trình nào khi inalterm đang chạy
+Drop-down shortcut	Phím tắt cửa sổ thả xuống
+Another program already uses this shortcut	Một chương trình khác đang dùng phím tắt này

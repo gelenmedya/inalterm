@@ -252,3 +252,20 @@ just now	방금 전
 {n} h ago	{n}시간 전
 {n} days ago	{n}일 전
 text	텍스트
+Font ligatures	글꼴 합자
+Render coding arrows and operators like =>, !=, ->	=>, !=, -> 같은 코딩 연산자 합자 표시
+Terminal padding	터미널 여백
+Inner breathing room around the terminal grid	터미널 격자 주변 내부 여백
+Compact	좁게
+Comfort	여유롭게
+Wide	넓게
+New tab folder	새 탭 폴더
+Active folder	활성 폴더
+User home	사용자 홈
+Splits always stay in the active folder	분할 창은 항상 현재 폴더에서 열립니다
+Move tab to new window	탭을 새 창으로 이동
+Move tab to other window	탭을 다른 창으로 이동
+Drop-down window	드롭다운 창
+A shortcut shows and hides a terminal at the top of the screen, from any program, while inalterm runs	inalterm이 실행 중일 때 어떤 프로그램에서든 단축키로 화면 위쪽의 터미널을 표시하거나 숨깁니다
+Drop-down shortcut	드롭다운 단축키
+Another program already uses this shortcut	다른 프로그램이 이미 이 단축키를 사용 중입니다

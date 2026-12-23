@@ -252,3 +252,20 @@ just now	à l'instant
 {n} h ago	il y a {n} h
 {n} days ago	il y a {n} j
 text	texte
+Font ligatures	Ligatures de police
+Render coding arrows and operators like =>, !=, ->	Afficher les flèches et opérateurs de code (=>, !=, ->)
+Terminal padding	Marge du terminal
+Inner breathing room around the terminal grid	Espace intérieur autour de la grille du terminal
+Compact	Compact
+Comfort	Confort
+Wide	Large
+New tab folder	Dossier des nouveaux onglets
+Active folder	Dossier actif
+User home	Dossier utilisateur
+Splits always stay in the active folder	Les divisions restent toujours dans le dossier actif
+Move tab to new window	Déplacer l'onglet vers une nouvelle fenêtre
+Move tab to other window	Déplacer l'onglet vers une autre fenêtre
+Drop-down window	Fenêtre déroulante
+A shortcut shows and hides a terminal at the top of the screen, from any program, while inalterm runs	Un raccourci affiche et masque un terminal en haut de l'écran, depuis n'importe quel programme, tant qu'inalterm est ouvert
+Drop-down shortcut	Raccourci de la fenêtre déroulante
+Another program already uses this shortcut	Un autre programme utilise déjà ce raccourci

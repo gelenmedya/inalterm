@@ -16,6 +16,8 @@ pub struct ShellProfile {
     pub args: Vec<String>,
     /// A hint for the icon: "powershell", "cmd", "git", "linux" or "shell".
     pub icon: Option<String>,
+    /// Optional default starting folder for custom shell profiles.
+    pub cwd: Option<PathBuf>,
 }
 
 impl ShellProfile {
@@ -26,6 +28,7 @@ impl ShellProfile {
             program,
             args: args.iter().map(|a| a.to_string()).collect(),
             icon: Some(icon.into()),
+            cwd: None,
         }
     }
 }
@@ -448,7 +451,7 @@ fn unix_folder_hook(id: &str, env: &mut Vec<(String, String)>) {
             env.push(("ZDOTDIR".into(), dir.to_string_lossy().into_owned()));
         }
         "bash" => {
-            let hook = r#"printf '\033]7;file://%s%s\033\\' "$HOSTNAME" "${PWD//\%/%25}""#;
+            let hook = r#"__it_ec=$?; printf '\033]133;D;%d\033\\\033]7;file://%s%s\033\\\033]133;A\033\\' "$__it_ec" "$HOSTNAME" "${PWD//\%/%25}""#;
             let joined = match std::env::var("PROMPT_COMMAND") {
                 Ok(user) if !user.trim().is_empty() => format!("{hook}; {user}"),
                 _ => hook.to_string(),
@@ -460,14 +463,27 @@ fn unix_folder_hook(id: &str, env: &mut Vec<(String, String)>) {
 }
 
 #[cfg(not(windows))]
-const ZSH_ENV: &str = r#"# inalterm: reports the folder after each command (OSC 7) so a new tab or split opens where this one is.
+const ZSH_ENV: &str = r#"# inalterm: reports the folder (OSC 7) and prompt/command marks (OSC 133) so tabs and new panes stay in sync.
 # zsh reads this file first because inalterm set ZDOTDIR to this folder; it gives ZDOTDIR back to the user's.
 if [[ -n "${INAL_USER_ZDOTDIR+x}" ]]; then ZDOTDIR="$INAL_USER_ZDOTDIR"; else unset ZDOTDIR; fi
 unset INAL_USER_ZDOTDIR
 [[ -r "${ZDOTDIR:-$HOME}/.zshenv" ]] && source "${ZDOTDIR:-$HOME}/.zshenv"
 if [[ -o interactive ]]; then
-  __inalterm_osc7() { printf '\e]7;file://%s%s\e\\' "$HOST" "${PWD//\%/%25}" }
-  precmd_functions+=(__inalterm_osc7)
+  __inalterm_precmd() {
+    local ec=$?
+    if [[ -n "${__inalterm_cmd:-}" ]]; then
+      printf '\e]133;D;%d\e\\' "$ec"
+      __inalterm_cmd=""
+    fi
+    printf '\e]7;file://%s%s\e\\' "$HOST" "${PWD//\%/%25}"
+    printf '\e]133;A\e\\'
+  }
+  __inalterm_preexec() {
+    __inalterm_cmd=1
+    printf '\e]133;C\e\\'
+  }
+  precmd_functions+=(__inalterm_precmd)
+  preexec_functions+=(__inalterm_preexec)
 fi
 "#;
 

@@ -373,7 +373,7 @@ pub fn foreground_child_name(root_pid: u32) -> Option<String> {
             }
         }
         let Some((pid, name)) = next_pid else { break };
-        chosen = Some(pretty_process_name(&name));
+        chosen = Some(crate::proc_title::pretty_process_name(&name));
         let lower = name.to_ascii_lowercase();
         let is_wrapper = matches!(
             lower.as_str(),
@@ -387,30 +387,10 @@ pub fn foreground_child_name(root_pid: u32) -> Option<String> {
     chosen
 }
 
-fn pretty_process_name(exe: &str) -> String {
-    let stem = exe
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or(exe);
-    let stem = stem
-        .strip_suffix(".exe")
-        .or_else(|| stem.strip_suffix(".EXE"))
-        .unwrap_or(stem);
-    match stem.to_ascii_lowercase().as_str() {
-        "agy" | "antigravity" | "antigravity-cli" => "Antigravity".into(),
-        "claude" | "claude-code" => "Claude".into(),
-        "codex" => "Codex".into(),
-        "gemini" => "Gemini".into(),
-        "nvim" => "Neovim".into(),
-        "vim" => "Vim".into(),
-        "wsl" => "WSL".into(),
-        _ => stem.to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{command_line, pretty_process_name};
+    use super::command_line;
+    use crate::proc_title::pretty_process_name;
 
     #[test]
     fn command_lines_quote_as_the_c_runtime_reads_them() {

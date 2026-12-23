@@ -252,3 +252,20 @@ just now	الآن
 {n} h ago	منذ {n} س
 {n} days ago	منذ {n} أيام
 text	نص
+Font ligatures	روابط الخط
+Render coding arrows and operators like =>, !=, ->	عرض أسهم وعوامل البرمجة مثل =>, !=, ->
+Terminal padding	حاشية الطرفية
+Inner breathing room around the terminal grid	مساحة داخلية حول شبكة الطرفية
+Compact	مدمج
+Comfort	مريح
+Wide	واسع
+New tab folder	مجلد اللسان الجديد
+Active folder	المجلد النشط
+User home	مجلد المستخدم
+Splits always stay in the active folder	تبقى التقسيمات دائماً في المجلد النشط
+Move tab to new window	نقل اللسان لنافذة جديدة
+Move tab to other window	نقل اللسان لنافذة أخرى
+Drop-down window	نافذة منسدلة
+A shortcut shows and hides a terminal at the top of the screen, from any program, while inalterm runs	اختصار يُظهر ويُخفي طرفية أعلى الشاشة من أي برنامج أثناء تشغيل inalterm
+Drop-down shortcut	اختصار النافذة المنسدلة
+Another program already uses this shortcut	يستخدم برنامج آخر هذا الاختصار بالفعل

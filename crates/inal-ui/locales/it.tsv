@@ -252,3 +252,20 @@ just now	ora
 {n} h ago	{n} h fa
 {n} days ago	{n} giorni fa
 text	testo
+Font ligatures	Legature caratteri
+Render coding arrows and operators like =>, !=, ->	Mostra frecce e operatori di codice (=>, !=, ->)
+Terminal padding	Spaziatura terminale
+Inner breathing room around the terminal grid	Spazio interno attorno al terminale
+Compact	Compatto
+Comfort	Comodo
+Wide	Ampio
+New tab folder	Cartella nuove schede
+Active folder	Cartella attiva
+User home	Cartella utente
+Splits always stay in the active folder	I pannelli divisi restano sempre nella cartella attiva
+Move tab to new window	Sposta scheda in nuova finestra
+Move tab to other window	Sposta scheda in altra finestra
+Drop-down window	Finestra a discesa
+A shortcut shows and hides a terminal at the top of the screen, from any program, while inalterm runs	Una scorciatoia mostra e nasconde un terminale nella parte alta dello schermo, da qualsiasi programma, mentre inalterm è aperto
+Drop-down shortcut	Scorciatoia della finestra a discesa
+Another program already uses this shortcut	Un altro programma usa già questa scorciatoia
