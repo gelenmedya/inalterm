@@ -20,6 +20,7 @@ pub enum Cue {
 }
 
 /// inalterm's own sound: two soft rounded notes, a lower then a slightly higher one (mono 48 kHz 16-bit PCM).
+#[cfg(windows)]
 const INALTERM_WAV: &[u8] = include_bytes!("../assets/sounds/inalterm.wav");
 
 /// Plays a notification sound for `cue` using the chosen `preset` (`"off"`, `"inalterm"`, `"chime"`, `"ping"`, `"bell"`,
@@ -195,6 +196,7 @@ mod tests {
         assert!(wav.len() > 44);
     }
 
+    #[cfg(windows)]
     #[test]
     fn inalterms_own_sound_is_a_pcm_wav_playsound_reads() {
         let w = super::INALTERM_WAV;
