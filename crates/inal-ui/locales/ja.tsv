@@ -263,3 +263,9 @@ New tab folder	新規タブのフォルダ
 Active folder	現在のフォルダ
 User home	ユーザーホーム
 Splits always stay in the active folder	分割ペインは常に現在のフォルダーで開きます
+Move tab to new window	タブを新しいウィンドウへ移動
+Move tab to other window	タブを別のウィンドウへ移動
+Drop-down window	ドロップダウンウィンドウ
+A shortcut shows and hides a terminal at the top of the screen, from any program, while inalterm runs	inalterm の実行中、どのプログラムからでもショートカットで画面上部のターミナルを表示・非表示にします
+Drop-down shortcut	ドロップダウンのショートカット
+Another program already uses this shortcut	このショートカットは別のプログラムで使用されています

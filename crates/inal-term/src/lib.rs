@@ -26,6 +26,7 @@ mod layout;
 mod links;
 mod mouse;
 mod osc;
+mod proc_title;
 pub mod replay;
 mod shells;
 mod status;
@@ -74,9 +75,10 @@ pub mod actions {
 }
 
 /// Claude Code's working mark, one frame after another: it grows from a dot to a full star and back, as Claude Code
-/// draws it in a title. `frame` counts from any start.
+/// draws it in a title. `frame` counts from any start. Without U+2733, the one star of the set that is also an emoji:
+/// Windows draws it as a green square, whatever the text colour.
 pub fn sparkle(frame: u64) -> &'static str {
-    const FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+    const FRAMES: [&str; 8] = ["·", "✢", "✶", "✻", "✽", "✻", "✶", "✢"];
     FRAMES[(frame % FRAMES.len() as u64) as usize]
 }
 

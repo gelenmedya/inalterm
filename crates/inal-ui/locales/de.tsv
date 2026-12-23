@@ -263,3 +263,9 @@ New tab folder	Ordner für neue Tabs
 Active folder	Aktiver Ordner
 User home	Benutzerordner
 Splits always stay in the active folder	Geteilte Bereiche bleiben immer im aktiven Ordner
+Move tab to new window	Tab in neues Fenster verschieben
+Move tab to other window	Tab in anderes Fenster verschieben
+Drop-down window	Dropdown-Fenster
+A shortcut shows and hides a terminal at the top of the screen, from any program, while inalterm runs	Ein Tastenkürzel blendet aus jedem Programm ein Terminal am oberen Bildschirmrand ein und aus, solange inalterm läuft
+Drop-down shortcut	Tastenkürzel für das Dropdown-Fenster
+Another program already uses this shortcut	Ein anderes Programm verwendet dieses Tastenkürzel bereits

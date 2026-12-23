@@ -263,3 +263,9 @@ New tab folder	Папка нової вкладки
 Active folder	Поточна папка
 User home	Домашня папка
 Splits always stay in the active folder	Розділення завжди залишаються в активній теці
+Move tab to new window	Перемістити вкладку в нове вікно
+Move tab to other window	Перемістити вкладку в інше вікно
+Drop-down window	Випадне вікно
+A shortcut shows and hides a terminal at the top of the screen, from any program, while inalterm runs	Сполучення клавіш показує й ховає термінал у верхній частині екрана з будь-якої програми, поки inalterm запущено
+Drop-down shortcut	Сполучення клавіш випадного вікна
+Another program already uses this shortcut	Це сполучення клавіш уже використовує інша програма

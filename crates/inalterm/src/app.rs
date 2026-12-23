@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use inal_panes::{ItemId, PaneGroup, PaneGroupEvent, PaneId, PaneItem, SplitDirection};
+use inal_panes::{DropPlacement, ItemId, PaneGroup, PaneGroupEvent, PaneId, PaneItem, SplitDirection};
 use inal_term::{ShellProfile, SpawnOptions, TerminalEvent, TerminalView};
 use inal_tree::{FileTree, FileTreeEvent, IconProvider};
 use inal_ui::icons::{IconName, icon, names};
@@ -33,7 +33,101 @@ const SIDEBAR_MAX: f32 = 560.;
 const STATUS_HEIGHT: f32 = 24.;
 const MENU_W: f32 = 268.;
 const CTX_MENU_W: f32 = 236.;
+const GHOST_W: f32 = 340.;
+const GHOST_H: f32 = 210.;
 const MENU_OPEN: Spring = Spring::new(28.0, 0.78);
+
+/// Floating mini-terminal preview that follows the cursor while dragging a tab outside its window.
+struct DragGhostView {
+    title: SharedString,
+    icon: Option<SharedString>,
+    lines: Vec<String>,
+    over_window: bool,
+}
+
+impl Render for DragGhostView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::get(cx);
+        let p = *theme.palette();
+        let border = if self.over_window { p.accent } else { p.border };
+        let badge_color = if self.over_window { p.accent } else { p.text_tertiary };
+        let header_icon = match &self.icon {
+            Some(path) => svg().path(path.clone()).size(px(13.)).flex_none().text_color(p.text_secondary).into_any_element(),
+            None => icon(IconName::Terminal, px(13.), p.text_secondary).into_any_element(),
+        };
+        let body = if self.lines.is_empty() {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(p.text_tertiary)
+                .child(self.title.clone())
+                .into_any_element()
+        } else {
+            let mut col = div()
+                .flex_1()
+                .min_h_0()
+                .p(px(8.))
+                .bg(theme.terminal.background)
+                .font_family(theme.fonts.mono_family.clone())
+                .text_size(px(10.))
+                .line_height(px(14.))
+                .text_color(theme.terminal.foreground)
+                .flex()
+                .flex_col()
+                .overflow_hidden();
+            for line in &self.lines {
+                col = col.child(div().h(px(14.)).whitespace_nowrap().overflow_hidden().child(if line.is_empty() {
+                    SharedString::from(" ")
+                } else {
+                    SharedString::from(line.clone())
+                }));
+            }
+            col.into_any_element()
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .rounded(px(10.))
+            .bg(Hsla { a: 0.94, ..p.window_bg })
+            .border_1()
+            .border_color(border)
+            .overflow_hidden()
+            .child(
+                div()
+                    .h(px(28.))
+                    .px(px(10.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .border_b_1()
+                    .border_color(p.divider)
+                    .child(header_icon)
+                    .child(div().flex_1().min_w_0().truncate().text_xs().text_color(p.text).child(self.title.clone()))
+                    .child(icon(IconName::AppWindow, px(12.), badge_color)),
+            )
+            .child(body)
+    }
+}
+
+struct DragGhost {
+    handle: Option<AnyWindowHandle>,
+    view: Option<Entity<DragGhostView>>,
+    item: ItemId,
+}
+
+#[derive(Clone)]
+struct WindowSummary {
+    index: usize,
+    title: SharedString,
+    subtitle: SharedString,
+    tabs: usize,
+    color: Option<Hsla>,
+}
 
 /// Snapshot of a terminal tab saved when it closes so `ReopenTab` can bring it back.
 #[derive(Clone, Debug)]
@@ -63,6 +157,7 @@ struct ContextMenu {
     target: ContextTarget,
     appear: Motion,
     closing: bool,
+    submenu_open: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -97,6 +192,8 @@ struct Term {
     last_cue: Option<sound::Cue>,
     /// Live metadata snapshot kept up to date so closing the tab can push it to `closed_tabs`.
     snapshot: ClosedTab,
+    /// Subscription to the terminal's events, dropped when the tab leaves this window.
+    _sub: Subscription,
 }
 
 /// The new-tab menu (the shells), open below the title bar's "+" or where a tab bar's arrow was clicked.
@@ -131,6 +228,8 @@ pub struct Workspace {
     logo_turn: Motion,
     icon_theme: Option<Arc<IconTheme>>,
     state: State,
+    /// The drop-down window (quake.rs): only tabs and terminals, and nothing of it goes into state.toml.
+    quake: bool,
     clock: Clock,
     sidebar: Motion,
     resizing_sidebar: bool,
@@ -161,6 +260,7 @@ pub struct Workspace {
     /// "Connect to a computer…", while open.
     #[cfg(windows)]
     connect_dialog: Option<Entity<crate::remote::connect::ConnectDialog>>,
+    drag_ghost: Option<DragGhost>,
     focus_handle: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -182,27 +282,39 @@ impl IconProvider for ZedIcons {
 pub enum Start {
     /// A terminal in this folder (rustyfiles' "open in inalterm", a second window).
     Folder(Option<PathBuf>),
+    /// A tab detached from another inalterm window.
+    Item { item: Box<dyn PaneItem>, at: Option<Point<Pixels>> },
     /// The saved layout, else a terminal in the home folder.
     Restore,
     /// A window a restart handed over: its place and its layout (terminals take their sessions over).
     Layout { layout: inal_panes::SerializedLayout, window: Option<state::SavedWindow> },
+    /// The drop-down window: a terminal in the home folder, or what a restart handed over.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Quake(Option<inal_panes::SerializedLayout>),
 }
 
 impl Workspace {
     pub fn new(start: Start, state: State, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let home = home();
-        let (cwd, layout) = match start {
-            Start::Folder(cwd) => (cwd.filter(|p| p.is_dir()), None),
-            Start::Restore => (None, state.layout.clone()),
-            Start::Layout { layout, .. } => (None, Some(layout)),
+        let quake = matches!(start, Start::Quake(_));
+        let (cwd, layout, detached_item) = match start {
+            Start::Folder(cwd) => (cwd.filter(|p| p.is_dir()), None, None),
+            Start::Item { item, .. } => (None, None, Some(item)),
+            Start::Restore => (None, state.layout.clone(), None),
+            Start::Layout { layout, .. } => (None, Some(layout), None),
+            Start::Quake(layout) => (None, layout, None),
         };
+        let detached_view = detached_item.as_ref().map(|i| i.view());
 
-        // the panes: the saved layout when there is one, else one terminal
+        // the panes: a detached tab, else the saved layout when there is one, else one terminal
         let made: Rc<std::cell::RefCell<Vec<Made>>> = Rc::default();
         let panes = {
             let made = made.clone();
             let first_cwd = cwd.clone().unwrap_or_else(|| home.clone());
             cx.new(|cx| {
+                if let Some(item) = detached_item {
+                    return PaneGroup::new(item, window, cx);
+                }
                 let restored = layout.as_ref().and_then(|l| {
                     PaneGroup::from_layout(l, |key, window, cx| make_saved(key, &made, window, cx), window, cx)
                 });
@@ -215,6 +327,12 @@ impl Workspace {
         };
         let root = cwd.unwrap_or_else(|| {
             // the tree starts where the active terminal is
+            if let Some(v) = detached_view.clone()
+                && let Ok(host) = v.downcast::<TermHost>()
+                && let Some(dir) = host.read(cx).term.read(cx).cwd()
+            {
+                return dir;
+            }
             panes.read(cx).active_item().and_then(|i| {
                 made.borrow().iter().find_map(|m| match m {
                     Made::Term(h, t) if h.entity_id() == i.view().entity_id() => t.read(cx).cwd(),
@@ -268,6 +386,7 @@ impl Workspace {
         window.on_window_should_close(cx, move |window, cx| {
             if let Some(ws) = weak.upgrade() {
                 ws.update(cx, |ws, cx| {
+                    ws.close_drag_ghost(cx);
                     ws.save_state(window, cx);
                     // while the window still has its handle (detaching later works on a destroyed window)
                     ws.glass.stop();
@@ -278,7 +397,7 @@ impl Workspace {
 
         // the tree starts closed unless Settings says otherwise; its width is remembered
         let mut state = state;
-        state.sidebar_open = Settings::get(cx).show_file_tree;
+        state.sidebar_open = Settings::get(cx).show_file_tree && !quake;
         let open = if state.sidebar_open { state.sidebar_width } else { 0. };
         let mut this = Self {
             panes,
@@ -300,6 +419,7 @@ impl Workspace {
             logo_turn: Motion::at(springs::BOUNCY, if state.sidebar_open { 1. } else { 0. }),
             icon_theme: None,
             state,
+            quake,
             clock: Clock::new(),
             sidebar: Motion::at(springs::LIVELY, open),
             resizing_sidebar: false,
@@ -321,11 +441,16 @@ impl Workspace {
             remote_badge: Motion::at(springs::BOUNCY, 0.),
             #[cfg(windows)]
             connect_dialog: None,
+            drag_ghost: None,
             focus_handle: cx.focus_handle(),
             _subs: subs,
         };
         for m in made.borrow_mut().drain(..) {
             this.adopt(m, window, cx);
+        }
+        if let Some(view) = detached_view {
+            this.adopt_view(view, window, cx);
+            this.focus_terminal(window, cx);
         }
         crate::handoff::register(window.window_handle(), cx.weak_entity(), cx);
         this.sync_active(window, cx);
@@ -335,6 +460,192 @@ impl Workspace {
         #[cfg(windows)]
         this.sync_meta(cx);
         this
+    }
+
+    /// Adopts an existing view transferred from another inalterm window.
+    fn adopt_view(&mut self, view: AnyView, window: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(host) = view.clone().downcast::<TermHost>() {
+            let id = host.entity_id();
+            let term = host.read(cx).term.clone();
+            term.update(cx, |t, cx| t.rebind_window(window, cx));
+            host.update(cx, |_, cx| cx.notify());
+            if !self.terms.iter().any(|t| t.host.entity_id() == id) {
+                self.adopt(Made::Term(host, term), window, cx);
+            }
+        } else if let Ok(page) = view.clone().downcast::<SettingsPage>() {
+            self.adopt(Made::Settings(page), window, cx);
+        } else if let Ok(page) = view.downcast::<ExtensionsPage>() {
+            self.adopt(Made::Extensions(page), window, cx);
+        }
+    }
+
+    /// Releases a view that is moving to another window so this window stops tracking or observing it.
+    fn release_view(&mut self, view: &AnyView, cx: &mut Context<Self>) {
+        let id = view.entity_id();
+        if let Some(pos) = self.terms.iter().position(|t| t.host.entity_id() == id) {
+            let removed = self.terms.remove(pos);
+            if let Some(term) = removed.term.upgrade()
+                && self.current.as_ref().and_then(|w| w.upgrade()).is_some_and(|c| c == term)
+            {
+                self.current = None;
+            }
+        } else if self.settings_page.upgrade().is_some_and(|p| p.entity_id() == id) {
+            self.settings_page = WeakEntity::new_invalid();
+        } else if self.extensions_page.upgrade().is_some_and(|p| p.entity_id() == id) {
+            self.extensions_page = WeakEntity::new_invalid();
+        }
+        cx.notify();
+    }
+
+    pub fn panes_entity_id(&self) -> EntityId {
+        self.panes.entity_id()
+    }
+
+    fn window_summary(&self, index: usize, cx: &App) -> WindowSummary {
+        let panes = self.panes.read(cx);
+        let active = panes.active_item();
+        let title = active
+            .map(|i| i.title(cx))
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| "inalterm".into());
+        let color = active.and_then(|i| i.color(cx));
+        let tabs = panes.total_tabs();
+        let home_dir = home();
+        let cwd = self.active_terminal(cx).and_then(|t| t.read(cx).cwd()).map(|p| {
+            if let Ok(rel) = p.strip_prefix(&home_dir) {
+                if rel.as_os_str().is_empty() {
+                    "~".to_string()
+                } else {
+                    format!("~/{}", rel.to_string_lossy())
+                }
+            } else {
+                p.to_string_lossy().into_owned()
+            }
+        });
+        let mut details: Vec<String> = Vec::new();
+        if let Some(dir) = cwd {
+            details.push(dir);
+        }
+        if tabs > 1 {
+            let mut skipped_active = false;
+            let mut others: Vec<String> = Vec::new();
+            for it in panes.items() {
+                let t = it.title(cx).to_string();
+                if !skipped_active && t == title.as_ref() {
+                    skipped_active = true;
+                    continue;
+                }
+                if !t.is_empty() && others.len() < 2 {
+                    others.push(t);
+                }
+            }
+            if others.is_empty() {
+                details.push(format!("{tabs} tabs"));
+            } else {
+                details.push(others.join(", "));
+            }
+        } else if let Some(last_line) = self
+            .active_terminal(cx)
+            .and_then(|t| t.read(cx).preview_lines(1).into_iter().next())
+            .filter(|l| !l.trim().is_empty())
+        {
+            details.push(last_line);
+        }
+        WindowSummary { index, title, subtitle: details.join(" · ").into(), tabs, color }
+    }
+
+    fn other_windows(&self, window: &Window, cx: &App) -> Vec<(AnyWindowHandle, WeakEntity<Workspace>, WindowSummary)> {
+        let my_handle = window.window_handle();
+        let entries: Vec<(AnyWindowHandle, WeakEntity<Workspace>)> = cx
+            .try_global::<crate::handoff::Workspaces>()
+            .map(|reg| reg.0.clone())
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        let mut win_idx = 0usize;
+        for (h, ws) in entries {
+            let Some(entity) = ws.upgrade() else { continue };
+            win_idx += 1;
+            if h == my_handle {
+                continue;
+            }
+            let summary = entity.read(cx).window_summary(win_idx, cx);
+            out.push((h, ws, summary));
+        }
+        out
+    }
+
+    /// Detaches a tab and removes its tracking/subscription from this window for transfer to another window.
+    pub fn detach_for_transfer(&mut self, pane: PaneId, item: ItemId, window: &mut Window, cx: &mut Context<Self>) -> Option<Box<dyn PaneItem>> {
+        let boxed = self.panes.update(cx, |p, cx| p.detach_tab(pane, item, window, cx))?;
+        let view = boxed.view();
+        self.release_view(&view, cx);
+        self.sync_active(window, cx);
+        Some(boxed)
+    }
+
+    /// Receives a tab transferred from another window and activates it at `placement`.
+    pub fn receive_tab_at(
+        &mut self,
+        item: Box<dyn PaneItem>,
+        target_pane: PaneId,
+        placement: DropPlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = item.view();
+        self.panes.update(cx, |p, cx| p.insert_item(target_pane, item, placement, window, cx));
+        self.adopt_view(view, window, cx);
+        self.sync_active(window, cx);
+        self.focus_terminal(window, cx);
+        cx.notify();
+    }
+
+    /// Receives a tab transferred from another window and activates it here.
+    pub fn receive_tab(&mut self, item: Box<dyn PaneItem>, window: &mut Window, cx: &mut Context<Self>) {
+        let target_pane = self.panes.read(cx).active_pane();
+        self.receive_tab_at(item, target_pane, DropPlacement::Center, window, cx);
+    }
+
+    /// Detaches a tab into a brand-new window (no-op when it is the only tab in this window).
+    fn move_tab_to_new_window(&mut self, pane: PaneId, item: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panes.read(cx).total_tabs() <= 1 {
+            return;
+        }
+        if let Some(boxed) = self.detach_for_transfer(pane, item, window, cx) {
+            crate::open_main_window(Start::Item { item: boxed, at: None }, cx);
+        }
+    }
+
+    /// Moves a tab to a specific target window.
+    fn move_tab_to_window(
+        &mut self,
+        pane: PaneId,
+        item: ItemId,
+        target_handle: AnyWindowHandle,
+        target_ws: WeakEntity<Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(boxed) = self.detach_for_transfer(pane, item, window, cx) {
+            // Defer on App so the transfer completes even if this window closes when its last tab leaves.
+            App::defer(cx, move |cx| {
+                let _ = target_handle.update(cx, |_, win, cx| {
+                    if let Some(ws) = target_ws.upgrade() {
+                        ws.update(cx, |ws, cx| ws.receive_tab(boxed, win, cx));
+                    }
+                    win.activate_window();
+                });
+            });
+        }
+    }
+
+    /// Moves a tab to another open inalterm window (falls back to a new window if none is open).
+    fn move_tab_to_other_window(&mut self, pane: PaneId, item: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((target_handle, target_ws, _)) = self.other_windows(window, cx).into_iter().next() {
+            self.move_tab_to_window(pane, item, target_handle, target_ws, window, cx);
+        } else {
+            self.move_tab_to_new_window(pane, item, window, cx);
+        }
     }
 
     /// `INALTERM_OPEN=palette|themes|shells|menu|settings|extensions` opens that at start: a development aid for
@@ -375,7 +686,7 @@ impl Workspace {
     fn adopt(&mut self, made: Made, window: &mut Window, cx: &mut Context<Self>) {
         match made {
             Made::Term(host, term) => {
-                cx.subscribe_in(&term, window, Self::on_terminal).detach();
+                let sub = cx.subscribe_in(&term, window, Self::on_terminal);
                 let snapshot = {
                     let t = term.read(cx);
                     ClosedTab {
@@ -390,6 +701,7 @@ impl Workspace {
                     term: term.downgrade(),
                     last_cue: None,
                     snapshot,
+                    _sub: sub,
                 });
             }
             Made::Settings(page) => {
@@ -762,9 +1074,20 @@ impl Workspace {
         }
     }
 
+    fn close_drag_ghost(&mut self, cx: &mut App) {
+        if let Some(ghost) = self.drag_ghost.take()
+            && let Some(handle) = ghost.handle
+        {
+            App::defer(cx, move |cx| {
+                let _ = handle.update(cx, |_, win, _| win.remove_window());
+            });
+        }
+    }
+
     fn on_panes(&mut self, _: &Entity<PaneGroup>, e: &PaneGroupEvent, window: &mut Window, cx: &mut Context<Self>) {
         match e {
             PaneGroupEvent::Empty => {
+                self.close_drag_ghost(cx);
                 self.save_state(window, cx);
                 self.glass.stop();
                 window.remove_window();
@@ -797,6 +1120,187 @@ impl Workspace {
                 self.save_soon(cx);
             }
             PaneGroupEvent::RenameRequested => self.rename_tab(window, cx),
+            PaneGroupEvent::ExternalTabDropped { source_group, source_pane, item, target_pane, placement } => {
+                let (source_group, source_pane, item, target_pane, placement) =
+                    (*source_group, *source_pane, *item, *target_pane, *placement);
+                let my_handle = window.window_handle();
+                let dst_ws = cx.entity();
+                let candidates: Vec<(AnyWindowHandle, WeakEntity<Workspace>)> = cx
+                    .try_global::<crate::handoff::Workspaces>()
+                    .map(|reg| reg.0.iter().filter(|(h, _)| *h != my_handle).cloned().collect())
+                    .unwrap_or_default();
+                let source = candidates.into_iter().find_map(|(h, ws)| {
+                    let entity = ws.upgrade()?;
+                    (entity.read(cx).panes_entity_id() == source_group).then_some((h, entity))
+                });
+                if let Some((src_handle, src_ws)) = source {
+                    App::defer(cx, move |cx| {
+                        let detached = src_handle
+                            .update(cx, |_, src_win, cx| {
+                                src_ws.update(cx, |ws, cx| ws.detach_for_transfer(source_pane, item, src_win, cx))
+                            })
+                            .ok()
+                            .flatten();
+                        if let Some(boxed) = detached {
+                            let _ = my_handle.update(cx, |_, dst_win, cx| {
+                                dst_ws.update(cx, |ws, cx| ws.receive_tab_at(boxed, target_pane, placement, dst_win, cx));
+                                dst_win.activate_window();
+                            });
+                        }
+                    });
+                }
+            }
+            PaneGroupEvent::TabDragEnded => {
+                self.close_drag_ghost(cx);
+            }
+            PaneGroupEvent::TabDragMoved { pane, item, window_position, outside } => {
+                if !*outside {
+                    self.close_drag_ghost(cx);
+                    return;
+                }
+                let (pane, item) = (*pane, *item);
+                let screen_pos = global_window_bounds(window, cx).origin + *window_position;
+                let ghost_origin = point(screen_pos.x - px(GHOST_W * 0.5), screen_pos.y - px(14.));
+                let (bounds, display_id) = local_bounds_for_global(ghost_origin, size(px(GHOST_W), px(GHOST_H)), cx);
+                let others = self.other_windows(window, cx);
+                if let Some(ghost) = &self.drag_ghost {
+                    if let (Some(popup_handle), Some(popup_view)) = (ghost.handle, ghost.view.clone()) {
+                        App::defer(cx, move |cx| {
+                            let over_window = others.iter().any(|(h, _, _)| {
+                                h.update(cx, |_, win, cx| global_window_bounds(win, cx).contains(&screen_pos))
+                                    .unwrap_or(false)
+                            });
+                            let _ = popup_handle.update(cx, |_, win, cx| {
+                                popup_view.update(cx, |v, cx| {
+                                    if v.over_window != over_window {
+                                        v.over_window = over_window;
+                                        cx.notify();
+                                    }
+                                });
+                                win.set_bounds(bounds, display_id);
+                            });
+                        });
+                    }
+                    return;
+                }
+                let (title, icon) = self
+                    .panes
+                    .read(cx)
+                    .pane_items(pane)
+                    .into_iter()
+                    .find(|(id, _)| *id == item)
+                    .map(|(_, it)| (it.title(cx), it.icon(cx)))
+                    .unwrap_or_else(|| (t!("Terminal").into(), None));
+                let lines = self
+                    .terminal_for_item(pane, item, cx)
+                    .map(|t| t.read(cx).preview_lines(11))
+                    .unwrap_or_default();
+                self.drag_ghost = Some(DragGhost { handle: None, view: None, item });
+                let ws_weak = cx.entity().downgrade();
+                let root_slot: Rc<std::cell::RefCell<Option<Entity<DragGhostView>>>> = Rc::default();
+                let root_slot_build = root_slot.clone();
+                let opening = cx.open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        titlebar: None,
+                        focus: false,
+                        show: true,
+                        kind: WindowKind::PopUp,
+                        is_movable: false,
+                        is_resizable: false,
+                        display_id,
+                        window_background: WindowBackgroundAppearance::Transparent,
+                        window_decorations: Some(WindowDecorations::Client),
+                        ..Default::default()
+                    },
+                    move |_, cx| {
+                        let view = cx.new(|_| DragGhostView { title, icon, lines, over_window: false });
+                        *root_slot_build.borrow_mut() = Some(view.clone());
+                        view
+                    },
+                );
+                cx.spawn(async move |_, cx| {
+                    let Ok(popup_handle) = opening.await else {
+                        cx.update(|cx| {
+                            if let Some(ws) = ws_weak.upgrade() {
+                                ws.update(cx, |ws, _| {
+                                    if ws.drag_ghost.as_ref().is_some_and(|g| g.item == item && g.handle.is_none()) {
+                                        ws.drag_ghost = None;
+                                    }
+                                });
+                            }
+                        });
+                        return;
+                    };
+                    let any_handle: AnyWindowHandle = popup_handle.into();
+                    let popup_view = root_slot.borrow_mut().take();
+                    cx.update(|cx| {
+                        let keep = ws_weak.upgrade().is_some_and(|ws| {
+                            ws.update(cx, |ws, _| {
+                                if let Some(g) = &mut ws.drag_ghost
+                                    && g.item == item
+                                {
+                                    g.handle = Some(any_handle);
+                                    g.view = popup_view;
+                                    true
+                                } else {
+                                    false
+                                }
+                            })
+                        });
+                        if !keep {
+                            let _ = any_handle.update(cx, |_, win, _| win.remove_window());
+                        }
+                    });
+                })
+                .detach();
+            }
+            PaneGroupEvent::TabDroppedOutside { pane, item, window_position } => {
+                self.close_drag_ghost(cx);
+                let (pane, item) = (*pane, *item);
+                let screen_pos = global_window_bounds(window, cx).origin + *window_position;
+                let tear_at = point(screen_pos.x - px(180.), screen_pos.y - px(16.));
+                let src_handle = window.window_handle();
+                let src_ws = cx.entity();
+                let others = self.other_windows(window, cx);
+                App::defer(cx, move |cx| {
+                    let target = others.into_iter().find(|(target_handle, _, _)| {
+                        target_handle
+                            .update(cx, |_, win, cx| global_window_bounds(win, cx).contains(&screen_pos))
+                            .unwrap_or(false)
+                    });
+                    if let Some((target_handle, target_ws, _)) = target {
+                        let detached = src_handle
+                            .update(cx, |_, src_win, cx| {
+                                src_ws.update(cx, |ws, cx| ws.detach_for_transfer(pane, item, src_win, cx))
+                            })
+                            .ok()
+                            .flatten();
+                        if let Some(boxed) = detached {
+                            let _ = target_handle.update(cx, |_, target_win, cx| {
+                                if let Some(ws) = target_ws.upgrade() {
+                                    ws.update(cx, |ws, cx| ws.receive_tab(boxed, target_win, cx));
+                                }
+                                target_win.activate_window();
+                            });
+                        }
+                    } else {
+                        let detached = src_handle
+                            .update(cx, |_, src_win, cx| {
+                                if src_ws.read(cx).panes.read(cx).total_tabs() > 1 {
+                                    src_ws.update(cx, |ws, cx| ws.detach_for_transfer(pane, item, src_win, cx))
+                                } else {
+                                    None
+                                }
+                            })
+                            .ok()
+                            .flatten();
+                        if let Some(boxed) = detached {
+                            crate::open_main_window(Start::Item { item: boxed, at: Some(tear_at) }, cx);
+                        }
+                    }
+                });
+            }
         }
     }
 
@@ -829,6 +1333,7 @@ impl Workspace {
                 if is_active {
                     self.refresh_title(window, cx);
                 }
+                self.panes.update(cx, |_, cx| cx.notify());
                 cx.notify();
             }
             TerminalEvent::CwdChanged(cwd) => {
@@ -1002,14 +1507,14 @@ impl Workspace {
         if !self.state.sidebar_open && self.tree.read(cx).focus_handle(cx).contains_focused(window, cx) {
             self.focus_terminal(window, cx);
         }
-        self.state.save();
+        self.store();
         cx.notify();
     }
 
     fn focus_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.state.sidebar_open {
             self.state.sidebar_open = true;
-            self.state.save();
+            self.store();
         }
         let handle = self.tree.read(cx).focus_handle(cx);
         handle.focus(window, cx);
@@ -1037,7 +1542,7 @@ impl Workspace {
             cx.background_executor().timer(Duration::from_millis(900)).await;
             let _ = this.update(cx, |this, cx| {
                 this.state.layout = Some(this.panes.read(cx).serialize(cx));
-                this.state.save();
+                this.store();
             });
         }));
     }
@@ -1049,7 +1554,18 @@ impl Workspace {
             t.read(cx).detach(crate::handoff::KEEP_SECS);
         }
         self.save_state(window, cx);
-        crate::handoff::HandoffWindow { window: self.state.window, layout: self.panes.read(cx).serialize(cx) }
+        crate::handoff::HandoffWindow {
+            window: self.state.window,
+            layout: self.panes.read(cx).serialize(cx),
+            quake: self.quake,
+        }
+    }
+
+    /// Writes state.toml. The drop-down window has nothing in it: the next start brings back the last ordinary window.
+    fn store(&self) {
+        if !self.quake {
+            self.state.save();
+        }
     }
 
     fn save_state(&mut self, window: &Window, cx: &App) {
@@ -1069,7 +1585,7 @@ impl Workspace {
         let layout = self.panes.read(cx).serialize(cx);
         self.state.layout = Some(layout);
         self.save_task = None;
-        self.state.save();
+        self.store();
     }
 
     // ---- palette and menu ------------------------------------------------------------------------------------------
@@ -1229,7 +1745,7 @@ impl Workspace {
         let now = self.clock.now();
         let mut appear = Motion::at(MENU_OPEN, 0.);
         appear.set_target(1., now, Theme::get(cx).animate());
-        self.ctx_menu = Some(ContextMenu { at, target, appear, closing: false });
+        self.ctx_menu = Some(ContextMenu { at, target, appear, closing: false, submenu_open: false });
         cx.notify();
     }
 
@@ -1316,33 +1832,42 @@ impl Workspace {
             window.request_animation_frame();
         }
         let at = menu.at;
+        let submenu_open = menu.submenu_open;
         let p = *Theme::get(cx).palette();
         let fade = v.clamp(0., 1.);
+
+        type SubmenuItem = (WindowSummary, Rc<MenuAction>);
 
         enum Entry {
             Sep,
             ColorRow(WeakEntity<TerminalView>),
             Item {
-                id: &'static str,
-                label: &'static str,
+                id: ElementId,
+                label: SharedString,
                 icon: IconName,
                 keys: Option<String>,
                 enabled: bool,
                 danger: bool,
                 run: Rc<MenuAction>,
             },
+            Submenu {
+                id: ElementId,
+                label: SharedString,
+                icon: IconName,
+                items: Vec<SubmenuItem>,
+            },
         }
 
         fn item(
-            id: &'static str,
-            label: &'static str,
+            id: impl Into<ElementId>,
+            label: impl Into<SharedString>,
             ic: IconName,
             keys: Option<String>,
             enabled: bool,
             danger: bool,
             f: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
         ) -> Entry {
-            Entry::Item { id, label, icon: ic, keys, enabled, danger, run: Rc::new(f) }
+            Entry::Item { id: id.into(), label: label.into(), icon: ic, keys, enabled, danger, run: Rc::new(f) }
         }
 
         let entries: Vec<Entry> = match &menu.target {
@@ -1445,6 +1970,34 @@ impl Workspace {
                         }
                     }));
                 }
+                let total_tabs = self.panes.read(cx).total_tabs();
+                let others = self.other_windows(window, cx);
+                list.push(Entry::Sep);
+                list.push(item("ctx-tab-move-new", t!("Move tab to new window"), IconName::AppWindow, keys::hint_for("move_tab_new_window", cx), total_tabs > 1, false, move |ws, window, cx| {
+                    ws.move_tab_to_new_window(pane, tab_item, window, cx);
+                }));
+                if others.len() == 1 {
+                    let (target_handle, target_ws, _) = others.into_iter().next().unwrap();
+                    list.push(item("ctx-tab-move-other", t!("Move tab to other window"), IconName::AppWindow, keys::hint_for("move_tab_other_window", cx), true, false, move |ws, window, cx| {
+                        ws.move_tab_to_window(pane, tab_item, target_handle, target_ws.clone(), window, cx);
+                    }));
+                } else if others.len() > 1 {
+                    let sub_items = others
+                        .into_iter()
+                        .map(|(target_handle, target_ws, summary)| {
+                            let run: Rc<MenuAction> = Rc::new(move |ws, window, cx| {
+                                ws.move_tab_to_window(pane, tab_item, target_handle, target_ws.clone(), window, cx);
+                            });
+                            (summary, run)
+                        })
+                        .collect();
+                    list.push(Entry::Submenu {
+                        id: "ctx-tab-move-sub".into(),
+                        label: t!("Move tab to other window").into(),
+                        icon: IconName::AppWindow,
+                        items: sub_items,
+                    });
+                }
                 list.push(Entry::Sep);
                 list.push(item("ctx-tab-close", t!("Close tab"), names::CLOSE, keys::hint_for("close_tab", cx), true, true, move |ws, window, cx| {
                     ws.panes.update(cx, |p, cx| p.close_item(pane, tab_item, false, window, cx));
@@ -1465,15 +2018,18 @@ impl Workspace {
                 .map(|e| match e {
                     Entry::Sep => 9.,
                     Entry::ColorRow(_) => 32.,
-                    Entry::Item { .. } => 30.,
+                    Entry::Item { .. } | Entry::Submenu { .. } => 30.,
                 })
                 .sum::<f32>();
 
         let mut rows = div().flex().flex_col().p(px(5.));
+        let mut cur_y: f32 = 5.;
+        let mut submenu_state: Option<(f32, Vec<SubmenuItem>)> = None;
         for entry in entries {
             match entry {
                 Entry::Sep => {
                     rows = rows.child(div().h(px(1.)).my(px(4.)).mx(px(6.)).bg(p.divider));
+                    cur_y += 9.;
                 }
                 Entry::ColorRow(wt) => {
                     let cur = wt.upgrade().and_then(|t| t.read(cx).tab_color());
@@ -1522,6 +2078,7 @@ impl Workspace {
                             })),
                     );
                     rows = rows.child(swatches);
+                    cur_y += 32.;
                 }
                 Entry::Item { id, label, icon: ic, keys: k, enabled, danger, run } => {
                     let fg = if !enabled {
@@ -1549,6 +2106,15 @@ impl Workspace {
                             .rounded(px(7.))
                             .text_xs()
                             .text_color(fg)
+                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                if *hovered
+                                    && let Some(m) = &mut this.ctx_menu
+                                    && m.submenu_open
+                                {
+                                    m.submenu_open = false;
+                                    cx.notify();
+                                }
+                            }))
                             .when(!enabled, |d| d.opacity(0.5))
                             .when(enabled, |d| {
                                 d.cursor_pointer()
@@ -1565,6 +2131,47 @@ impl Workspace {
                                 d.child(div().flex_none().text_color(p.text_tertiary).child(inal_ui::widgets::kbd_hint(&k)))
                             }),
                     );
+                    cur_y += 30.;
+                }
+                Entry::Submenu { id, label, icon: ic, items } => {
+                    if submenu_open {
+                        submenu_state = Some((cur_y, items));
+                    }
+                    rows = rows.child(
+                        div()
+                            .id(id)
+                            .h(px(30.))
+                            .px(px(9.))
+                            .flex()
+                            .items_center()
+                            .gap(px(9.))
+                            .rounded(px(7.))
+                            .text_xs()
+                            .text_color(p.text)
+                            .cursor_pointer()
+                            .when(submenu_open, |d| d.bg(p.hover))
+                            .hover(move |s| s.bg(p.hover))
+                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                if *hovered
+                                    && let Some(m) = &mut this.ctx_menu
+                                    && !m.submenu_open
+                                {
+                                    m.submenu_open = true;
+                                    cx.notify();
+                                }
+                            }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(m) = &mut this.ctx_menu {
+                                    // hovering the row has opened it already: a click must not close it again
+                                    m.submenu_open = true;
+                                    cx.notify();
+                                }
+                            }))
+                            .child(icon(ic, px(13.), p.text_secondary))
+                            .child(div().flex_1().min_w_0().truncate().child(label))
+                            .child(icon(IconName::ChevronRight, px(12.), p.text_tertiary)),
+                    );
+                    cur_y += 30.;
                 }
             }
         }
@@ -1575,6 +2182,13 @@ impl Workspace {
         let x = f32::from(at.x).min((vw - CTX_MENU_W - 8.).max(8.)).max(8.);
         let y = f32::from(at.y).min((vh - est_h - 8.).max(8.)).max(8.) - (1. - v) * 6.;
         let shadow = BoxShadow {
+            color: Hsla { a: 0.3 * fade, ..gpui_kit::black() },
+            offset: point(px(0.), px(12.)),
+            blur_radius: px(32.),
+            spread_radius: px(-6.),
+            inset: false,
+        };
+        let sub_shadow = BoxShadow {
             color: Hsla { a: 0.3 * fade, ..gpui_kit::black() },
             offset: point(px(0.), px(12.)),
             blur_radius: px(32.),
@@ -1598,6 +2212,103 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .child(rows);
+        let sub_panel = submenu_state.map(|(sub_y, items)| {
+            const SUB_W: f32 = 264.;
+            const SUB_ROW_H: f32 = 42.;
+            let sub_h = 10. + items.len() as f32 * SUB_ROW_H;
+            let sub_x = if x + CTX_MENU_W + 4. + SUB_W <= vw - 8. {
+                x + CTX_MENU_W + 4.
+            } else {
+                (x - SUB_W - 4.).max(8.)
+            };
+            let sub_y_abs = (y + sub_y - 5.).min((vh - sub_h - 8.).max(8.)).max(8.);
+            let mut sub_rows = div().flex().flex_col().p(px(5.));
+            for (idx, (summary, run)) in items.into_iter().enumerate() {
+                sub_rows = sub_rows.child(
+                    div()
+                        .id(("ctx-tab-move-win", idx))
+                        .h(px(SUB_ROW_H))
+                        .px(px(9.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .rounded(px(7.))
+                        .text_color(p.text)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(p.hover))
+                        .active(move |s| s.bg(p.pressed))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.close_ctx_menu(cx);
+                            run(this, window, cx);
+                        }))
+                        .child(
+                            div()
+                                .flex_none()
+                                .px(px(5.))
+                                .py(px(2.))
+                                .rounded(px(4.))
+                                .bg(p.hover)
+                                .text_size(px(10.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text_secondary)
+                                .child(format!("#{}", summary.index)),
+                        )
+                        .when_some(summary.color, |d, c| {
+                            d.child(div().flex_none().size(px(7.)).rounded_full().bg(c))
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .child(div().flex_1().min_w_0().truncate().text_xs().text_color(p.text).child(summary.title))
+                                        .when(summary.tabs > 1, |d| {
+                                            d.child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_size(px(10.))
+                                                    .text_color(p.text_tertiary)
+                                                    .child(format!("{}", summary.tabs)),
+                                            )
+                                        }),
+                                )
+                                .when(!summary.subtitle.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(10.5))
+                                            .text_color(p.text_tertiary)
+                                            .child(summary.subtitle),
+                                    )
+                                }),
+                        ),
+                );
+            }
+            div()
+                .absolute()
+                .left(px(sub_x))
+                .top(px(sub_y_abs))
+                .w(px(SUB_W))
+                .opacity(fade)
+                .flex()
+                .flex_col()
+                .rounded(px(11.))
+                .bg(p.card_bg)
+                .border_1()
+                .border_color(p.border)
+                .shadow(vec![sub_shadow])
+                .text_color(p.text)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .child(sub_rows)
+        });
         Some(
             div()
                 .id("ctx-menu-scrim")
@@ -1607,6 +2318,7 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_ctx_menu(cx)))
                 .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.close_ctx_menu(cx)))
                 .child(panel)
+                .when_some(sub_panel, |d, sp| d.child(sp))
                 .into_any_element(),
         )
     }
@@ -2100,7 +2812,7 @@ impl Workspace {
                         let t = target.clone();
                         if !this.state.sidebar_open {
                             this.state.sidebar_open = true;
-                            this.state.save();
+                            this.store();
                         }
                         this.tree.update(cx, |tree, cx| tree.set_root(t, cx));
                         cx.notify();
@@ -2437,6 +3149,8 @@ fn command_rows(cx: &App) -> Vec<Row> {
         Row::new(t!("Previous tab"), IconName::ChevronLeft, a(Box::new(keys::PrevTab))).maybe_keys(hk("prev_tab")),
         Row::new(t!("Move tab left"), IconName::ChevronsLeft, a(Box::new(keys::MoveTabLeft))).maybe_keys(hk("move_tab_left")),
         Row::new(t!("Move tab right"), IconName::ChevronsRight, a(Box::new(keys::MoveTabRight))).maybe_keys(hk("move_tab_right")),
+        Row::new(t!("Move tab to new window"), IconName::AppWindow, a(Box::new(keys::MoveTabToNewWindow))).maybe_keys(hk("move_tab_new_window")).keywords("move tab detach pop out window"),
+        Row::new(t!("Move tab to other window"), IconName::AppWindow, a(Box::new(keys::MoveTabToOtherWindow))).maybe_keys(hk("move_tab_other_window")).keywords("move tab transfer send other window"),
         Row::new(t!("Maximize pane"), IconName::Maximize2, a(Box::new(keys::ToggleZoom))).maybe_keys(hk("toggle_zoom")).keywords("zoom maximize restore"),
         Row::new(t!("Even out panes"), IconName::Columns2, a(Box::new(keys::Equalize))).maybe_keys(hk("equalize")).keywords("equalize balance sizes"),
         Row::new(t!("Toggle file tree"), names::SIDEBAR, a(Box::new(keys::ToggleSidebar))).maybe_keys(hk("toggle_sidebar")).keywords("sidebar explorer"),
@@ -2516,8 +3230,8 @@ impl Render for Workspace {
         }
         let sidebar_fade = (sidebar_w / self.state.sidebar_width.max(1.)).clamp(0., 1.);
 
-        let title_bar = self.render_title_bar(now, window, cx);
-        let status_bar = self.render_status_bar(cx);
+        let title_bar = (!self.quake).then(|| self.render_title_bar(now, window, cx));
+        let status_bar = (!self.quake).then(|| self.render_status_bar(cx));
         let menu = self.render_menu(now, window, cx);
         let ctx_menu = self.render_ctx_menu(now, window, cx);
         let toasts = self.render_toasts(cx);
@@ -2583,6 +3297,18 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &keys::Tab9, window, cx| this.panes.update(cx, |p, cx| p.activate_tab(8, window, cx))))
             .on_action(cx.listener(|this, _: &keys::MoveTabLeft, _, cx| this.panes.update(cx, |p, cx| p.move_active_tab(-1, cx))))
             .on_action(cx.listener(|this, _: &keys::MoveTabRight, _, cx| this.panes.update(cx, |p, cx| p.move_active_tab(1, cx))))
+            .on_action(cx.listener(|this, _: &keys::MoveTabToNewWindow, window, cx| {
+                let pane = this.panes.read(cx).active_pane();
+                if let Some(item) = this.panes.read(cx).active_item_id() {
+                    this.move_tab_to_new_window(pane, item, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &keys::MoveTabToOtherWindow, window, cx| {
+                let pane = this.panes.read(cx).active_pane();
+                if let Some(item) = this.panes.read(cx).active_item_id() {
+                    this.move_tab_to_other_window(pane, item, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &keys::ToggleZoom, _, cx| this.panes.update(cx, |p, cx| p.toggle_zoom(cx))))
             .on_action(cx.listener(|this, _: &keys::Equalize, _, cx| this.panes.update(cx, |p, cx| p.equalize(cx))))
             .on_action(cx.listener(|this, _: &keys::ToggleSidebar, window, cx| this.toggle_sidebar(window, cx)))
@@ -2636,7 +3362,7 @@ impl Render for Workspace {
                 if this.resizing_sidebar {
                     if e.pressed_button != Some(MouseButton::Left) {
                         this.resizing_sidebar = false;
-                        this.state.save();
+                        this.store();
                     } else {
                         this.state.sidebar_width = f32::from(e.position.x).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
                     }
@@ -2648,12 +3374,12 @@ impl Render for Workspace {
                 cx.listener(|this, _, _, cx| {
                     if this.resizing_sidebar {
                         this.resizing_sidebar = false;
-                        this.state.save();
+                        this.store();
                         cx.notify();
                     }
                 }),
             )
-            .child(title_bar)
+            .when_some(title_bar, |d, b| d.child(b))
             .child(
                 div()
                     .flex()
@@ -2700,7 +3426,7 @@ impl Render for Workspace {
                                     // a double-click puts the width back
                                     if e.click_count() == 2 {
                                         this.state.sidebar_width = state::DEFAULT_SIDEBAR;
-                                        this.state.save();
+                                        this.store();
                                         cx.notify();
                                     }
                                 })),
@@ -2708,7 +3434,7 @@ impl Render for Workspace {
                     })
                     .child(div().flex_1().min_w_0().h_full().child(self.panes.clone())),
             )
-            .child(status_bar)
+            .when_some(status_bar, |d, b| d.child(b))
             .when_some(toasts, |d, t| d.child(t))
             .when_some(menu, |d, m| d.child(m))
             .when_some(ctx_menu, |d, m| d.child(m))
@@ -2787,6 +3513,43 @@ impl Workspace {
         }
         #[cfg(not(windows))]
         let _ = window;
+    }
+}
+
+/// Converts a global desktop origin and size into display-relative bounds and `DisplayId` (for macOS).
+pub fn local_bounds_for_global(global_origin: Point<Pixels>, sz: Size<Pixels>, cx: &App) -> (Bounds<Pixels>, Option<DisplayId>) {
+    let displays = cx.displays();
+    let display = displays
+        .iter()
+        .find(|d| d.bounds().contains(&global_origin))
+        .or_else(|| displays.first());
+    #[cfg(target_os = "macos")]
+    {
+        match display {
+            Some(d) => (Bounds::new(global_origin - d.bounds().origin, sz), Some(d.id())),
+            None => (Bounds::new(global_origin, sz), None),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (Bounds::new(global_origin, sz), display.map(|d| d.id()))
+    }
+}
+
+/// The window's outer bounds in global desktop coordinates (for cross-window tab drop hit-testing).
+fn global_window_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut b = window.bounds();
+        if let Some(display) = window.display(cx) {
+            b.origin += display.bounds().origin;
+        }
+        b
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = cx;
+        window.bounds()
     }
 }
 

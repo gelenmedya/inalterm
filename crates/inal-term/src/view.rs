@@ -132,8 +132,16 @@ pub struct TerminalView {
     title: SharedString,
     /// A name the user gave the tab: shown in place of the program's title until cleared.
     name: Option<SharedString>,
-    /// Automatic foreground child process name detected under the shell (e.g. "Antigravity", "ssh").
+    /// Automatic foreground child process name detected under the shell (e.g. "Antigravity", "ssh prod").
     proc_title: Option<SharedString>,
+    /// Last non-default OSC 0/2 title reported by a program or shell.
+    osc_title: Option<SharedString>,
+    /// Whether `osc_title` was set while a foreground command was running (so it clears when the command ends).
+    cmd_osc_title: bool,
+    /// Settings › Dynamic tab titles; off, [`Self::title`] is what it was before them.
+    dynamic_titles: bool,
+    /// Whether this terminal has emitted at least one OSC 133 shell mark.
+    has_shell_marks: bool,
     /// Optional accent colour tag set by the user for this tab.
     tab_color: Option<Hsla>,
     cwd: Option<PathBuf>,
@@ -146,6 +154,7 @@ pub struct TerminalView {
     exit_reported: bool,
     _events: Option<Task<()>>,
     _proc_poll: Option<Task<()>>,
+    _proc_kick: Option<Task<()>>,
     _spawn_fallback: Option<Task<()>>,
 
     pub(crate) geometry: Option<Geometry>,
@@ -226,6 +235,7 @@ pub struct TerminalView {
     find_gen: u64,
 
     _subs: Vec<Subscription>,
+    _window_subs: Vec<Subscription>,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -294,6 +304,8 @@ impl TerminalView {
                 this.content_gen += 1;
                 cx.notify();
             }),
+        ];
+        let window_subs = vec![
             cx.on_focus(&focus_handle, window, |this, _, cx| this.focus_changed(true, cx)),
             cx.on_blur(&focus_handle, window, |this, _, cx| this.focus_changed(false, cx)),
         ];
@@ -314,6 +326,10 @@ impl TerminalView {
             title,
             name,
             proc_title: None,
+            osc_title: None,
+            cmd_osc_title: false,
+            dynamic_titles: Settings::get(cx).dynamic_tab_titles,
+            has_shell_marks: false,
             tab_color: None,
             cwd,
             font_size: None,
@@ -324,6 +340,7 @@ impl TerminalView {
             exit_reported: false,
             _events: None,
             _proc_poll: None,
+            _proc_kick: None,
             _spawn_fallback: Some(fallback),
             geometry: None,
             cell_px: (8, 16),
@@ -380,22 +397,95 @@ impl TerminalView {
             find: None,
             find_gen: 0,
             _subs: subs,
+            _window_subs: window_subs,
         }
+    }
+
+    /// Rebinds window-scoped subscriptions and invalidates cached frame state after moving this view to another window.
+    pub fn rebind_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let fh = self.focus_handle.clone();
+        self._window_subs = vec![
+            cx.on_focus(&fh, window, |this, _, cx| this.focus_changed(true, cx)),
+            cx.on_blur(&fh, window, |this, _, cx| this.focus_changed(false, cx)),
+        ];
+        self.cache = None;
+        self.geometry = None;
+        self.pending_resize = None;
+        self.content_gen = self.content_gen.wrapping_add(1);
+        cx.notify();
+    }
+
+    /// Last non-empty visible lines of this terminal (for the floating preview while dragging a tab).
+    pub fn preview_lines(&self, max_lines: usize) -> Vec<String> {
+        let Some(engine) = &self.engine else { return Vec::new() };
+        let term = engine.term.lock();
+        let grid = term.grid();
+        let rows = grid.screen_lines();
+        let cols = grid.columns();
+        let offset = grid.display_offset() as i32;
+        let mut lines = Vec::with_capacity(rows);
+        for row in 0..rows {
+            let line = Line(row as i32 - offset);
+            let mut s = String::with_capacity(cols.min(80));
+            for col in 0..cols {
+                let cell = &grid[GridPoint::new(line, Column(col))];
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                s.push(cell.c);
+            }
+            lines.push(s.trim_end().to_string());
+        }
+        while lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        if lines.len() > max_lines {
+            let start = lines.len() - max_lines;
+            lines.drain(0..start);
+        }
+        for line in &mut lines {
+            if line.chars().count() > 56 {
+                let mut truncated: String = line.chars().take(55).collect();
+                truncated.push('…');
+                *line = truncated;
+            }
+        }
+        lines
     }
 
     // ---- public API ------------------------------------------------------------------------------------------------
 
-    /// The tab's title: the name the user gave it, else the foreground child process (when the program did not set
-    /// an OSC title of its own), else the program's or shell's title.
+    /// The tab's title: the name the user gave it, else the active foreground command (preferring a command-set OSC
+    /// title), else any non-default OSC title, else the working folder name (`~` for home), else the shell's title.
     pub fn title(&self) -> SharedString {
         if let Some(name) = &self.name {
             return name.clone();
         }
-        if let Some(proc) = &self.proc_title {
-            let shell_name = self.shell.as_ref().map(|s| s.name.as_str()).unwrap_or("");
-            if self.title.is_empty() || self.title.as_ref() == shell_name {
-                return proc.clone();
+        if !self.dynamic_titles {
+            // (the title before dynamic titles: the foreground program while the shell's own title is shown, else the shell's)
+            if let Some(proc) = &self.proc_title {
+                let shell_name = self.shell.as_ref().map(|s| s.name.as_str()).unwrap_or("");
+                if self.title.is_empty() || self.title.as_ref() == shell_name {
+                    return proc.clone();
+                }
             }
+            return self.title.clone();
+        }
+        if let Some(proc) = &self.proc_title {
+            if self.cmd_osc_title
+                && let Some(osc) = &self.osc_title
+            {
+                return osc.clone();
+            }
+            return proc.clone();
+        }
+        if let Some(osc) = &self.osc_title {
+            return osc.clone();
+        }
+        if let Some(cwd) = &self.cwd
+            && let Some(folder) = crate::proc_title::folder_tab_title(cwd, crate::proc_title::current_home())
+        {
+            return folder.into();
         }
         self.title.clone()
     }
@@ -1093,39 +1183,125 @@ impl TerminalView {
         cx.notify();
     }
 
+    fn foreground_query(&self) -> Option<(u32, Option<u32>, bool)> {
+        if self.exited.is_some() {
+            return None;
+        }
+        let e = self.engine.as_ref()?;
+        let pid = e.shell_pid();
+        #[cfg(windows)]
+        {
+            (pid != 0).then_some((pid, None, false))
+        }
+        #[cfg(unix)]
+        {
+            Some((pid, e.foreground_pgrp(), e.session().is_some()))
+        }
+        #[cfg(not(any(windows, unix)))]
+        {
+            let _ = pid;
+            None
+        }
+    }
+
+    fn apply_proc_title(&mut self, next: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.exited.is_some() {
+            return;
+        }
+        let old = self.title();
+        let ended = self.proc_title.is_some() && next.is_none();
+        self.proc_title = next;
+        if ended && self.cmd_osc_title {
+            self.osc_title = None;
+            self.cmd_osc_title = false;
+        }
+        if self.title() != old {
+            cx.emit(TerminalEvent::TitleChanged);
+            cx.notify();
+        }
+    }
+
+    /// Triggers a quick one-shot foreground check shortly after a command starts.
+    fn kick_foreground_poll(&mut self, cx: &mut Context<Self>) {
+        self._proc_kick = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(120)).await;
+            let Ok(Some((pid, pgrp, is_remote))) = this.read_with(cx, |this, _| this.foreground_query()) else {
+                return;
+            };
+            let next: Option<SharedString> = {
+                #[cfg(windows)]
+                {
+                    let _ = (pgrp, is_remote);
+                    cx.background_executor()
+                        .spawn(async move { crate::conpty::foreground_child_name(pid).map(SharedString::from) })
+                        .await
+                }
+                #[cfg(unix)]
+                {
+                    match pgrp {
+                        Some(pgrp) => cx
+                            .background_executor()
+                            .spawn(async move { crate::proc_title::foreground_title_for_pgrp(pgrp, pid).map(SharedString::from) })
+                            .await,
+                        None if is_remote && pid != 0 => cx
+                            .background_executor()
+                            .spawn(async move { crate::proc_title::foreground_title_for_shell_pid(pid).map(SharedString::from) })
+                            .await,
+                        None => None,
+                    }
+                }
+                #[cfg(not(any(windows, unix)))]
+                {
+                    let _ = (pid, pgrp, is_remote);
+                    None
+                }
+            };
+            let _ = this.update(cx, |this, cx| this.apply_proc_title(next, cx));
+        }));
+    }
+
     /// Periodically checks whether a foreground child process (e.g. Antigravity, Claude, ssh) is running under the
-    /// shell, updating `proc_title` so tabs automatically show the active program instead of just "PowerShell".
+    /// shell, updating `proc_title` so tabs automatically show the active program.
     fn poll_foreground_process(&self, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_secs(2)).await;
-                let pid = match this.read_with(cx, |this, _| {
-                    if this.exited.is_some() {
-                        0
-                    } else {
-                        this.engine.as_ref().map_or(0, |e| e.shell_pid())
-                    }
-                }) {
-                    Ok(pid) => pid,
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let query = match this.read_with(cx, |this, _| this.foreground_query()) {
+                    Ok(q) => q,
                     Err(_) => break,
                 };
-                if pid == 0 {
+                let Some((pid, pgrp, is_remote)) = query else {
                     continue;
-                }
-                #[cfg(windows)]
-                let next: Option<SharedString> = cx
-                    .background_executor()
-                    .spawn(async move { crate::conpty::foreground_child_name(pid).map(SharedString::from) })
-                    .await;
-                #[cfg(not(windows))]
-                let next: Option<SharedString> = None;
-                let alive = this.update(cx, |this, cx| {
-                    if this.exited.is_none() && this.proc_title != next {
-                        this.proc_title = next;
-                        cx.emit(TerminalEvent::TitleChanged);
-                        cx.notify();
+                };
+                let next: Option<SharedString> = {
+                    #[cfg(windows)]
+                    {
+                        let _ = (pgrp, is_remote);
+                        cx.background_executor()
+                            .spawn(async move { crate::conpty::foreground_child_name(pid).map(SharedString::from) })
+                            .await
                     }
-                });
+                    #[cfg(unix)]
+                    {
+                        match pgrp {
+                            Some(pgrp) => cx
+                                .background_executor()
+                                .spawn(async move { crate::proc_title::foreground_title_for_pgrp(pgrp, pid).map(SharedString::from) })
+                                .await,
+                            None if is_remote && pid != 0 => cx
+                                .background_executor()
+                                .spawn(async move { crate::proc_title::foreground_title_for_shell_pid(pid).map(SharedString::from) })
+                                .await,
+                            None => None,
+                        }
+                    }
+                    #[cfg(not(any(windows, unix)))]
+                    {
+                        let _ = (pid, pgrp, is_remote);
+                        None
+                    }
+                };
+                let alive = this.update(cx, |this, cx| this.apply_proc_title(next, cx));
                 if alive.is_err() {
                     break;
                 }
@@ -1170,10 +1346,14 @@ impl TerminalView {
         match event {
             EngineEvent::Cwd(path) => {
                 if self.cwd.as_ref() != Some(&path) {
+                    let old_title = self.title();
                     self.cwd = Some(path.clone());
                     // a relative path names another file from another folder
                     self.hover_cache = None;
                     cx.emit(TerminalEvent::CwdChanged(path));
+                    if self.title() != old_title {
+                        cx.emit(TerminalEvent::TitleChanged);
+                    }
                 }
             }
             EngineEvent::LinuxCwd(linux_path) => {
@@ -1185,9 +1365,13 @@ impl TerminalView {
                         PathBuf::from(format!(r"\\wsl.localhost\{distro}\{rel}"))
                     };
                     if self.cwd.as_ref() != Some(&unc) {
+                        let old_title = self.title();
                         self.cwd = Some(unc.clone());
                         self.hover_cache = None;
                         cx.emit(TerminalEvent::CwdChanged(unc));
+                        if self.title() != old_title {
+                            cx.emit(TerminalEvent::TitleChanged);
+                        }
                     }
                 }
             }
@@ -1204,65 +1388,88 @@ impl TerminalView {
                     cx.notify();
                 }
             }
-            EngineEvent::Shell { mark, abs_line, col } => match mark {
-                ShellMark::PromptStart => {
-                    if self.is_wsl() {
-                        cx.emit(TerminalEvent::Prompt);
-                    }
-                    if self.progress != ProgressState::None {
-                        self.progress = ProgressState::None;
-                        cx.emit(TerminalEvent::ProgressChanged);
-                    }
-                    if self.proc_title.take().is_some() {
-                        cx.emit(TerminalEvent::TitleChanged);
-                    }
-                    self.at_prompt = true;
-                    self.prompt_abs = Some(abs_line);
-                    self.prompt_end = None;
-                    self.command_selected = false;
-                    if self.status.summary().is_some_and(|r| matches!(r.state, crate::status::State::Working | crate::status::State::Blocked)) {
-                        self.status.expire();
-                        cx.emit(TerminalEvent::StatusChanged);
-                    }
-                    self.commands.push(CommandBlock {
-                        prompt_abs: abs_line,
-                        output_start_abs: None,
-                        output_end_abs: None,
-                        exit_code: None,
-                    });
-                    if self.commands.len() > 200 {
-                        self.commands.remove(0);
-                    }
-                }
-                ShellMark::PromptEnd => {
-                    self.prompt_end = Some((abs_line, col));
-                    if let Some(last) = self.commands.last_mut() && last.output_start_abs.is_none() {
-                        last.output_start_abs = Some(abs_line.saturating_add(1));
-                    }
-                }
-                ShellMark::CommandStart => {
-                    if let Some(last) = self.commands.last_mut() {
-                        let start = if abs_line <= last.prompt_abs { last.prompt_abs.saturating_add(1) } else { abs_line };
-                        last.output_start_abs = Some(start);
-                    }
-                }
-                ShellMark::CommandEnd(code) => {
-                    if let Some(last) = self.commands.last_mut() {
-                        let start = last.output_start_abs.unwrap_or_else(|| last.prompt_abs.saturating_add(1));
-                        let end_opt = if col == 0 {
-                            abs_line.checked_sub(1)
-                        } else {
-                            Some(abs_line)
-                        };
-                        if let Some(end) = end_opt && end >= start {
-                            last.output_start_abs = Some(start);
-                            last.output_end_abs = Some(end);
+            EngineEvent::Shell { mark, abs_line, col } => {
+                self.has_shell_marks = true;
+                let (abs_line, col) = if abs_line == usize::MAX {
+                    self.engine
+                        .as_ref()
+                        .map(|e| {
+                            let t = e.term.lock();
+                            let g = t.grid();
+                            ((g.history_size() as i32 + g.cursor.point.line.0).max(0) as usize, g.cursor.point.column.0)
+                        })
+                        .unwrap_or((0, 0))
+                } else {
+                    (abs_line, col)
+                };
+                match mark {
+                    ShellMark::PromptStart => {
+                        if self.is_wsl() {
+                            cx.emit(TerminalEvent::Prompt);
                         }
-                        last.exit_code = code;
+                        if self.progress != ProgressState::None {
+                            self.progress = ProgressState::None;
+                            cx.emit(TerminalEvent::ProgressChanged);
+                        }
+                        let old_title = self.title();
+                        self.proc_title = None;
+                        if self.cmd_osc_title {
+                            self.osc_title = None;
+                            self.cmd_osc_title = false;
+                        }
+                        if self.title() != old_title {
+                            cx.emit(TerminalEvent::TitleChanged);
+                        }
+                        self.at_prompt = true;
+                        self.prompt_abs = Some(abs_line);
+                        self.prompt_end = None;
+                        self.command_selected = false;
+                        if self.status.summary().is_some_and(|r| matches!(r.state, crate::status::State::Working | crate::status::State::Blocked)) {
+                            self.status.expire();
+                            cx.emit(TerminalEvent::StatusChanged);
+                        }
+                        self.commands.push(CommandBlock {
+                            prompt_abs: abs_line,
+                            output_start_abs: None,
+                            output_end_abs: None,
+                            exit_code: None,
+                        });
+                        if self.commands.len() > 200 {
+                            self.commands.remove(0);
+                        }
                     }
-                    self.last_exit_code = code;
-                    cx.emit(TerminalEvent::CommandFinished(code));
-                    cx.notify();
+                    ShellMark::PromptEnd => {
+                        self.prompt_end = Some((abs_line, col));
+                        if let Some(last) = self.commands.last_mut() && last.output_start_abs.is_none() {
+                            last.output_start_abs = Some(abs_line.saturating_add(1));
+                        }
+                    }
+                    ShellMark::CommandStart => {
+                        self.at_prompt = false;
+                        self.kick_foreground_poll(cx);
+                        if let Some(last) = self.commands.last_mut() {
+                            let start = if abs_line <= last.prompt_abs { last.prompt_abs.saturating_add(1) } else { abs_line };
+                            last.output_start_abs = Some(start);
+                        }
+                    }
+                    ShellMark::CommandEnd(code) => {
+                        if let Some(last) = self.commands.last_mut() {
+                            let start = last.output_start_abs.unwrap_or_else(|| last.prompt_abs.saturating_add(1));
+                            let end_opt = if col == 0 {
+                                abs_line.checked_sub(1)
+                            } else {
+                                Some(abs_line)
+                            };
+                            if let Some(end) = end_opt && end >= start {
+                                last.output_start_abs = Some(start);
+                                last.output_end_abs = Some(end);
+                            }
+                            last.exit_code = code;
+                        }
+                        self.last_exit_code = code;
+                        cx.emit(TerminalEvent::CommandFinished(code));
+                        cx.notify();
+                    }
                 }
             },
             EngineEvent::ForeignSize(cols, rows) => {
@@ -1286,16 +1493,26 @@ impl TerminalView {
             EngineEvent::Term(event) => match event {
                 Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange => self.content_gen += 1,
                 Event::Title(title) => {
-                    let title = self.pretty_title(&title);
-                    if title != self.title {
-                        self.title = title;
+                    let old_title = self.title();
+                    let shell_name = self.shell.as_ref().map(|s| s.name.as_str()).unwrap_or("");
+                    if crate::proc_title::is_default_shell_title(&title, shell_name) {
+                        self.osc_title = None;
+                        self.cmd_osc_title = false;
+                    } else {
+                        self.osc_title = Some(title.trim().to_string().into());
+                        self.cmd_osc_title = self.proc_title.is_some() || (self.has_shell_marks && !self.at_prompt);
+                    }
+                    self.title = self.pretty_title(&title);
+                    if self.title() != old_title {
                         cx.emit(TerminalEvent::TitleChanged);
                     }
                 }
                 Event::ResetTitle => {
-                    let name: SharedString = self.shell.as_ref().map(|s| s.name.clone()).unwrap_or_default().into();
-                    if name != self.title {
-                        self.title = name;
+                    let old_title = self.title();
+                    self.osc_title = None;
+                    self.cmd_osc_title = false;
+                    self.title = self.shell.as_ref().map(|s| s.name.clone()).unwrap_or_default().into();
+                    if self.title() != old_title {
                         cx.emit(TerminalEvent::TitleChanged);
                     }
                 }
@@ -1325,8 +1542,14 @@ impl TerminalView {
                     }
                 }
                 Event::ChildExit(status) => {
+                    let old_title = self.title();
                     self.exited = Some(status.code());
-                    if self.proc_title.take().is_some() {
+                    self.proc_title = None;
+                    if self.cmd_osc_title {
+                        self.osc_title = None;
+                        self.cmd_osc_title = false;
+                    }
+                    if self.title() != old_title {
                         cx.emit(TerminalEvent::TitleChanged);
                     }
                     self.status.expire();
@@ -1401,6 +1624,11 @@ impl TerminalView {
         let settings = Settings::get(cx);
         if let Some(e) = &self.engine {
             e.term.lock().set_options(crate::engine::config(settings.scrollback as usize, settings_cursor(settings)));
+        }
+        let dynamic = settings.dynamic_tab_titles;
+        if dynamic != self.dynamic_titles {
+            self.dynamic_titles = dynamic;
+            cx.emit(TerminalEvent::TitleChanged);
         }
     }
 

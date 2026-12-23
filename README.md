@@ -206,6 +206,10 @@ Every other key goes to the shell. In a terminal <kbd>Tab</kbd>, <kbd>Ctrl</kbd>
 **Settings › Shortcuts** (or `[keybindings]` in `settings.toml`); a shortcut needs <kbd>Ctrl</kbd> or <kbd>Alt</kbd>,
 so it never takes a key you type.
 
+**Settings › Terminal › Drop-down window** (off by default, Windows) shows and hides a terminal over the top half of the
+screen from any program with <kbd>Win</kbd>+<kbd>`</kbd>, the key left of <kbd>1</kbd>, while inalterm runs. What runs in it
+goes on while it is hidden.
+
 ## Build from source
 
 You need Rust (stable) and the MSVC build tools.

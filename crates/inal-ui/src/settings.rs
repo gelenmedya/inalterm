@@ -97,10 +97,17 @@ pub struct Settings {
     pub remote_name: String,
     /// Enable coding font ligatures (`=>`, `!=`, `->`) in the terminal.
     pub font_ligatures: bool,
+    /// Tab titles follow the tab: the running command, a title the program set, else the working folder's name. Off: an
+    /// idle tab shows the shell's own title, as before (the switch the maintainer asked for with PR 38).
+    pub dynamic_tab_titles: bool,
     /// Inner horizontal padding around the terminal grid in pixels (4..=36; default 12).
     pub padding: u16,
     /// Starting folder for new tabs: "active" (current tab's folder) or "home" (user home folder).
     pub new_tab_dir: String,
+    /// The drop-down window: a system-wide shortcut shows and hides a terminal over the top half of the screen (Windows).
+    pub quake: bool,
+    /// Its shortcut, spelled as in `keybindings`; "`" is the key left of 1 on every layout.
+    pub quake_key: String,
     /// User-defined shell profiles (`[[shells]]` in `settings.toml`).
     pub shells: Vec<CustomShell>,
 }
@@ -148,8 +155,11 @@ impl Default for Settings {
             remote_enabled: false,
             remote_name: String::new(),
             font_ligatures: false,
+            dynamic_tab_titles: true,
             padding: 12,
             new_tab_dir: "active".into(),
+            quake: false,
+            quake_key: "win-`".into(),
             shells: Vec::new(),
         }
     }

@@ -311,6 +311,7 @@ impl FileTree {
                     .child(
                         icon_button("tree-follow", IconName::LocateFixed)
                             .size(s)
+                            .see_through()
                             .active(self.follow)
                             .tooltip(t!("Follow the terminal's folder"))
                             .on_click(cx.listener(|this, _, _, cx| this.set_follow(!this.follow, cx))),
@@ -318,12 +319,14 @@ impl FileTree {
                     .child(
                         icon_button("tree-hidden", if hidden { IconName::Eye } else { IconName::EyeOff })
                             .size(s)
+                            .see_through()
                             .tooltip(if hidden { t!("Hide hidden files") } else { t!("Show hidden files") })
                             .on_click(cx.listener(move |this, _, _, cx| this.set_show_hidden(!hidden, cx))),
                     )
                     .child(
                         icon_button("tree-refresh", IconName::RefreshCw)
                             .size(s)
+                            .see_through()
                             .tooltip(t!("Refresh"))
                             .keys("f5")
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
@@ -331,12 +334,14 @@ impl FileTree {
                     .child(
                         icon_button("tree-collapse", IconName::ChevronsDownUp)
                             .size(s)
+                            .see_through()
                             .tooltip(t!("Collapse all"))
                             .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
                     )
                     .child(
                         icon_button("tree-reveal", IconName::FolderSearch)
                             .size(s)
+                            .see_through()
                             .tooltip(open_label)
                             .on_click(cx.listener(|this, _, w, cx| this.run(Cmd::Reveal, None, w, cx))),
                     ),

@@ -29,6 +29,9 @@ pub struct Handoff {
 pub struct HandoffWindow {
     pub window: Option<SavedWindow>,
     pub layout: inal_panes::SerializedLayout,
+    /// The drop-down window (it comes back hidden).
+    #[serde(default)]
+    pub quake: bool,
 }
 
 /// The open windows' workspaces, for a restart to reach every one.
