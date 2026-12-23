@@ -145,7 +145,7 @@ impl Default for Settings {
             accent: String::new(),
             tint: -1,
             keybindings: BTreeMap::new(),
-            notification_sound: "chime".into(),
+            notification_sound: "inalterm".into(),
             sound_on_done: true,
             sound_on_waiting: true,
             sound_on_notify: true,
@@ -201,7 +201,7 @@ impl Settings {
             self.font_family = d.font_family;
         }
         self.keybindings.retain(|k, _| !k.trim().is_empty());
-        if !matches!(self.notification_sound.as_str(), "off" | "chime" | "ping" | "bell" | "system") {
+        if !matches!(self.notification_sound.as_str(), "off" | "inalterm" | "chime" | "ping" | "bell" | "system") {
             self.notification_sound = d.notification_sound;
         }
         self.padding = self.padding.clamp(4, 36);

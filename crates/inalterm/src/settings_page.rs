@@ -1938,6 +1938,7 @@ impl Render for SettingsPage {
             "sound",
             &[
                 ("off", t!("Off")),
+                ("inalterm", "inalterm"),
                 ("chime", t!("Chime")),
                 ("ping", t!("Ping")),
                 ("bell", t!("Bell")),
