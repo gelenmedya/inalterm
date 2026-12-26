@@ -164,11 +164,18 @@ impl Default for Settings {
 
 impl Global for Settings {}
 
+/// Why settings.toml can't be read (`None`: it can). The settings in use are then the last good ones, or the defaults
+/// after a start, so the window tells it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SettingsError(pub Option<String>);
+
+impl Global for SettingsError {}
+
 impl Settings {
     /// Reads the file. A key that can't be read keeps its default and the rest still apply; a file that isn't TOML is
-    /// an error (most likely written right now).
+    /// an error, told in one line ("line 4: invalid escape sequence").
     pub fn parse(text: &str) -> Result<Settings, String> {
-        let user: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
+        let user: toml::Table = text.parse().map_err(|e| mistake(text, &e))?;
         let mut good = toml::Table::new();
         for (k, v) in user {
             let mut trial = good.clone();
@@ -305,6 +312,15 @@ impl Settings {
     }
 }
 
+/// A mistake in the file's TOML and its line; the parser's own text takes several lines.
+fn mistake(text: &str, e: &toml::de::Error) -> String {
+    let what = e.message().lines().next().unwrap_or_default();
+    match e.span().and_then(|at| text.get(..at.start)) {
+        Some(before) => format!("line {}: {what}", before.matches('\n').count() + 1),
+        None => what.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +335,13 @@ mod tests {
         let s = Settings::parse("font_size = \"big\"\nfont_family = \"Consolas\"\nunknown = 3").unwrap();
         assert_eq!(s.font_size, Settings::default().font_size);
         assert_eq!(s.font_family, "Consolas");
+    }
+
+    #[test]
+    fn a_mistake_is_told_in_one_line_with_its_place() {
+        let mistake = Settings::parse("font_size = 15.0\n\n[[shells]]\ncwd = \"E:\\work\"\n").unwrap_err();
+        assert!(mistake.starts_with("line 4: "), "{mistake}");
+        assert_eq!(mistake.lines().count(), 1, "{mistake}");
     }
 
     #[test]

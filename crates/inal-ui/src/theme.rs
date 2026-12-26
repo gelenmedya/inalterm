@@ -12,7 +12,7 @@ use gpui_kit::{App, BorrowAppContext as _, Font, FontFallbacks, FontFeatures, Fo
 
 use crate::look::watch::Update;
 use crate::look::{Look, Palette, Sources, ThemePref, hex, kit, resolve};
-use crate::settings::Settings;
+use crate::settings::{Settings, SettingsError};
 
 /// The terminal's colours. `background` is opaque here; `Theme::terminal_background` gives it the alpha that lets the
 /// window material (HyperGlass, Mica) show through.
@@ -385,6 +385,7 @@ pub fn apply_kit(cx: &mut App) {
 pub fn init(first: &Update, system_dark: bool, cx: &mut App) {
     let reduce_motion = cx.reduce_motion();
     cx.set_global(first.settings.clone());
+    cx.set_global(SettingsError(first.settings_error.clone()));
     cx.set_global(Theme::build(first.sources.clone(), &first.settings, system_dark, reduce_motion));
     apply_kit(cx);
     cx.observe_global::<Settings>(|cx| Theme::change(cx, |_| {})).detach();
@@ -394,6 +395,9 @@ pub fn init(first: &Update, system_dark: bool, cx: &mut App) {
 pub fn apply_update(update: Update, cx: &mut App) {
     if cx.global::<Settings>() != &update.settings {
         cx.set_global(update.settings);
+    }
+    if cx.global::<SettingsError>().0 != update.settings_error {
+        cx.set_global(SettingsError(update.settings_error));
     }
     Theme::set_sources(update.sources, cx);
 }

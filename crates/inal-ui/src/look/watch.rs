@@ -24,6 +24,8 @@ pub struct Update {
     pub sources: Sources,
     /// inalterm's settings.toml (defaults when there is none).
     pub settings: Settings,
+    /// Why inalterm's settings.toml can't be read right now (`settings` are then the last good ones).
+    pub settings_error: Option<String>,
 }
 
 /// `None`: the file isn't there: use the default. `Some(Err)`: it couldn't be read, most likely because it is being
@@ -36,7 +38,8 @@ fn pick<T: Clone + Default>(prev: &T, read: Option<Result<T, String>>) -> T {
     }
 }
 
-/// A file read only when its modification time changed, so a broken file is parsed (and logged) once, not every poll.
+/// A file read only when its modification time changed, so a broken file is parsed (and logged) once, not every poll. One
+/// that couldn't be read at all (another program is saving it) is read again at the next poll, whatever its time says.
 struct Cached<T> {
     path: Option<PathBuf>,
     stamp: Option<SystemTime>,
@@ -69,11 +72,14 @@ impl<T: Clone> Cached<T> {
             Err(e) => return Some(Err(e.to_string())),
         };
         if stamp.is_none() || stamp != self.stamp || self.value.is_none() {
-            let read = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|text| parse(&text));
-            if let Err(e) = &read {
+            let text = std::fs::read_to_string(path).map_err(|e| e.to_string());
+            self.stamp = if text.is_ok() { stamp } else { None };
+            let read = text.and_then(|text| parse(&text));
+            if let Err(e) = &read
+                && !matches!(&self.value, Some(Err(last)) if last == e)
+            {
                 log::warn!("{}: {e}", path.display());
             }
-            self.stamp = stamp;
             self.value = Some(read);
         }
         self.value.clone()
@@ -96,6 +102,7 @@ struct Reader {
     mica: bool,
     rf: Cached<RfLook>,
     theme: Cached<ThemeColors>,
+    own_path: PathBuf,
     own: Cached<Settings>,
 }
 
@@ -107,6 +114,7 @@ impl Reader {
             mica: sys::mica_supported(),
             rf: Cached::new(),
             theme: Cached::new(),
+            own_path: crate::paths::settings_file(),
             own: Cached::new(),
         }
     }
@@ -126,9 +134,10 @@ impl Reader {
             .and_then(|(d, name)| theme_toml_path(d, name));
         let theme = pick(&base_sources.theme, self.theme.get(theme_path.as_deref(), parse_theme_colors));
         let windows_accent = sys::accent_palette().and_then(|raw| parse_palette(&raw));
-        let own_path = crate::paths::settings_file();
-        let settings = pick(&base_settings, self.own.get(Some(&own_path), Settings::parse));
-        Update { sources: Sources { rf, theme, windows_accent, mica_supported: self.mica }, settings }
+        let own = self.own.get(Some(&self.own_path), Settings::parse);
+        let settings_error = own.as_ref().and_then(|read| read.as_ref().err().cloned());
+        let settings = pick(&base_settings, own);
+        Update { sources: Sources { rf, theme, windows_accent, mica_supported: self.mica }, settings, settings_error }
     }
 }
 
@@ -163,6 +172,62 @@ pub fn watch(theme_arg: Option<ThemePref>, first: Update) -> mpsc::Receiver<Upda
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A settings file of the test's own. Each writing gets its own modification time: two quick ones could share one.
+    struct TestFile(PathBuf);
+
+    impl TestFile {
+        fn new(name: &str) -> Self {
+            Self(std::env::temp_dir().join(format!("inal-watch-{}-{name}.toml", std::process::id())))
+        }
+
+        fn write(&self, text: &str, second: u64) {
+            std::fs::write(&self.0, text).unwrap();
+            let file = std::fs::File::options().write(true).open(&self.0).unwrap();
+            file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(second)).unwrap();
+        }
+    }
+
+    impl Drop for TestFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_mistake_in_the_settings_is_told_until_it_is_mended() {
+        let file = TestFile::new("mistake");
+        let mut reader = Reader { own_path: file.0.clone(), ..Reader::new(None) };
+        file.write("font_size = 15.0", 1);
+        let good = reader.read(None);
+        assert_eq!(good.settings_error, None);
+
+        file.write("font_size = 16.0\ntheme = \"E:\\work\"", 2);
+        let broken = reader.read(Some(&good));
+        let mistake = broken.settings_error.clone().unwrap_or_default();
+        assert!(mistake.starts_with("line 2: "), "{mistake}");
+        assert_eq!(broken.settings, good.settings);
+        assert_eq!(reader.read(Some(&broken)), broken);
+
+        file.write("font_size = 16.0", 3);
+        let mended = reader.read(Some(&broken));
+        assert_eq!((mended.settings_error, mended.settings.font_size), (None, 16.0));
+    }
+
+    /// A program that is saving the file may keep it for itself for a moment, after its modification time changed.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_use_is_read_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = TestFile::new("in-use");
+        file.write("font_size = 15.0", 1);
+        let mut cached = Cached::new();
+        let held = std::fs::File::options().read(true).share_mode(0).open(&file.0).unwrap();
+        assert!(matches!(cached.get(Some(&file.0), Settings::parse), Some(Err(_))));
+        drop(held);
+        let read = cached.get(Some(&file.0), Settings::parse);
+        assert_eq!(read.map(|r| r.map(|s| s.font_size)), Some(Ok(15.0)));
+    }
 
     #[test]
     fn broken_file_keeps_previous_value() {
