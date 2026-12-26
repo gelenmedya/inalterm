@@ -16,7 +16,7 @@ use inal_tree::{FileTree, FileTreeEvent, IconProvider};
 use inal_ui::icons::{IconName, icon, names};
 use inal_ui::motion::{Clock, Motion, Spring, springs};
 use inal_ui::widgets::{divider_v, icon_button};
-use inal_ui::{Settings, Theme, t};
+use inal_ui::{Settings, SettingsError, Theme, t};
 use inal_zed::{ExtensionsPage, IconTheme, ZedStore};
 
 use crate::glass::{Glass, Poll};
@@ -221,6 +221,8 @@ pub struct Workspace {
     ctx_menu: Option<ContextMenu>,
     toasts: Vec<Toast>,
     next_toast_id: u64,
+    /// The toast about a mistake in settings.toml: it stays until the mistake is mended or the user closes it.
+    settings_toast: Option<u64>,
     /// Asked one after another, the first one first ("Close other tabs" can meet several busy ones).
     pending_close: Vec<PendingClose>,
     /// The title bar's chevron, for placing the menu under it.
@@ -354,6 +356,7 @@ impl Workspace {
             cx.notify();
         }));
         subs.push(cx.observe_global::<shells::Shells>(|_, cx| cx.notify()));
+        subs.push(cx.observe_global::<SettingsError>(Self::sync_settings_error));
         subs.push(cx.observe_window_appearance(window, |_, window, cx| {
             Theme::set_system_dark(inal_ui::look::is_dark(window.appearance()), cx);
         }));
@@ -403,6 +406,7 @@ impl Workspace {
             ctx_menu: None,
             toasts: Vec::new(),
             next_toast_id: 1,
+            settings_toast: None,
             pending_close: Vec::new(),
             chevron_bounds: Rc::default(),
             chevron_turn: Motion::at(springs::LIVELY, 0.),
@@ -436,6 +440,7 @@ impl Workspace {
         this.sync_active(window, cx);
         this.sync_icon_theme(cx);
         this.sync_backdrop(window, cx);
+        this.sync_settings_error(cx);
         this.dev_open(window, cx);
         this
     }
@@ -1703,6 +1708,24 @@ impl Workspace {
         open_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        let id = self.add_toast(title, body, kind, target_term, open_path, cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            let _ = this.update(cx, |ws, cx| ws.dismiss_toast(id, cx));
+        })
+        .detach();
+    }
+
+    /// Shows a toast that stays until `dismiss_toast`.
+    fn add_toast(
+        &mut self,
+        title: impl Into<SharedString>,
+        body: impl Into<SharedString>,
+        kind: ToastKind,
+        target_term: Option<WeakEntity<TerminalView>>,
+        open_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         let id = self.next_toast_id;
         self.next_toast_id += 1;
         self.toasts.push(Toast {
@@ -1713,15 +1736,26 @@ impl Workspace {
             target_term,
             open_path,
         });
-        if self.toasts.len() > 3 {
-            self.toasts.remove(0);
+        if self.toasts.len() > 3
+            && let Some(oldest) = self.toasts.iter().position(|t| Some(t.id) != self.settings_toast)
+        {
+            self.toasts.remove(oldest);
         }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(5)).await;
-            let _ = this.update(cx, |ws, cx| ws.dismiss_toast(id, cx));
-        })
-        .detach();
         cx.notify();
+        id
+    }
+
+    /// Tells a mistake in settings.toml for as long as it is there: nothing the file says is used, and after a start
+    /// that means every setting is at its default.
+    fn sync_settings_error(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.settings_toast.take() {
+            self.dismiss_toast(id, cx);
+        }
+        if let Some(mistake) = cx.global::<SettingsError>().0.clone() {
+            let file = inal_ui::paths::settings_file();
+            let id = self.add_toast(t!("settings.toml can't be read"), mistake, ToastKind::Error, None, Some(file), cx);
+            self.settings_toast = Some(id);
+        }
     }
 
     fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -2314,7 +2348,9 @@ impl Workspace {
                             } else if let Some(t) = target_term.as_ref().and_then(|w| w.upgrade()) {
                                 this.activate_terminal(&t, window, cx);
                             }
-                            this.dismiss_toast(id, cx);
+                            if this.settings_toast != Some(id) {
+                                this.dismiss_toast(id, cx);
+                            }
                         }))
                     })
                     .child(div().mt(px(5.)).size(px(7.)).flex_none().rounded_full().bg(dot_color))

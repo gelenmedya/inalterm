@@ -18,5 +18,5 @@ pub mod settings;
 pub mod theme;
 pub mod widgets;
 
-pub use settings::Settings;
+pub use settings::{Settings, SettingsError};
 pub use theme::{Fonts, TerminalColors, Theme, ThemeOverride};

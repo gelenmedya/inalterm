@@ -235,6 +235,7 @@ pub static TR: &[(&str, &str)] = &[
     ("Ctrl+A selects line in Unix shells", "Unix kabuklarında Ctrl+A satırı seçsin"),
     ("Off sends Ctrl+A to bash/zsh as start of line", "Kapalıyken bash/zsh'e satır başı (Ctrl+A) gönderir"),
     ("Output saved", "Çıktı kaydedildi"),
+    ("settings.toml can't be read", "settings.toml okunamıyor"),
     ("Command finished ({dur})", "Komut tamamlandı ({dur})"),
     ("Command failed ({dur})", "Komut başarısız oldu ({dur})"),
 ];
