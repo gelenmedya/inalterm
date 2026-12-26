@@ -227,6 +227,7 @@ impl OscScanner {
     /// says which the payload is, `e=1` that it is base64, `d=0` that more parts of the same `i` follow. Icons, buttons
     /// and queries (`p=icon`, `p=?`…) are not shown. Returns the notification once its last part is in.
     fn kitty_part(&mut self, rest: &str) -> Option<Found> {
+        const KITTY_MAX_CHARS: usize = 4096;
         let (meta, payload) = rest.split_once(';').unwrap_or((rest, ""));
         let (mut id, mut done, mut body, mut base64) = (String::new(), true, false, false);
         for kv in meta.split(':').filter(|kv| !kv.is_empty()) {
@@ -248,7 +249,10 @@ impl OscScanner {
             Some(k) if k.id == id => k,
             _ => Kitty99 { id, ..Default::default() },
         };
-        if body { n.body.push_str(&text) } else { n.title.push_str(&text) }
+        // the whole title and body stay within a few KB, however many parts they come in
+        let field = if body { &mut n.body } else { &mut n.title };
+        let room = KITTY_MAX_CHARS.saturating_sub(field.chars().count());
+        field.extend(text.chars().take(room));
         if !done {
             self.kitty = Some(n);
             return None;
@@ -359,7 +363,7 @@ fn parse_file_url(url: &str) -> Option<PathBuf> {
     normalize(&path)
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -426,9 +430,13 @@ pub fn normalize(path: &str) -> Option<PathBuf> {
                 return Some(fix(rb[0], &rest[1..]));
             }
         }
-        // UNC
+        // UNC: only WSL's own shares. Any other server is not taken from printed text: reading it (the file tree
+        // follows the folder) would make Windows connect to that server and offer the user's sign-in to it.
         if path.starts_with("\\\\") || path.starts_with("//") {
-            return Some(PathBuf::from(path.replace('/', "\\")));
+            let unc = path.replace('/', "\\");
+            let host = unc[2..].split('\\').next().unwrap_or("").to_ascii_lowercase();
+            let up = unc.split('\\').any(|part| part == "..");
+            return ((host == "wsl.localhost" || host == "wsl$") && !up).then(|| PathBuf::from(unc));
         }
         None
     }
@@ -470,6 +478,14 @@ mod tests {
                 Found::Notify { title: "Claude".into(), body: "Needs you".into() },
             ]
         );
+        // a body sent in many parts stops growing at a few KB
+        let part = format!("\x1b]99;i=2:d=0:p=body;{}\x07", "x".repeat(4000));
+        let mut parts: Vec<u8> = part.repeat(50).into_bytes();
+        parts.extend_from_slice(b"\x1b]99;i=2:p=body;end\x07");
+        match found(&[&parts]).as_slice() {
+            [Found::Notify { body, .. }] => assert_eq!(body.chars().count(), 4096),
+            other => panic!("{other:?}"),
+        }
         let out = found(&[b"\x1b]9;Build done\x07\x1b]9;4;1;50\x07\x1b]777;notify;Agent;Needs you\x1b\\"]);
         assert_eq!(
             out,
@@ -519,6 +535,13 @@ mod tests {
         assert_eq!(parse_linux_cwd_osc("7;file://pc/mnt/d/src"), None);
         assert_eq!(parse_cwd_osc("1337;CurrentDir=C:\\x"), Some(PathBuf::from("C:\\x")));
         assert_eq!(parse_cwd_osc("9;9;C:\\"), Some(PathBuf::from("C:\\")));
+        // a network folder from printed text would make Windows connect to that server: only WSL's shares count
+        assert_eq!(parse_cwd_osc("9;9;\\\\127.0.0.1\\share\\folder"), None);
+        assert_eq!(parse_cwd_osc("7;file://pc//server/share"), None);
+        assert_eq!(parse_cwd_osc("1337;CurrentDir=//server/share"), None);
+        assert_eq!(parse_cwd_osc("9;9;\\\\wsl.localhost\\..\\server\\share"), None);
+        assert_eq!(parse_cwd_osc("9;9;\\\\wsl.localhost\\Ubuntu\\home"), Some(PathBuf::from("\\\\wsl.localhost\\Ubuntu\\home")));
+        assert_eq!(parse_cwd_osc("9;9;\\\\WSL$\\Ubuntu"), Some(PathBuf::from("\\\\WSL$\\Ubuntu")));
     }
 
     #[test]

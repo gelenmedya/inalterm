@@ -218,6 +218,48 @@ fn looks_like_path(s: &str) -> bool {
 }
 
 /// The file or folder a path candidate names, if it exists: relative paths are taken from `cwd`.
+/// What a link opens when its address is not on the screen: an OSC 8 hyperlink, whose text can say
+/// "https://example.com" over any target, or a `file:` address. Only a web or mail address opens as it is. A `file:`
+/// target is the file or folder it names when that is on this computer (it then opens like a path in the output, see
+/// [`resolve_path`]); a network one is not looked up. Anything else (a bare path, `ms-settings:`, `search-ms:`…) is
+/// not opened: an OSC 8 link with such a target is read as the text under it.
+pub fn hidden_target(uri: &str) -> Option<HiddenTarget> {
+    let lower = uri.trim().to_ascii_lowercase();
+    if ["http://", "https://", "mailto:"].iter().any(|s| lower.starts_with(s)) {
+        return Some(HiddenTarget::Web(uri.trim().to_string()));
+    }
+    let rest = lower.strip_prefix("file://").map(|_| &uri.trim()[7..])?;
+    let slash = rest.find('/')?;
+    let host = &rest[..slash];
+    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+        return None;
+    }
+    let path = crate::osc::normalize(&crate::osc::percent_decode(&rest[slash..]))?;
+    let s = path.as_os_str().to_string_lossy();
+    if s.starts_with("\\\\") || s.starts_with("//") {
+        return None;
+    }
+    path.exists().then_some(HiddenTarget::File(path))
+}
+
+/// See [`hidden_target`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum HiddenTarget {
+    Web(String),
+    File(PathBuf),
+}
+
+/// Whether Windows runs this file when it is opened with its default program (a program, a script, a shortcut, an
+/// installer): a click on such a path shows it in the file manager instead.
+pub fn runs_when_opened(path: &Path) -> bool {
+    const RUN: &[&str] = &[
+        "exe", "com", "bat", "cmd", "ps1", "psm1", "psd1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msi", "msp", "msc",
+        "scr", "cpl", "hta", "pif", "lnk", "url", "reg", "inf", "appref-ms", "application", "jar", "py", "pyw", "sh",
+        "appx", "appxbundle", "msix", "msixbundle", "settingcontent-ms", "library-ms", "diagcab", "chm", "scf", "xll",
+    ];
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| RUN.iter().any(|r| r.eq_ignore_ascii_case(e)))
+}
+
 pub fn resolve_path(text: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     let text = &expand_env(text);
     let expanded = if let Some(rest) = text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\")) {
@@ -356,6 +398,35 @@ mod tests {
             assert_eq!(found.as_deref(), Some(folder), "{word}");
         }
         assert_eq!(find_spaced_path(&line, pos("folder") + 2, |p| p == folder), None);
+    }
+
+    #[test]
+    fn a_hidden_target_opens_only_web_mail_and_local_files() {
+        use super::{HiddenTarget, hidden_target, runs_when_opened};
+        use std::path::Path;
+        assert_eq!(hidden_target("https://example.com/docs"), Some(HiddenTarget::Web("https://example.com/docs".into())));
+        assert_eq!(hidden_target("MAILTO:a@b.c"), Some(HiddenTarget::Web("MAILTO:a@b.c".into())));
+        // a bare path or another scheme is not opened
+        assert_eq!(hidden_target("D:/test/marker.cmd"), None);
+        assert_eq!(hidden_target(r"C:\Windows\System32\calc.exe"), None);
+        assert_eq!(hidden_target("ms-settings:privacy"), None);
+        assert_eq!(hidden_target("search-ms:query=x"), None);
+        // a network file is not looked up
+        assert_eq!(hidden_target("file://server/share/a.txt"), None);
+        assert_eq!(hidden_target("file:////server/share/a.txt"), None);
+        // a local file that is there
+        let dir = std::env::temp_dir();
+        let file = dir.join(format!("inal-hidden-{}.txt", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        let uri = format!("file:///{}", file.to_string_lossy().replace('\\', "/").trim_start_matches('/').replace(' ', "%20"));
+        assert_eq!(hidden_target(&uri), Some(HiddenTarget::File(file.clone())));
+        assert_eq!(hidden_target(&uri.replace("file:///", "file://localhost/")), Some(HiddenTarget::File(file.clone())));
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(hidden_target(&uri), None);
+        assert!(runs_when_opened(Path::new(r"D:\test\marker.CMD")));
+        assert!(runs_when_opened(Path::new(r"C:\x\setup.exe")));
+        assert!(!runs_when_opened(Path::new(r"C:\x\notes.txt")));
+        assert!(!runs_when_opened(Path::new(r"C:\x\folder")));
     }
 
     #[test]

@@ -28,7 +28,7 @@ impl ShellKind {
 
 /// `path` ready to be typed into a shell of `kind`: left bare when it is safe, quoted otherwise.
 ///
-/// - Pwsh: single quotes, a `'` doubled.
+/// - Pwsh: single quotes, a `'` (and U+2018 to U+201B, which PowerShell reads as `'`) doubled.
 /// - Cmd: double quotes (a Windows path cannot hold `"`).
 /// - Posix: backslashes become `/` (Git Bash and MSYS read `C:/x`), single quotes, a `'` written `'\''`. WSL wants
 ///   `/mnt/c/...`: see [`wsl_path`].
@@ -39,7 +39,16 @@ pub fn quote_path(path: &Path, kind: ShellKind) -> String {
             if s.chars().all(|c| c.is_alphanumeric() || "\\/:._-".contains(c)) && !s.starts_with('-') {
                 s.into_owned()
             } else {
-                format!("'{}'", s.replace('\'', "''"))
+                // PowerShell reads U+2018 to U+201B as single quotes too: each is doubled like `'`
+                let mut out = String::from("'");
+                for c in s.chars() {
+                    if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+                        out.push(c);
+                    }
+                    out.push(c);
+                }
+                out.push('\'');
+                out
             }
         }
         ShellKind::Cmd => {
@@ -96,6 +105,7 @@ mod tests {
         assert_eq!(q(r"C:\src\main.rs", ShellKind::Pwsh), r"C:\src\main.rs");
         assert_eq!(q(r"C:\My Files\a.txt", ShellKind::Pwsh), r"'C:\My Files\a.txt'");
         assert_eq!(q(r"C:\it's\$x", ShellKind::Pwsh), r"'C:\it''s\$x'");
+        assert_eq!(q("C:\\a\u{2019};Write-Output RAN;\u{2018}", ShellKind::Pwsh), "'C:\\a\u{2019}\u{2019};Write-Output RAN;\u{2018}\u{2018}'");
         assert_eq!(q(r"C:\a(1)", ShellKind::Pwsh), r"'C:\a(1)'");
         assert_eq!(q(r"C:\Masaüstü", ShellKind::Pwsh), r"C:\Masaüstü");
     }

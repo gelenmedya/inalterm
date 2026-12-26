@@ -1167,7 +1167,7 @@ impl Workspace {
 
     fn on_tree(&mut self, _: &Entity<FileTree>, e: &FileTreeEvent, window: &mut Window, cx: &mut Context<Self>) {
         match e {
-            FileTreeEvent::OpenFile(p) => self.open_file(p, cx),
+            FileTreeEvent::OpenFile(p) => self.open_file(p, false, cx),
             FileTreeEvent::OpenTerminalHere(p) => self.open_terminal(None, Some(p.clone()), window, cx),
             FileTreeEvent::Copy(text) => inal_term::copy(text.clone(), cx),
             FileTreeEvent::InsertPath(p) => {
@@ -1286,7 +1286,7 @@ impl Workspace {
                 }
                 cx.notify();
             }
-            TerminalEvent::OpenPath(p) => self.open_file(p, cx),
+            TerminalEvent::OpenPath(p) => self.open_file(p, true, cx),
             TerminalEvent::CommandFinished(code) => {
                 let (is_agent, dur, title) = {
                     let t = term.read(cx);
@@ -1348,9 +1348,10 @@ impl Workspace {
         sound::play(&s.notification_sound, cue);
     }
 
-    /// A file from the tree or a ctrl-click: in `$EDITOR` (typed into the active terminal) when that is set, else
-    /// with the program Windows has for it. A folder becomes the tree's root.
-    fn open_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+    /// A file from the tree or (`from_output`) a ctrl-click: in `$EDITOR` (typed into the active terminal) when that
+    /// is set, else with the program Windows has for it; a program or script clicked in the output is only shown in
+    /// the file manager. A folder becomes the tree's root.
+    fn open_file(&mut self, path: &Path, from_output: bool, cx: &mut Context<Self>) {
         if path.is_dir() {
             // with the file tree in view it shows the folder; with it closed a click on a folder did nothing that
             // could be seen, so the folder opens in the file manager
@@ -1367,6 +1368,9 @@ impl Workspace {
             let quoted = typed_paths(&t, &[path.to_path_buf()], cx);
             let line = format!("{} {}\r", editor.trim(), quoted.trim_end());
             t.update(cx, |t, cx| t.send_text(&line, cx));
+        } else if from_output && inal_term::runs_when_opened(path) {
+            // a program or a script named in the output (or behind a link in it) is shown, not run
+            cx.reveal_path(path);
         } else {
             cx.open_with_system(path);
         }
@@ -3047,6 +3051,20 @@ fn make_extensions(window: &mut Window, cx: &mut App) -> (Box<dyn PaneItem>, Mad
     (Box::new(item), Made::Extensions(view))
 }
 
+/// A folder on a network share other than WSL's. Looking at it waits for the server: a saved tab in one that cannot
+/// be reached held the window for seconds at every start, so such a tab starts in the home folder.
+fn on_another_computer(path: &Path) -> bool {
+    let s = path.as_os_str().to_string_lossy().replace('/', "\\");
+    let Some(mut rest) = s.strip_prefix("\\\\") else { return false };
+    // `\\?\C:\x` is a local path written long; `\\?\UNC\server\share` a network one
+    if let Some(long) = rest.strip_prefix("?\\").or_else(|| rest.strip_prefix(".\\")) {
+        let Some(unc) = long.get(..4).filter(|p| p.eq_ignore_ascii_case("UNC\\")).map(|_| &long[4..]) else { return false };
+        rest = unc;
+    }
+    let host = rest.split('\\').next().unwrap_or("").to_ascii_lowercase();
+    host != "wsl.localhost" && host != "wsl$"
+}
+
 /// An item from a saved layout. A terminal whose folder is gone starts in the home folder.
 fn make_saved(key: &str, made: &Rc<std::cell::RefCell<Vec<Made>>>, window: &mut Window, cx: &mut App) -> Option<Box<dyn PaneItem>> {
     let (item, m) = match parse_key(key)? {
@@ -3055,7 +3073,7 @@ fn make_saved(key: &str, made: &Rc<std::cell::RefCell<Vec<Made>>>, window: &mut 
             make_terminal(
                 SpawnOptions {
                     shell,
-                    cwd: cwd.filter(|c| c.is_dir()),
+                    cwd: cwd.filter(|c| !on_another_computer(c) && c.is_dir()),
                     attach: session,
                     name,
                     tab_color: color.map(|hex| rgb(hex).into()),

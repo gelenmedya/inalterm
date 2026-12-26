@@ -536,17 +536,19 @@ fn control_byte(key: char, shift: bool) -> Option<u8> {
 }
 
 /// Text pasted into the terminal: line ends as the shell expects them (CR), wrapped in bracketed-paste markers when the
-/// program asked for them. Escape characters inside are removed so a paste cannot end the bracket early.
+/// program asked for them. Control characters other than tab and line ends are removed, with or without the markers:
+/// an escape in the text could end the bracket early, or be a key of its own (cmd takes a win32-input Enter in pasted
+/// text as Enter, past the warning about pasting several lines).
 pub fn paste_bytes(text: &str, mode: TermMode) -> Vec<u8> {
     let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
+    let clean: String = normalized.chars().filter(|&c| !c.is_control() || c == '\t' || c == '\r').collect();
     if mode.contains(TermMode::BRACKETED_PASTE) {
-        let clean: String = normalized.chars().filter(|&c| c != '\x1b' && c != '\u{9b}').collect();
         let mut out = b"\x1b[200~".to_vec();
         out.extend_from_slice(clean.as_bytes());
         out.extend_from_slice(b"\x1b[201~");
         out
     } else {
-        normalized.into_bytes()
+        clean.into_bytes()
     }
 }
 
@@ -692,6 +694,9 @@ mod tests {
     fn paste_brackets_and_normalizes() {
         assert_eq!(paste_bytes("a\r\nb\n", TermMode::empty()), b"a\rb\r".to_vec());
         assert_eq!(paste_bytes("x\x1b[201~y", TermMode::BRACKETED_PASTE), b"\x1b[200~x[201~y\x1b[201~".to_vec());
+        // without the markers too: a win32-input Enter hidden in the text is not a key press
+        assert_eq!(paste_bytes("dir\x1b[13;28;13;1;0;1_", TermMode::empty()), b"dir[13;28;13;1;0;1_".to_vec());
+        assert_eq!(paste_bytes("a\tb\x03\x7f\u{9b}c", TermMode::empty()), b"a\tbc".to_vec());
     }
 
     fn kitty(key: &str, mods: &str, key_char: Option<&str>, flags: TermMode, ev: KeyEvent) -> Option<String> {

@@ -550,6 +550,11 @@ impl TerminalView {
         self.shell.as_ref()
     }
 
+    /// The shell's profile id ("pwsh", "cmd", "git-bash", "wsl:Ubuntu"…), empty when not known.
+    fn shell_id(&self) -> &str {
+        self.shell.as_ref().map_or("", |s| s.id.as_str())
+    }
+
     /// Whether this terminal runs inside WSL.
     pub fn is_wsl(&self) -> bool {
         self.shell.as_ref().is_some_and(|s| s.id == "wsl" || s.id.starts_with("wsl:"))
@@ -643,9 +648,9 @@ impl TerminalView {
             self.paste(&text, cx);
             return;
         }
-        let is_wsl = self.is_wsl();
+        let shell = self.shell_id().to_string();
         match crate::clip::read_other() {
-            Some(crate::clip::Other::Files(paths)) => self.paste(&crate::clip::quote_paths_for(&paths, is_wsl), cx),
+            Some(crate::clip::Other::Files(paths)) => self.paste(&crate::clip::quote_paths_for(&paths, &shell), cx),
             Some(image) => {
                 let started = Instant::now();
                 let task = cx.background_executor().spawn(async move { crate::clip::save_png(image) });
@@ -653,8 +658,8 @@ impl TerminalView {
                     Ok(path) => {
                         log::info!("pasted image saved in {:?}: {}", started.elapsed(), path.display());
                         let _ = this.update(cx, |this, cx| {
-                            let wsl = this.is_wsl();
-                            this.paste(&crate::clip::quote_paths_for(&[path], wsl), cx);
+                            let shell = this.shell_id().to_string();
+                            this.paste(&crate::clip::quote_paths_for(&[path], &shell), cx);
                         });
                     }
                     Err(e) => log::warn!("could not paste the image: {e}"),
@@ -1308,7 +1313,8 @@ impl TerminalView {
                 }
             }
             EngineEvent::LinuxCwd(linux_path) => {
-                if let Some(distro) = self.wsl_distro() {
+                // (a ".." could climb out of the distro's share to another server)
+                if let Some(distro) = self.wsl_distro().filter(|_| !linux_path.split('/').any(|part| part == "..")) {
                     let rel = linux_path.trim_start_matches('/').replace('/', "\\");
                     let unc = if rel.is_empty() {
                         PathBuf::from(format!(r"\\wsl.localhost\{distro}"))
@@ -2558,8 +2564,8 @@ impl TerminalView {
             return None;
         }
         let cols = grid.columns();
-        // an OSC 8 hyperlink
-        if let Some(link) = grid[pt].hyperlink() {
+        // an OSC 8 hyperlink; one whose target is not opened (see `links::hidden_target`) is read as its text
+        if let Some((link, hidden)) = grid[pt].hyperlink().and_then(|l| links::hidden_target(l.uri()).map(|h| (l, h))) {
             let id = link.clone();
             let (mut s, mut e) = (pt, pt);
             while s.column.0 > 0 && grid[GridPoint::new(s.line, s.column - 1)].hyperlink().as_ref() == Some(&id) {
@@ -2568,7 +2574,11 @@ impl TerminalView {
             while e.column.0 + 1 < cols && grid[GridPoint::new(e.line, e.column + 1)].hyperlink().as_ref() == Some(&id) {
                 e.column += 1;
             }
-            return Some(HoverLink { start: s, end: e, target: LinkTarget::Url(link.uri().to_string()) });
+            let target = match hidden {
+                links::HiddenTarget::Web(url) => LinkTarget::Url(url),
+                links::HiddenTarget::File(path) => LinkTarget::Path(path),
+            };
+            return Some(HoverLink { start: s, end: e, target });
         }
         // the logical line around the point (rows joined by wrapping), as characters with their cells
         let mut first = pt.line;
@@ -2709,6 +2719,11 @@ impl TerminalView {
             Some((t, result)) if *t == token => result.clone(),
             _ => {
                 let result = match candidate {
+                    // a file: address opens like a path, never as an address Windows would run
+                    Candidate::Url(u) if u.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("file://")) => match links::hidden_target(&u) {
+                        Some(links::HiddenTarget::File(path)) => Some(LinkTarget::Path(path)),
+                        _ => None,
+                    },
                     Candidate::Url(u) => Some(LinkTarget::Url(u)),
                     Candidate::Web(a) => Some(
                         links::resolve_path(&a, self.cwd.as_deref()).map(LinkTarget::Path).unwrap_or_else(|| LinkTarget::Url(format!("https://{a}"))),

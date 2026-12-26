@@ -42,6 +42,7 @@ pub use osc::ShellMark;
 pub use shells::{ShellProfile, detect_shells, install_wsl_integration, pick_shell};
 pub use view::{TerminalView, format_duration};
 pub use clip::{copy, paste_dir};
+pub use links::runs_when_opened;
 
 /// Terminal actions, for the command palette and key bindings ("Terminal" key context). The usual keys (ctrl-shift-c,
 /// ctrl-v, ctrl-shift-f, shift-pageup...) work without binding these.
