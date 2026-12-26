@@ -19,6 +19,7 @@ pub static TR: &[(&str, &str)] = &[
     ("Show hidden files", "Gizli dosyaları göster"),
     ("Hide hidden files", "Gizli dosyaları gizle"),
     ("Follow the terminal's folder", "Terminalin klasörünü izle"),
+    ("Switch drive", "Sürücü değiştir"),
     ("This folder is empty", "Bu klasör boş"),
     ("Can't read this folder", "Bu klasör okunamıyor"),
     ("Couldn't rename", "Yeniden adlandırılamadı"),

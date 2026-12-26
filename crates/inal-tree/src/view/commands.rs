@@ -19,6 +19,21 @@ use crate::{FileTreeEvent, fsops};
 /// A row of the tree's menu: its command, icon, label and key hint (`None` in the list is a separator).
 type MenuItem = (Cmd, IconName, &'static str, Option<&'static str>);
 
+fn menu_row(i: usize, hover_bg: Hsla, hover_fg: Hsla, p: &Palette) -> Stateful<Div> {
+    div()
+        .id(("file-tree-menu-item", i))
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .h(px(28.))
+        .mx(px(4.))
+        .px(px(8.))
+        .rounded(px(6.))
+        .text_color(p.text)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+}
+
 impl FileTree {
     pub(super) fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
         if self.editing.is_some() || self.model.is_empty() {
@@ -370,8 +385,15 @@ impl FileTree {
         let now = self.tick();
         let mut shown = Motion::at(springs::LIVELY, 0.);
         shown.set_target(1., now, inal_ui::motion::animate(cx));
-        self.menu = Some(TreeMenu { pos, target, shown });
+        self.menu = Some(TreeMenu { pos, target, drives: Vec::new(), shown });
         cx.notify();
+    }
+
+    pub(super) fn open_drives(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        self.open_menu(pos, None, cx);
+        if let Some(menu) = &mut self.menu {
+            menu.drives = fsops::drives();
+        }
     }
 
     fn menu_items(target: Option<&Entry>) -> Vec<Option<MenuItem>> {
@@ -430,7 +452,21 @@ impl FileTree {
                 this.menu = None;
                 cx.notify();
             }));
-        for (i, item) in Self::menu_items(menu.target.as_deref()).into_iter().enumerate() {
+        for (i, drive) in menu.drives.iter().enumerate() {
+            let root = drive.clone();
+            list = list.child(
+                menu_row(i, p.hover, p.text, p)
+                    .child(icon(IconName::HardDrive, px(14.), p.text_secondary))
+                    .child(drive.display().to_string())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.menu = None;
+                        this.set_root(root.clone(), cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        let items = if menu.drives.is_empty() { Self::menu_items(menu.target.as_deref()) } else { Vec::new() };
+        for (i, item) in items.into_iter().enumerate() {
             let Some((cmd, glyph, label, keys)) = item else {
                 list = list.child(div().my(px(4.)).mx(px(10.)).h(px(1.)).bg(p.divider));
                 continue;
@@ -439,18 +475,7 @@ impl FileTree {
             let target = menu.target.clone();
             let (hover_bg, hover_fg) = if danger { (Hsla { a: 0.14, ..p.danger }, p.danger) } else { (p.hover, p.text) };
             list = list.child(
-                div()
-                    .id(("file-tree-menu-item", i))
-                    .flex()
-                    .items_center()
-                    .gap(px(9.))
-                    .h(px(28.))
-                    .mx(px(4.))
-                    .px(px(8.))
-                    .rounded(px(6.))
-                    .text_color(p.text)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                menu_row(i, hover_bg, hover_fg, p)
                     .child(icon(glyph, px(14.), if danger { p.danger } else { p.text_secondary }))
                     .child(div().flex_1().truncate().child(label))
                     .when_some(keys, |d, k| d.child(div().text_color(p.text_tertiary).child(kbd_hint(k))))

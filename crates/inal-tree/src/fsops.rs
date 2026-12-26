@@ -34,6 +34,19 @@ pub fn read_dir_entries(dir: &Path) -> io::Result<Vec<Entry>> {
     Ok(out)
 }
 
+/// The drives' roots (`C:\`, `D:\`), asked of Windows without touching the disks.
+pub fn drives() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    let mask = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
+    #[cfg(not(windows))]
+    let mask = 0;
+    drives_of(mask)
+}
+
+fn drives_of(mask: u32) -> Vec<PathBuf> {
+    (b'A'..=b'Z').filter(|l| mask & (1 << (l - b'A')) != 0).map(|l| PathBuf::from(format!("{}:\\", l as char))).collect()
+}
+
 /// Why a name typed for a new or renamed item cannot be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NameError {
@@ -211,8 +224,8 @@ pub fn relative(path: &Path, root: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{NameError, check_name, create, read_dir_entries, relative, rename};
-    use std::path::Path;
+    use super::{NameError, check_name, create, drives_of, read_dir_entries, relative, rename};
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn names() {
@@ -230,6 +243,12 @@ mod tests {
         assert_eq!(relative(Path::new("r/a/b.txt"), Path::new("r")), Path::new("a/b.txt").to_string_lossy());
         assert_eq!(relative(Path::new("r"), Path::new("r")), ".");
         assert_eq!(relative(Path::new("q/x"), Path::new("r")), Path::new("q/x").to_string_lossy());
+    }
+
+    #[test]
+    fn a_drive_for_each_bit() {
+        assert_eq!(drives_of(0b1100), [PathBuf::from("C:\\"), PathBuf::from("D:\\")]);
+        assert_eq!(drives_of(1 << 25), [PathBuf::from("Z:\\")]);
     }
 
     #[test]

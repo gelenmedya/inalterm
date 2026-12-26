@@ -125,6 +125,8 @@ struct TreeMenu {
     pos: Point<Pixels>,
     /// None: the root folder (a click on empty space).
     target: Option<Arc<Entry>>,
+    /// The drives to choose from, in place of the commands (the header's drive button).
+    drives: Vec<PathBuf>,
     shown: Motion,
 }
 

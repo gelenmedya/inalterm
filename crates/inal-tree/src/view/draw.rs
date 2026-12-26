@@ -308,6 +308,15 @@ impl FileTree {
                     .flex_none()
                     .items_center()
                     .opacity(a)
+                    .when(cfg!(windows), |d| {
+                        d.child(
+                            icon_button("tree-drives", IconName::HardDrive)
+                                .size(s)
+                                .see_through()
+                                .when(self.menu.is_none(), |b| b.tooltip(t!("Switch drive")))
+                                .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| this.open_drives(ev.position(), cx))),
+                        )
+                    })
                     .child(
                         icon_button("tree-follow", IconName::LocateFixed)
                             .size(s)
