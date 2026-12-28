@@ -10,6 +10,7 @@ mod glass;
 mod i18n_tr;
 mod items;
 mod keys;
+mod notices;
 mod palette;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod quake;
@@ -89,6 +90,7 @@ fn main() {
         inal_ui::theme::init(&first, look::is_dark(cx.window_appearance()), cx);
         inal_zed::init(cx);
         shells::init(cx);
+        cx.set_global(notices::Notices::default());
         keys::bind_keys(cx);
         #[cfg(target_os = "macos")]
         keys::set_menus(cx);

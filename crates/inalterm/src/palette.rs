@@ -12,6 +12,7 @@ use std::ops::Range;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use inal_term::TerminalView;
 use inal_ui::icons::{IconName, icon};
 use inal_ui::motion::{Clock, Motion, Spring, springs};
 use inal_ui::widgets::kbd_hint;
@@ -59,6 +60,9 @@ pub enum Cmd {
     Open(Mode),
     /// Name the active tab ("" goes back to the program's title).
     RenameTab(String),
+    /// Go to this terminal's tab, in whichever window it is.
+    GoTo(WeakEntity<TerminalView>),
+    ClearNotifications,
 }
 
 impl Clone for Cmd {
@@ -70,6 +74,8 @@ impl Clone for Cmd {
             Cmd::IconTheme(s) => Cmd::IconTheme(s.clone()),
             Cmd::Open(m) => Cmd::Open(*m),
             Cmd::RenameTab(s) => Cmd::RenameTab(s.clone()),
+            Cmd::GoTo(t) => Cmd::GoTo(t.clone()),
+            Cmd::ClearNotifications => Cmd::ClearNotifications,
         }
     }
 }
@@ -82,6 +88,8 @@ pub enum Mode {
     Shells,
     /// A name for the active tab: what is typed is the name.
     Rename,
+    /// The notifications not looked at yet.
+    Notifications,
 }
 
 /// One line of a list.
@@ -388,6 +396,7 @@ fn placeholder(mode: Mode) -> &'static str {
         Mode::IconThemes => t!("Select an icon theme"),
         Mode::Shells => t!("Open a new tab with"),
         Mode::Rename => t!("A name for this tab (empty: the program's title)"),
+        Mode::Notifications => t!("Go to a notification"),
     }
 }
 
@@ -492,6 +501,7 @@ impl Render for Palette {
             Mode::IconThemes => Some(t!("Icon theme")),
             Mode::Shells => Some(t!("New tab")),
             Mode::Rename => Some(t!("Rename tab")),
+            Mode::Notifications => Some(t!("Notifications")),
         };
         let count = self.hits.len();
         let shadow = BoxShadow {

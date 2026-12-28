@@ -934,7 +934,7 @@ fn empty_state(title: &str, text: &str, action: Option<AnyElement>, p: &Palette)
 }
 
 /// "just now", "5 min ago", "3 h ago", "2 days ago".
-fn ago(at: u64) -> String {
+pub fn ago(at: u64) -> String {
     let s = crate::registry::now_secs().saturating_sub(at);
     let n = |v: u64| v.to_string();
     match s {
