@@ -21,7 +21,7 @@ use inal_zed::{ExtensionsPage, IconTheme, ZedStore};
 
 use crate::glass::{Glass, Poll};
 use crate::items::{PageItem, Saved, TermHost, TerminalItem, parse_key, typed_paths};
-use crate::keys;
+use crate::{keys, notices};
 use crate::palette::{Cmd, Mode, Palette, PaletteEvent, Row};
 use crate::settings_page::{SettingsEvent, SettingsPage};
 use crate::{shells, sound};
@@ -345,8 +345,10 @@ impl Workspace {
                 && let Some(t) = this.active_terminal(cx)
             {
                 t.update(cx, |t, cx| t.mark_seen(cx));
+                notices::seen(t.entity_id(), cx);
             }
         }));
+        subs.push(cx.observe_global::<notices::Notices>(|_, cx| cx.notify()));
         subs.push(cx.observe_global_in::<Theme>(window, |this, window, cx| {
             this.sync_backdrop(window, cx);
             cx.notify();
@@ -853,6 +855,9 @@ impl Workspace {
         let Some(term) = self.active_terminal(cx) else { return };
         let changed = self.current.as_ref().and_then(|w| w.upgrade()).is_none_or(|c| c != term);
         self.current = Some(term.downgrade());
+        if window.is_window_active() {
+            notices::seen(term.entity_id(), cx);
+        }
         if changed && let Some(cwd) = term.read(cx).cwd() {
             self.tree.update(cx, |tree, cx| tree.follow_cwd(cwd, cx));
         }
@@ -1254,6 +1259,8 @@ impl Workspace {
                 }
                 // a toast for a terminal the user is not looking at (the one in front shows it itself)
                 if !(is_active && window_active) {
+                    let text = [title.as_str(), body.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(": ");
+                    note(term, &text, IconName::Bell, cx);
                     let toast_title: SharedString = if title.is_empty() { term.read(cx).title() } else { title.clone().into() };
                     self.push_toast(toast_title, body.clone(), ToastKind::Info, Some(term.downgrade()), None, cx);
                 }
@@ -1282,6 +1289,9 @@ impl Workspace {
                     entry.last_cue = cue;
                     should_play = cue.is_some();
                 }
+                if should_play && cue == Some(sound::Cue::Waiting) && !(is_active && window.is_window_active()) {
+                    note(term, t!("Agent waiting"), IconName::Bell, cx);
+                }
                 if should_play && let Some(cue) = cue {
                     self.play_cue(cue, is_active, window, cx);
                 }
@@ -1305,6 +1315,7 @@ impl Workspace {
                         if ok { t!("Command finished ({dur})") } else { t!("Command failed ({dur})") },
                         &[("dur", &dur_str)],
                     );
+                    note(term, &msg, if ok { IconName::Check } else { IconName::X }, cx);
                     self.push_toast(title, msg, if ok { ToastKind::Success } else { ToastKind::Error }, Some(term.downgrade()), None, cx);
                     self.play_cue(if ok { sound::Cue::Done } else { sound::Cue::Error }, is_active, window, cx);
                     if !window_active {
@@ -1582,6 +1593,33 @@ impl Workspace {
                     self.save_soon(cx);
                 }
             }
+            Cmd::GoTo(term) => self.go_to(&term, window, cx),
+            Cmd::ClearNotifications => notices::clear(cx),
+        }
+    }
+
+    /// Shows a terminal's tab, in this window or another one.
+    fn go_to(&mut self, term: &WeakEntity<TerminalView>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(term) = term.upgrade() else { return };
+        // the palette that is closing gives the keyboard to the tab in front, not back to the one it came from
+        self.palette_return = None;
+        if self.live_terms().any(|(_, t)| t == term) {
+            self.activate_terminal(&term, window, cx);
+            return;
+        }
+        let me = window.window_handle();
+        let windows = cx.global::<crate::handoff::Workspaces>().0.clone();
+        for (handle, ws) in windows.into_iter().filter(|(h, _)| *h != me) {
+            let Some(ws) = ws.upgrade().filter(|ws| ws.read(cx).live_terms().any(|(_, t)| t == term)) else { continue };
+            #[cfg(windows)]
+            if ws.read(cx).quake {
+                crate::quake::bring(cx);
+            }
+            let _ = handle.update(cx, |_, window, cx| {
+                ws.update(cx, |ws, cx| ws.activate_terminal(&term, window, cx));
+                window.activate_window();
+            });
+            return;
         }
     }
 
@@ -1602,12 +1640,32 @@ impl Workspace {
 
 }
 
+/// Keeps a notification for the status bar's bell.
+fn note(term: &Entity<TerminalView>, text: &str, icon: IconName, cx: &mut App) {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ").into();
+    notices::add(notices::Notice { term: term.downgrade(), text, icon, at: inal_zed::now_secs() }, cx);
+}
+
 fn palette_rows(mode: Mode, cx: &App) -> Vec<Row> {
         match mode {
             Mode::Commands => command_rows(cx),
             Mode::Shells => shell_rows(cx),
             // the palette makes its own row from what is typed
             Mode::Rename => Vec::new(),
+            Mode::Notifications => {
+                let mut rows: Vec<Row> = notices::list(cx)
+                    .filter_map(|n| {
+                        let tab = n.term.upgrade()?.read(cx).title();
+                        let mut r = Row::new(format!("{tab} · {}", n.text), n.icon, Cmd::GoTo(n.term.clone()));
+                        r.note = Some(inal_zed::ago(n.at).into());
+                        Some(r)
+                    })
+                    .collect();
+                if !rows.is_empty() {
+                    rows.push(Row::new(t!("Clear all"), IconName::Eraser, Cmd::ClearNotifications));
+                }
+                rows
+            }
             Mode::Themes => {
                 let applied = inal_zed::applied_theme(cx);
                 let mut rows = vec![{
@@ -2820,7 +2878,7 @@ impl Workspace {
         row.into_any_element()
     }
 
-    fn render_status_bar(&self, cx: &App) -> AnyElement {
+    fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::get(cx);
         let p = *theme.palette();
         let term = self.active_terminal(cx);
@@ -2847,6 +2905,7 @@ impl Workspace {
                 _ => t!("Solid").into(),
             }
         };
+        let unseen = notices::list(cx).count();
         let dot = || div().size(px(3.)).rounded_full().bg(p.text_tertiary).opacity(0.6);
         div()
             .flex()
@@ -2883,6 +2942,25 @@ impl Workspace {
                     .flex_none()
                     .items_center()
                     .gap(px(8.))
+                    .when(unseen > 0, |d| {
+                        d.child(
+                            div()
+                                .id("notifications")
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .h(px(18.))
+                                .px(px(5.))
+                                .rounded(px(4.))
+                                .text_color(p.text)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(p.hover))
+                                .child(icon(IconName::Bell, px(11.), p.accent))
+                                .child(unseen.to_string())
+                                .tooltip(|window, cx| inal_ui::widgets::tooltip(t!("Notifications").into(), None, window, cx))
+                                .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(Mode::Notifications, window, cx))),
+                        )
+                    })
                     .when_some(exit_code, |d, code| {
                         let ok = code == 0;
                         let col = if ok { Hsla { h: 145.0 / 360.0, s: 0.55, l: 0.52, a: 1.0 } } else { p.danger };
@@ -3174,6 +3252,8 @@ fn command_rows(cx: &App) -> Vec<Row> {
         Row::new(t!("Move tab right"), IconName::ChevronsRight, a(Box::new(keys::MoveTabRight))).maybe_keys(hk("move_tab_right")),
         Row::new(t!("Move tab to new window"), IconName::AppWindow, a(Box::new(keys::MoveTabToNewWindow))).maybe_keys(hk("move_tab_new_window")).keywords("move tab detach pop out window"),
         Row::new(t!("Move tab to other window"), IconName::AppWindow, a(Box::new(keys::MoveTabToOtherWindow))).maybe_keys(hk("move_tab_other_window")).keywords("move tab transfer send other window"),
+        Row::new(t!("Notifications"), IconName::Bell, Cmd::Open(Mode::Notifications)).keywords("notifications unseen list bell"),
+        Row::new(t!("Go to the latest notification"), IconName::Bell, a(Box::new(keys::LatestNotification))).maybe_keys(hk("latest_notification")).keywords("notification jump unseen"),
         Row::new(t!("Maximize pane"), IconName::Maximize2, a(Box::new(keys::ToggleZoom))).maybe_keys(hk("toggle_zoom")).keywords("zoom maximize restore"),
         Row::new(t!("Even out panes"), IconName::Columns2, a(Box::new(keys::Equalize))).maybe_keys(hk("equalize")).keywords("equalize balance sizes"),
         Row::new(t!("Toggle file tree"), names::SIDEBAR, a(Box::new(keys::ToggleSidebar))).maybe_keys(hk("toggle_sidebar")).keywords("sidebar explorer"),
@@ -3338,6 +3418,12 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &keys::FocusFileTree, window, cx| this.focus_tree(window, cx)))
             .on_action(cx.listener(|this, _: &keys::OpenSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &keys::RenameTab, window, cx| this.rename_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::LatestNotification, window, cx| {
+                let latest = notices::list(cx).next().map(|n| n.term.clone());
+                if let Some(term) = latest {
+                    this.go_to(&term, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &keys::NewAdminWindow, _, cx| {
                 let cwd = this.active_terminal(cx).and_then(|t| t.read(cx).cwd());
                 if let Err(e) = crate::admin::open_elevated(cwd.as_deref()) {

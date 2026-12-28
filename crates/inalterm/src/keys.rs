@@ -55,6 +55,8 @@ gpui_kit::actions!(
         Quit,
         /// Gives the active tab a name of its own.
         RenameTab,
+        /// Goes to the tab of the newest notification not looked at yet.
+        LatestNotification,
         /// Opens a window whose shells run as administrator (Windows asks first).
         NewAdminWindow,
         /// Restarts inalterm; running programs keep running.
@@ -162,6 +164,7 @@ pub const SPECS: &[BindingSpec] = &[
     spec!("move_tab_right", "Move tab right", "ctrl-shift-pagedown", [], CONTEXT, MoveTabRight),
     spec!("move_tab_new_window", "Move tab to new window", "", [], CONTEXT, MoveTabToNewWindow),
     spec!("move_tab_other_window", "Move tab to other window", "", [], CONTEXT, MoveTabToOtherWindow),
+    spec!("latest_notification", "Go to the latest notification", "", [], CONTEXT, LatestNotification),
     spec!("toggle_zoom", "Maximize pane", os!("cmd-shift-enter", "ctrl-shift-enter"), [], CONTEXT, ToggleZoom),
     spec!("equalize", "Even out panes", "", [], CONTEXT, Equalize),
     spec!("toggle_sidebar", "Toggle file tree", os!("cmd-b", "ctrl-shift-b"), os!(&[], &["ctrl-b"]), CONTEXT, ToggleSidebar),

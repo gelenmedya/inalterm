@@ -316,6 +316,11 @@ mod windows_only {
         }
     }
 
+    /// Shows the window for a notification of one of its tabs.
+    pub fn bring(cx: &mut App) {
+        cx.spawn(async move |cx| reveal(cx)).detach();
+    }
+
     /// Shows the window if there is one and it is hidden.
     fn reveal(cx: &mut AsyncApp) {
         if let Some((handle, hwnd)) = current(cx)

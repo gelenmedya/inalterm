@@ -27,7 +27,8 @@ use gpui_kit::{App, SharedString};
 pub use icon_image::icon_img;
 pub use icon_theme::IconTheme;
 pub use custom::{Draft, Role};
-pub use page::{ExtensionsPage, theme_thumb};
+pub use page::{ExtensionsPage, ago, theme_thumb};
+pub use registry::now_secs;
 pub use store::{
     BUILTIN_ID, CatalogStatus, IconThemeEntry, Op, ThemeEntry, USER_ID, ZedStore, active_icon_theme, applied_theme,
     apply_icon_theme, apply_theme, delete_user_theme, draft_of, ensure_catalog, free_name, install, installed_icon_themes,
