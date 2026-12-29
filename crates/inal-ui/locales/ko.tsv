@@ -279,3 +279,66 @@ A shortcut shows and hides a terminal at the top of the screen, from any program
 Drop-down shortcut	드롭다운 단축키
 Another program already uses this shortcut	다른 프로그램이 이미 이 단축키를 사용 중입니다
 Switch drive	드라이브 전환
+Dynamic tab titles	동적 탭 제목
+Tabs show the running command or the folder; off, the shell's name	탭에 실행 중인 명령 또는 폴더를 표시합니다. 끄면 셸 이름을 표시합니다.
+Shortcuts	단축키
+Unbound	미지정
+Press keys… (Esc cancels, Backspace clears)	키를 누르세요… (Esc: 취소, Backspace: 지우기)
+Reset to default	기본값으로 재설정
+Reset all	모두 재설정
+Also used by "{action}"	"{action}"에서도 사용 중
+Use Ctrl or Alt with the key (F1–F24 work alone)	Ctrl 또는 Alt와 함께 누르세요(F1–F24는 단독 사용 가능).
+Reopen closed tab	닫은 탭 다시 열기
+Notifications	알림
+Notification sound	알림음
+Played for agent alerts and terminal bells	에이전트 알림과 터미널 벨이 울릴 때 재생합니다.
+Chime	차임
+Ping	핑
+Bell	벨
+Test	테스트
+Agent finished	에이전트 작업 완료
+When an agent completes or fails a task	에이전트가 작업을 완료하거나 실패했을 때
+Agent waiting	에이전트 대기 중
+When an agent needs input or approval	에이전트가 입력이나 승인을 기다릴 때
+Terminal bell & notifications	터미널 벨 및 알림
+BEL and OSC 9 / 777 / 99 notifications	BEL 및 OSC 9 / 777 / 99 알림
+Only in background	백그라운드에서만
+Mute when the tab and window are active	탭과 창이 활성 상태일 때 음소거합니다.
+Previous command	이전 명령
+Next command	다음 명령
+Copy last command output	마지막 명령 출력 복사
+Export terminal output	터미널 출력 내보내기
+Last command succeeded (exit code 0)	마지막 명령 성공(종료 코드 0)
+Last command exit code: 127 (command not found)	마지막 명령 종료 코드: 127(명령을 찾을 수 없음)
+Last command exit code: 126 (permission denied / not executable)	마지막 명령 종료 코드: 126(권한 거부 또는 실행 불가)
+Last command exit code: 130 (interrupted with Ctrl+C)	마지막 명령 종료 코드: 130(Ctrl+C로 중단됨)
+Last command exit code: {code}	마지막 명령 종료 코드: {code}
+Install WSL shell integration	WSL 셸 통합 설치
+WSL shell integration	WSL 셸 통합
+Adds OSC 7 folder tracking & OSC 133 prompt marks to zsh/bash	zsh/bash에 OSC 7 폴더 추적 및 OSC 133 프롬프트 표시를 추가합니다.
+Install for {distro}	{distro}에 설치
+Duplicate tab	탭 복제
+Clear colour	색상 지우기
+Close other tabs	다른 탭 닫기
+Close tabs to the right	오른쪽 탭 닫기
+Close running tab?	실행 중인 탭을 닫을까요?
+"{name}" is still running. Close this tab anyway?	"{name}"이(가) 아직 실행 중입니다. 그래도 탭을 닫을까요?
+Right-click context menu	마우스 오른쪽 버튼 메뉴
+Off copies selection or pastes directly	끄면 선택한 내용을 복사하거나 바로 붙여넣습니다.
+Confirm closing busy tabs	실행 중인 탭을 닫기 전에 확인
+Ask before closing a tab with a running program or agent	프로그램이나 에이전트가 실행 중인 탭을 닫기 전에 확인합니다.
+Ctrl+A selects line in Unix shells	Unix 셸에서 Ctrl+A로 줄 선택
+Off sends Ctrl+A to bash/zsh as start of line	끄면 Ctrl+A를 bash/zsh에 전달하여 줄의 시작으로 이동합니다.
+Output saved	출력을 저장했습니다.
+settings.toml can't be read	settings.toml을 읽을 수 없습니다.
+Command finished ({dur})	명령 완료 ({dur})
+Command failed ({dur})	명령 실패 ({dur})
+Dangerous command ({pat}) — paste?	위험한 명령({pat})입니다. 붙여넣을까요?
+Paste without Enter	Enter 없이 붙여넣기
+Command ends with Enter — paste?	명령이 Enter로 끝납니다. 붙여넣을까요?
+Paste {n} lines?	{n}줄을 붙여넣을까요?
+Paste as-is	그대로 붙여넣기
+Copy output	출력 복사
+Invalid regex	잘못된 정규 표현식
+Match case	대소문자 구분
+Use regex	정규 표현식 사용
