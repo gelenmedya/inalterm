@@ -91,6 +91,8 @@ pub struct Settings {
     pub right_click_menu: bool,
     /// Ask for confirmation before closing a tab with a running process or active agent.
     pub confirm_close_busy: bool,
+    /// Close a tab when its shell ends: "graceful" (only with exit code 0), "always" or "never".
+    pub close_on_exit: String,
     /// Let Ctrl+A select the command line in Unix/WSL shells too (off sends Ctrl+A as start of line).
     pub ctrl_a_selects_line: bool,
     /// Enable coding font ligatures (`=>`, `!=`, `->`) in the terminal.
@@ -150,6 +152,7 @@ impl Default for Settings {
             sound_only_background: true,
             right_click_menu: false,
             confirm_close_busy: true,
+            close_on_exit: "graceful".into(),
             ctrl_a_selects_line: false,
             font_ligatures: false,
             dynamic_tab_titles: true,
@@ -212,6 +215,9 @@ impl Settings {
         if !matches!(self.new_tab_dir.as_str(), "active" | "home") {
             self.new_tab_dir = d.new_tab_dir;
         }
+        if !matches!(self.close_on_exit.as_str(), "graceful" | "always" | "never") {
+            self.close_on_exit = d.close_on_exit;
+        }
         self.shells.retain(|s| !s.program.trim().is_empty());
         self
     }
@@ -229,6 +235,15 @@ impl Settings {
             "extrabold" | "extra-bold" => 800.,
             "black" | "heavy" => 900.,
             n => n.parse::<f32>().ok().filter(|v| v.is_finite()).map_or(400., |v| v.clamp(100., 900.)),
+        }
+    }
+
+    /// Whether a tab closes when its shell ends with `code` (`None`: the code is not known).
+    pub fn closes_on_exit(&self, code: Option<i32>) -> bool {
+        match self.close_on_exit.as_str() {
+            "always" => true,
+            "never" => false,
+            _ => code == Some(0),
         }
     }
 
@@ -363,6 +378,19 @@ mod tests {
     fn font_weights() {
         let w = |v: &str| Settings { font_weight: v.into(), ..Default::default() }.font_weight_value();
         assert_eq!((w("Bold"), w("semibold"), w("normal"), w("650"), w("5000"), w("x")), (700., 600., 400., 650., 900., 400.));
+    }
+
+    #[test]
+    fn close_on_exit_by_code() {
+        let closes = |v: &str| {
+            let s = Settings::parse(&format!("close_on_exit = \"{v}\"")).unwrap();
+            [Some(0), Some(1), None].map(|code| s.closes_on_exit(code))
+        };
+        assert_eq!(closes("graceful"), [true, false, false]);
+        assert_eq!(closes("always"), [true, true, true]);
+        assert_eq!(closes("never"), [false, false, false]);
+        // anything else is the default
+        assert_eq!(closes("sometimes"), closes("graceful"));
     }
 
     #[test]

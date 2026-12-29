@@ -1225,7 +1225,12 @@ impl Workspace {
                 }
                 cx.notify();
             }
-            TerminalEvent::Exited(_) => cx.notify(),
+            TerminalEvent::Exited(code) => {
+                if !term.read(cx).failed_to_start() && Settings::get(cx).closes_on_exit(*code) {
+                    self.close_exited(term, window, cx);
+                }
+                cx.notify();
+            }
             TerminalEvent::Bell => {
                 let window_active = window.is_window_active();
                 if !(is_active && window_active) {
@@ -2409,6 +2414,31 @@ impl Workspace {
         self.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
         self.focus_close_question(window, cx);
         cx.notify();
+    }
+
+    /// Closes the tab of a terminal whose shell ended. The keyboard stays where it was, unless it was in that terminal.
+    fn close_exited(&mut self, term: &Entity<TerminalView>, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs: Vec<(PaneId, ItemId)> = {
+            let panes = self.panes.read(cx);
+            panes.panes().into_iter().flat_map(|p| panes.pane_items(p).into_iter().map(move |(i, _)| (p, i))).collect()
+        };
+        let Some((pane, item)) = tabs.into_iter().find(|(p, i)| self.terminal_for_item(*p, *i, cx).as_ref() == Some(term)) else {
+            return;
+        };
+        let in_term = term.read(cx).focus_handle(cx).contains_focused(window, cx);
+        let focused = window.focused(cx).filter(|h| !in_term && *h != self.focus_handle);
+        // a question about this tab has nothing left to ask
+        let asked = !self.pending_close.is_empty();
+        self.pending_close.retain(|p| p.item != item);
+        self.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
+        if !self.pending_close.is_empty() {
+            self.focus_close_question(window, cx);
+        } else if let Some(handle) = focused {
+            // after the focus the closing tab hands on
+            window.defer(cx, move |window, cx| handle.focus(window, cx));
+        } else if asked {
+            self.focus_terminal(window, cx);
+        }
     }
 
     /// Keeps the tab asked about, and the ones still to be asked about.

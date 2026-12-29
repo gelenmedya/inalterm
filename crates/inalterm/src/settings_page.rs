@@ -1527,6 +1527,13 @@ impl Render for SettingsPage {
         let copy_on_select = self.switch("copy-on-select", s.copy_on_select, |s| s.copy_on_select = !s.copy_on_select, cx);
         let right_click_menu = self.switch("right-click-menu", s.right_click_menu, |s| s.right_click_menu = !s.right_click_menu, cx);
         let confirm_close_busy = self.switch("confirm-close-busy", s.confirm_close_busy, |s| s.confirm_close_busy = !s.confirm_close_busy, cx);
+        let close_on_exit = self.segmented(
+            "close-on-exit",
+            &[("graceful", t!("Without an error")), ("always", t!("Always")), ("never", t!("Never"))],
+            &s.close_on_exit,
+            |s, v| s.close_on_exit = v.into(),
+            cx,
+        );
         let ctrl_a_selects_line = self.switch("ctrl-a-selects-line", s.ctrl_a_selects_line, |s| s.ctrl_a_selects_line = !s.ctrl_a_selects_line, cx);
         let new_tab_dir = self.segmented(
             "new-tab-dir",
@@ -1672,6 +1679,7 @@ impl Render for SettingsPage {
             r(self, t!("Dynamic tab titles"), Some(t!("Tabs show the running command or the folder; off, the shell's name")), dynamic_titles),
             r(self, t!("Right-click context menu"), Some(t!("Off copies selection or pastes directly")), right_click_menu),
             r(self, t!("Confirm closing busy tabs"), Some(t!("Ask before closing a tab with a running program or agent")), confirm_close_busy),
+            r(self, t!("Close tab when the shell ends"), Some(t!("Without an error: only when the exit code is 0")), close_on_exit),
             r(self, t!("Ctrl+A selects line in Unix shells"), Some(t!("Off sends Ctrl+A to bash/zsh as start of line")), ctrl_a_selects_line),
             r(self, t!("New tab folder"), Some(t!("Splits always stay in the active folder")), new_tab_dir),
             r(self, t!("Default shell"), Some(t!("What a new tab starts")), shell_chips),

@@ -1004,6 +1004,11 @@ impl TerminalView {
         self.exited
     }
 
+    /// The shell could not be started; the terminal shows why.
+    pub fn failed_to_start(&self) -> bool {
+        self.spawn_error.is_some()
+    }
+
     /// Starts the shell again (after it ended, or to start over).
     pub fn restart(&mut self, cx: &mut Context<Self>) {
         let size = self.engine.as_ref().map(|e| e.size());
