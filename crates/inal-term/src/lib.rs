@@ -110,6 +110,9 @@ pub struct SpawnOptions {
     pub name: Option<String>,
     /// Optional accent colour tag set by the user for this tab.
     pub tab_color: Option<gpui_kit::Hsla>,
+    /// Text written to the shell right after it starts: a command typed at the prompt
+    /// (`inalterm --cwd <dir> -- <command>`). Ends with `\r` to run.
+    pub initial_input: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]

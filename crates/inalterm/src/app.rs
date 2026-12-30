@@ -271,6 +271,8 @@ impl IconProvider for ZedIcons {
 pub enum Start {
     /// A terminal in this folder (rustyfiles' "open in inalterm", a second window).
     Folder(Option<PathBuf>),
+    /// A terminal in this folder with a command typed at its prompt (`--cwd <dir> -- <command>`).
+    Command { cwd: Option<PathBuf>, command: String },
     /// A tab detached from another inalterm window.
     Item { item: Box<dyn PaneItem>, at: Option<Point<Pixels>> },
     /// The saved layout, else a terminal in the home folder.
@@ -290,12 +292,13 @@ impl Workspace {
             Start::Layout { window, .. } => *window,
             _ => None,
         };
-        let (cwd, layout, detached_item) = match start {
-            Start::Folder(cwd) => (cwd.filter(|p| p.is_dir()), None, None),
-            Start::Item { item, .. } => (None, None, Some(item)),
-            Start::Restore => (None, state.layout.clone(), None),
-            Start::Layout { layout, .. } => (None, Some(layout), None),
-            Start::Quake(layout) => (None, layout, None),
+        let (cwd, layout, detached_item, mut first_command) = match start {
+            Start::Folder(cwd) => (cwd.filter(|p| p.is_dir()), None, None, None),
+            Start::Command { cwd, command } => (cwd.filter(|p| p.is_dir()), None, None, Some(command)),
+            Start::Item { item, .. } => (None, None, Some(item), None),
+            Start::Restore => (None, state.layout.clone(), None, None),
+            Start::Layout { layout, .. } => (None, Some(layout), None, None),
+            Start::Quake(layout) => (None, layout, None, None),
         };
         let detached_view = detached_item.as_ref().map(|i| i.view());
 
@@ -312,7 +315,11 @@ impl Workspace {
                     PaneGroup::from_layout(l, |key, window, cx| make_saved(key, &made, window, cx), window, cx)
                 });
                 restored.unwrap_or_else(|| {
-                    let (item, m) = make_terminal(SpawnOptions { cwd: Some(first_cwd), ..Default::default() }, window, cx);
+                    let (item, m) = make_terminal(SpawnOptions {
+                        cwd: Some(first_cwd),
+                        initial_input: first_command.take().map(|c| format!("{c}\r")).unwrap_or_default(),
+                        ..Default::default()
+                    }, window, cx);
                     made.borrow_mut().push(m);
                     PaneGroup::new(item, window, cx)
                 })

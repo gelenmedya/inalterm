@@ -324,6 +324,8 @@ impl TerminalView {
             });
         });
         let now = Instant::now();
+        // a command from the command line: typed into the shell as soon as it starts
+        let initial_input = opts.initial_input.clone().into_bytes();
         Self {
             focus_handle,
             opts,
@@ -340,7 +342,7 @@ impl TerminalView {
             font_size: None,
             engine: None,
             spawn_error: None,
-            pending_input: Vec::new(),
+            pending_input: initial_input,
             exited: None,
             exit_reported: false,
             _events: None,

@@ -72,10 +72,12 @@ fn main() {
     inal_ui::i18n::init(Some(&first.settings.language), args.lang.as_deref());
     inal_ui::i18n::add_turkish(i18n_tr::TR);
     let _ = LANG_ARG.set(args.lang.clone());
-    // rustyfiles' "open in inalterm" passes a folder: a fresh window there; else the last layout comes back
-    let start = match args.cwd.clone() {
-        Some(cwd) => app::Start::Folder(Some(cwd)),
-        None => app::Start::Restore,
+    // rustyfiles' "open in inalterm" passes a folder: a fresh window there; else the last layout comes back.
+    // `-- <command>` (a launcher's `inalterm --cwd x -- mimo -s ses_…`) runs a command in that first terminal.
+    let start = match (args.cwd.clone(), args.command.clone()) {
+        (cwd, Some(command)) => app::Start::Command { cwd, command },
+        (Some(cwd), None) => app::Start::Folder(Some(cwd)),
+        (None, None) => app::Start::Restore,
     };
     // windows a restart handed over (not when rustyfiles opens a folder: they wait for the next plain start)
     let handed_over = if matches!(start, app::Start::Restore) { handoff::take() } else { None };

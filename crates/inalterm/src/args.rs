@@ -11,6 +11,29 @@ pub struct Args {
     pub theme: Option<String>,
     /// The folder the first terminal and the file tree start in.
     pub cwd: Option<PathBuf>,
+    /// Everything after `--`: a command typed into the first terminal's shell once it starts.
+    pub command: Option<String>,
+}
+
+/// Joins the argv after `--` back into one line. A single argument is a whole command line
+/// already (a launcher passing `$cmd` as one string): typed verbatim, never re-quoted —
+/// `"mimo -s x"` would be printed as an expression by PowerShell instead of running.
+/// Several arguments are separate argv words: those with spaces get quoted.
+fn join_command(parts: &[String]) -> String {
+    if parts.len() == 1 {
+        return parts[0].clone();
+    }
+    parts
+        .iter()
+        .map(|p| {
+            if p.contains(' ') || p.contains('"') {
+                format!("\"{}\"", p.replace('"', "\\\""))
+            } else {
+                p.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
@@ -20,6 +43,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
         // macOS LaunchServices passes `-psn_0_...` when launching an app bundle from Finder/Spotlight/Dock.
         if a.starts_with("-psn_") {
             continue;
+        }
+        // `--` ends the options: the rest is a command for the first terminal (wt-style).
+        if a == "--" {
+            let rest: Vec<String> = it.collect();
+            if !rest.is_empty() {
+                out.command = Some(join_command(&rest));
+            }
+            break;
         }
         if !a.starts_with("--") {
             if out.cwd.is_none() && !a.is_empty() {
@@ -58,6 +89,26 @@ mod tests {
         assert_eq!(a.lang.as_deref(), Some("tr"));
         assert_eq!(a.theme.as_deref(), Some("dark"));
         assert_eq!(a.cwd, Some(PathBuf::from(r"C:\x y")));
+        assert_eq!(a.command, None);
+    }
+
+    #[test]
+    fn command_after_dashdash() {
+        let a = p(&["--cwd", r"D:\x", "--", "mimo", "-s", "ses_abc"]);
+        assert_eq!(a.cwd, Some(PathBuf::from(r"D:\x")));
+        assert_eq!(a.command.as_deref(), Some("mimo -s ses_abc"));
+
+        let b = p(&["--", "pwsh", "-Command", "1 + 1"]);
+        assert_eq!(b.command.as_deref(), Some("pwsh -Command \"1 + 1\""));
+
+        // `--` with nothing after it is not a command
+        let c = p(&["--cwd", r"C:\y", "--"]);
+        assert_eq!(c.cwd, Some(PathBuf::from(r"C:\y")));
+        assert_eq!(c.command, None);
+
+        // a whole command as ONE argument stays verbatim (no re-quoting)
+        let d = p(&["--", "mimo -s ses_abc"]);
+        assert_eq!(d.command.as_deref(), Some("mimo -s ses_abc"));
     }
 
     #[test]
