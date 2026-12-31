@@ -10,6 +10,7 @@ mod glass;
 mod i18n_tr;
 mod items;
 mod keys;
+mod open_tabs;
 mod palette;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod quake;
@@ -62,7 +63,7 @@ fn main() {
         return;
     }
     // Velopack's install hooks, and a downloaded update applied before anything opens (see update.rs)
-    update::startup();
+    let alone = update::startup();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let args = args::parse(std::env::args().skip(1));
     let theme_arg = args.theme.as_deref().map(ThemePref::from_setting);
@@ -72,6 +73,11 @@ fn main() {
     inal_ui::i18n::init(Some(&first.settings.language), args.lang.as_deref());
     inal_ui::i18n::add_turkish(i18n_tr::TR);
     let _ = LANG_ARG.set(args.lang.clone());
+    // "always open sessions in a new tab": an inalterm already running takes this start as a tab, and this process ends
+    // (no pipe reader: no inalterm runs, so the session opens in a window here, as always)
+    if !alone && first.settings.always_open_tabs && open_tabs::hand_off(args.cwd.as_deref()) {
+        return;
+    }
     // rustyfiles' "open in inalterm" passes a folder: a fresh window there; else the last layout comes back
     let start = match args.cwd.clone() {
         Some(cwd) => app::Start::Folder(Some(cwd)),
@@ -128,6 +134,9 @@ fn main() {
 
         #[cfg(windows)]
         quake::init(cx);
+
+        // a second inalterm's session, opened as a tab here ("always open sessions in a new tab")
+        open_tabs::serve(cx);
 
         // a restart (an update) hands its windows over: each comes back where it was, its shells still running
         match handed_over {
