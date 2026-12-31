@@ -102,6 +102,10 @@ pub struct Settings {
     pub padding: u16,
     /// Starting folder for new tabs: "active" (current tab's folder) or "home" (user home folder).
     pub new_tab_dir: String,
+    /// A new session opens as a tab in a window that is already open: a second inalterm (rustyfiles' "open in
+    /// inalterm", a shortcut) hands its folder to the one running, and New window opens a tab there too. Off, each of
+    /// them opens a window, as before.
+    pub always_open_tabs: bool,
     /// The drop-down window: a system-wide shortcut shows and hides a terminal over the top half of the screen (Windows).
     pub quake: bool,
     /// Its shortcut, spelled as in `keybindings`; "`" is the key left of 1 on every layout.
@@ -155,6 +159,7 @@ impl Default for Settings {
             dynamic_tab_titles: true,
             padding: 12,
             new_tab_dir: "active".into(),
+            always_open_tabs: false,
             quake: false,
             quake_key: "win-`".into(),
             shells: Vec::new(),
@@ -388,8 +393,18 @@ program = "   "
     }
 
     #[test]
+    fn sessions_open_in_tabs_only_when_asked() {
+        assert!(!Settings::default().always_open_tabs);
+        assert!(Settings::parse("always_open_tabs = true").unwrap().always_open_tabs);
+        // a value that can't be read keeps the default, and the rest still applies
+        let s = Settings::parse("always_open_tabs = \"yes\"\nfont_family = \"Consolas\"").unwrap();
+        assert!(!s.always_open_tabs);
+        assert_eq!(s.font_family, "Consolas");
+    }
+
+    #[test]
     fn round_trip() {
-        let s = Settings { backdrop: "glass".into(), font_size: 15.0, ..Settings::default() };
+        let s = Settings { backdrop: "glass".into(), font_size: 15.0, always_open_tabs: true, ..Settings::default() };
         assert_eq!(Settings::parse(&s.to_toml()).unwrap(), s);
     }
 

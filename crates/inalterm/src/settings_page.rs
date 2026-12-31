@@ -1535,6 +1535,7 @@ impl Render for SettingsPage {
             |s, v| s.new_tab_dir = v.into(),
             cx,
         );
+        let always_open_tabs = self.switch("always-open-tabs", s.always_open_tabs, |s| s.always_open_tabs = !s.always_open_tabs, cx);
         let mut shell_chips = vec![chip(t!("Automatic"), s.default_shell.is_empty(), |cx| Settings::update(cx, |s| s.default_shell.clear()))];
         for sh in shells::list(cx).to_vec() {
             let id = sh.id.clone();
@@ -1674,6 +1675,12 @@ impl Render for SettingsPage {
             r(self, t!("Confirm closing busy tabs"), Some(t!("Ask before closing a tab with a running program or agent")), confirm_close_busy),
             r(self, t!("Ctrl+A selects line in Unix shells"), Some(t!("Off sends Ctrl+A to bash/zsh as start of line")), ctrl_a_selects_line),
             r(self, t!("New tab folder"), Some(t!("Splits always stay in the active folder")), new_tab_dir),
+            r(
+                self,
+                t!("Always open sessions in a new tab"),
+                Some(t!("A second inalterm, and New window, open a tab in a window that is already open")),
+                always_open_tabs,
+            ),
             r(self, t!("Default shell"), Some(t!("What a new tab starts")), shell_chips),
             r(self, t!("Scrollback"), Some(t!("Lines each terminal keeps")), scrollback),
         ];

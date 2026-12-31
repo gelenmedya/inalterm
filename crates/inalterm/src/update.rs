@@ -21,10 +21,12 @@ const FIRST_CHECK: Duration = Duration::from_secs(30);
 const EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// Velopack's install, update and uninstall hooks (they return quickly and exit), and a downloaded update applied when
-/// this is the only inalterm running. The first thing `main` does.
-pub fn startup() {
+/// this is the only inalterm running. The first thing `main` does. Returns whether this start is alone (no other
+/// inalterm runs: a second one hands its session to the first when that setting is on).
+pub fn startup() -> bool {
     let alone = only_inalterm_running();
     VelopackApp::build().set_auto_apply_on_startup(alone).run();
+    alone
 }
 
 /// Looks for a newer version now and then, and downloads it for the next start. Does nothing outside a Velopack install.

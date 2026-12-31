@@ -745,6 +745,14 @@ impl Workspace {
         self.panes.update(cx, |p, cx| p.add_tab(item, window, cx));
     }
 
+    /// Opens a session that was asked for here: a second inalterm's folder (`open_tabs`), or New window with "always
+    /// open sessions in a new tab" on.
+    pub fn open_session(&mut self, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_terminal(None, cwd, window, cx);
+        self.focus_terminal(window, cx);
+        cx.notify();
+    }
+
     fn open_shell(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let shell = shells::find(id, cx).or_else(|| inal_term::pick_shell(id));
         self.open_terminal(shell, None, window, cx);
@@ -3353,9 +3361,14 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &keys::ZoomIn, _, cx| this.zoom(Some(1.), cx)))
             .on_action(cx.listener(|this, _: &keys::ZoomOut, _, cx| this.zoom(Some(-1.), cx)))
             .on_action(cx.listener(|this, _: &keys::ZoomReset, _, cx| this.zoom(None, cx)))
-            .on_action(cx.listener(|this, _: &keys::NewWindow, _, cx| {
+            .on_action(cx.listener(|this, _: &keys::NewWindow, window, cx| {
                 let cwd = this.active_terminal(cx).and_then(|t| t.read(cx).cwd());
-                crate::open_main_window(Start::Folder(cwd), cx);
+                // "always open sessions in a new tab": a window that is open takes it as a tab
+                if Settings::get(cx).always_open_tabs {
+                    this.open_session(cwd, window, cx);
+                } else {
+                    crate::open_main_window(Start::Folder(cwd), cx);
+                }
             }))
             // terminal actions from the palette while a page has the keyboard: the active terminal does them
             .on_action(cx.listener(|this, _: &inal_term::actions::Find, window, cx| this.with_terminal(window, cx, |t, cx| t.toggle_find(cx))))
