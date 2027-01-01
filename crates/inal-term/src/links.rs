@@ -180,9 +180,17 @@ fn trim_trailing(s: &str) -> &str {
     }
 }
 
-/// `src/main.rs:12:5` and `file.cs(12,5)` without the location.
+/// `src/main.rs:12:5` and `file.cs(12,5)` without the location, and `main.py:5:import os` (grep, ripgrep, linters)
+/// without the line of the file after it.
 fn strip_location(s: &str) -> &str {
     let mut s = s;
+    for (colon, _) in s.match_indices(':') {
+        let tail = &s[colon + 1..];
+        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && tail[digits..].starts_with(':') {
+            return &s[..colon];
+        }
+    }
     if let Some(open) = s.rfind('(')
         && s.ends_with(')')
         && s[open + 1..s.len() - 1].chars().all(|c| c.is_ascii_digit() || c == ',')
@@ -296,6 +304,12 @@ pub fn resolve_path(text: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     full.exists().then_some(full)
 }
 
+/// The file or folder a [`Candidate::Web`] names, if there is one. `main.py:5` is that file when it exists, and
+/// `localhost:3000` stays an address next to a folder of that name.
+pub fn resolve_web(text: &str, cwd: Option<&Path>) -> Option<PathBuf> {
+    resolve_path(text, cwd).or_else(|| resolve_path(strip_location(text), cwd).filter(|p| p.is_file()))
+}
+
 /// `%NAME%` replaced by that environment variable (`%LOCALAPPDATA%\rustyfiles`, as Windows' own dialogs and many
 /// tools print paths). A name that is not set stays as written.
 fn expand_env(text: &str) -> String {
@@ -378,7 +392,7 @@ pub fn find_below(cwd: &Path, rel: &str, budget: usize) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Candidate, expand_env, find, find_below, resolve_path, worth_searching_below};
+    use super::{Candidate, expand_env, find, find_below, resolve_path, resolve_web, worth_searching_below};
 
     // %VAR% is how Windows writes a variable and LOCALAPPDATA is a Windows one: the test is for Windows only
     #[cfg(windows)]
@@ -556,6 +570,27 @@ mod tests {
         assert_eq!(c, Candidate::Path("C:\\x\\y.cs".into()));
         let (c, _) = at("edit Cargo.toml please", "Cargo").unwrap();
         assert_eq!(c, Candidate::Path("Cargo.toml".into()));
+    }
+
+    #[test]
+    fn a_file_in_the_output_of_a_search() {
+        let (c, text) = at("main.py:5:import os", "main").unwrap();
+        assert_eq!((c, text.as_str()), (Candidate::Path("main.py".into()), "main.py"));
+        assert_eq!(at("docs/a.md:10:# Title", "docs").unwrap().0, Candidate::Path("docs/a.md".into()));
+        assert_eq!(at("C:\\x\\data.csv:5:2026-01-01,7", "data").unwrap().0, Candidate::Path("C:\\x\\data.csv".into()));
+        assert_eq!(at("app/a.py:3:1:E501 line too long", "app").unwrap().0, Candidate::Path("app/a.py".into()));
+        // the text of the line is no part of the link
+        assert_eq!(at("main.py:5:import os", "import"), None);
+        // an indented line leaves "main.py:5", which could be an address with a port: the file wins when it is there
+        assert_eq!(at("main.py:5:    import os", "main").unwrap().0, Candidate::Web("main.py:5".into()));
+        let dir = std::env::temp_dir().join(format!("inal-links-search-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("localhost")).unwrap();
+        std::fs::write(dir.join("main.py"), b"").unwrap();
+        assert_eq!(resolve_web("main.py:5", Some(&dir)), Some(dir.join("main.py")));
+        assert_eq!(resolve_web("main.py:5:3", Some(&dir)), Some(dir.join("main.py")));
+        assert_eq!(resolve_web("other.py:5", Some(&dir)), None);
+        assert_eq!(resolve_web("localhost:3000", Some(&dir)), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
