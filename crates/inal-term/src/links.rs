@@ -58,20 +58,62 @@ fn is_delimiter(c: char) -> bool {
     c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>' | '|' | '│' | '{' | '}' | '\0')
 }
 
-/// The link around character `at` of a line, with the range of characters it covers.
-pub fn find(line: &[char], at: usize) -> Option<(Candidate, Range<usize>)> {
-    if at >= line.len() || is_delimiter(line[at]) {
+/// Brackets and quotes of Chinese and Japanese text, and the curly ones of other languages.
+const WIDE_PAIRS: [(char, char); 13] = [
+    ('（', '）'), ('「', '」'), ('『', '』'), ('【', '】'), ('《', '》'), ('〈', '〉'), ('［', '］'), ('｛', '｝'), ('〔', '〕'),
+    ('｢', '｣'), ('“', '”'), ('‘', '’'), ('„', '“'),
+];
+
+/// Punctuation that is never part of a web address: Chinese and Japanese text has no space between an address and it
+/// ("（https://example.com/a）。").
+fn ends_address(c: char) -> bool {
+    matches!(c, '。' | '｡' | '、' | '､' | '，' | '．' | '：' | '；' | '！' | '？' | '～' | '…')
+        || WIDE_PAIRS.iter().any(|(open, close)| c == *open || c == *close)
+}
+
+/// The characters around `at` up to the nearest `stop` on each side.
+fn word_at(line: &[char], at: usize, stop: impl Fn(char) -> bool) -> Option<Range<usize>> {
+    if at >= line.len() || stop(line[at]) {
         return None;
     }
-    let mut start = at;
-    while start > 0 && !is_delimiter(line[start - 1]) {
-        start -= 1;
+    let start = line[..at].iter().rposition(|c| stop(*c)).map_or(0, |i| i + 1);
+    let end = line[at..].iter().position(|c| stop(*c)).map_or(line.len(), |i| at + i);
+    Some(start..end)
+}
+
+/// The link around character `at` of a line, with the range of characters it covers.
+pub fn find(line: &[char], at: usize) -> Option<(Candidate, Range<usize>)> {
+    if let Some(word) = word_at(line, at, |c| is_delimiter(c) || ends_address(c))
+        && let Some(found) = find_url(line, at, word)
+    {
+        return Some(found);
     }
-    let mut end = at + 1;
-    while end < line.len() && !is_delimiter(line[end]) {
-        end += 1;
-    }
+    let Range { start, end } = word_at(line, at, is_delimiter)?;
     let token: String = line[start..end].iter().collect();
+
+    // a path: strip brackets around it and a compiler's line:column after it
+    let lead = token.chars().take_while(|c| matches!(c, '(' | '[' | ',' | ';') || WIDE_PAIRS.iter().any(|(open, _)| c == open)).count();
+    let body: String = token.chars().skip(lead).collect();
+    let body = trim_trailing(&body);
+    // a web address written without its scheme (a file of that name still wins, see `Candidate::Web`)
+    if let Some(addr) = bare_address(trim_trailing(body.split(ends_address).next().unwrap_or(body))) {
+        let s = start + lead;
+        let e = s + addr.chars().count();
+        return (at >= s && at < e).then(|| (Candidate::Web(addr.to_string()), s..e));
+    }
+    let body = strip_location(body);
+    if body.is_empty() || body.contains("://") || !looks_like_path(body) {
+        return None;
+    }
+    let s = start + lead;
+    let e = s + body.chars().count();
+    (at >= s && at < e).then(|| (Candidate::Path(body.to_string()), s..e))
+}
+
+/// The address with a scheme, or the bare `www.` one, that covers `at` in this stretch of the line.
+fn find_url(line: &[char], at: usize, word: Range<usize>) -> Option<(Candidate, Range<usize>)> {
+    let start = word.start;
+    let token: String = line[word].iter().collect();
 
     // a URL may sit inside the token: "(see https://x.y/z)."
     for scheme in SCHEMES {
@@ -94,24 +136,7 @@ pub fn find(line: &[char], at: usize) -> Option<(Candidate, Range<usize>)> {
             return Some((Candidate::Url(format!("https://{url}")), s..e));
         }
     }
-
-    // a path: strip brackets around it and a compiler's line:column after it
-    let lead = token.chars().take_while(|c| matches!(c, '(' | '[' | ',' | ';')).count();
-    let body: String = token.chars().skip(lead).collect();
-    let body = trim_trailing(&body);
-    // a web address written without its scheme (a file of that name still wins, see `Candidate::Web`)
-    if let Some(addr) = bare_address(body) {
-        let s = start + lead;
-        let e = s + addr.chars().count();
-        return (at >= s && at < e).then(|| (Candidate::Web(addr.to_string()), s..e));
-    }
-    let body = strip_location(body);
-    if body.is_empty() || !looks_like_path(body) {
-        return None;
-    }
-    let s = start + lead;
-    let e = s + body.chars().count();
-    (at >= s && at < e).then(|| (Candidate::Path(body.to_string()), s..e))
+    None
 }
 
 /// A path with spaces in it ("C:\\Users\\me\\video drone v1.mp4"): around character `at`, the longest stretch of the line
@@ -168,10 +193,10 @@ fn trim_trailing(s: &str) -> &str {
     loop {
         let Some(last) = s.chars().last() else { return s };
         let drop = match last {
-            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' => true,
+            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | '。' | '、' | '，' | '；' | '：' => true,
             ')' => s.matches('(').count() < s.matches(')').count(),
             ']' => s.matches('[').count() < s.matches(']').count(),
-            _ => false,
+            _ => WIDE_PAIRS.iter().any(|(open, close)| last == *close && s.matches(*open).count() < s.matches(*close).count()),
         };
         if !drop {
             return s;
@@ -527,6 +552,29 @@ mod tests {
         assert_eq!(c, Candidate::Url("https://x.io/p?q=1".into()));
         let (c, _) = at("go to www.rust-lang.org", "rust").unwrap();
         assert_eq!(c, Candidate::Url("https://www.rust-lang.org".into()));
+    }
+
+    #[test]
+    fn full_width_punctuation_ends_an_address() {
+        let url = |u: &str| Some(Candidate::Url(u.into()));
+        let first = |line: &str, needle: &str| at(line, needle).map(|(c, _)| c);
+        assert_eq!(at("详见文档（https://example.com/a）。", "example"), Some((Candidate::Url("https://example.com/a".into()), "https://example.com/a".into())));
+        assert_eq!(first("打开https://example.com/a，然后登录", "example"), url("https://example.com/a"));
+        assert_eq!(first("「https://example.com/a」を開く", "example"), url("https://example.com/a"));
+        assert_eq!(first("see “https://example.com/a”.", "example"), url("https://example.com/a"));
+        assert_eq!(first("（www.example.com/a）", "example"), url("https://www.example.com/a"));
+        assert_eq!(first("（example.com/a）。", "example"), Some(Candidate::Web("example.com/a".into())));
+        // each of two addresses, and nothing for the words after one
+        let two = "https://example.com/a、https://example.org/b。完了";
+        assert_eq!(first(two, "example.com"), url("https://example.com/a"));
+        assert_eq!(first(two, "example.org"), url("https://example.org/b"));
+        assert_eq!(first(two, "完了"), None);
+        // letters of any language stay in the address
+        assert_eq!(first("https://ja.wikipedia.org/wiki/日本_(曖昧さ回避)", "wiki/"), url("https://ja.wikipedia.org/wiki/日本_(曖昧さ回避)"));
+        // a path loses the punctuation around it, and keeps its own
+        assert_eq!(first("（C:\\x\\a.txt）。", "x"), Some(Candidate::Path("C:\\x\\a.txt".into())));
+        assert_eq!(first("C:\\x\\报告（1）.pdf", "x"), Some(Candidate::Path("C:\\x\\报告（1）.pdf".into())));
+        assert_eq!(first("C:\\x\\资料（新）", "x"), Some(Candidate::Path("C:\\x\\资料（新）".into())));
     }
 
     #[test]
