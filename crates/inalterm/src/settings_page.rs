@@ -23,6 +23,7 @@ use inal_ui::motion::{Clock, Motion, springs};
 use inal_ui::{Settings, TerminalColors, Theme, t};
 use inal_zed::{Draft, Role, Swatch, ThemeEntry};
 
+use crate::font_field::{FontField, has_longer_name, one_width};
 use crate::{keys, shells, sound};
 
 pub enum SettingsEvent {
@@ -80,6 +81,7 @@ pub struct SettingsPage {
     name_input: Entity<InputState>,
     hex_input: Entity<InputState>,
     accent_input: Entity<InputState>,
+    font_field: Entity<FontField>,
     /// Texts to put in the fields at the next frame (setting one needs the window).
     pending: Vec<(Entity<InputState>, String)>,
     /// The shortcut action id currently being recorded (waiting for a keypress).
@@ -114,6 +116,8 @@ impl SettingsPage {
         let accent_input = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB"));
         let current_accent = Settings::get(cx).accent.clone();
         accent_input.update(cx, |i, cx| i.set_value(current_accent, window, cx));
+        let focus_handle = cx.focus_handle();
+        let font_field = cx.new(|cx| FontField::new(focus_handle.clone(), window, cx));
         let subs = vec![
             cx.observe_global::<Settings>(|_, cx| cx.notify()),
             cx.observe_global::<Theme>(|_, cx| cx.notify()),
@@ -168,7 +172,7 @@ impl SettingsPage {
         clock.tick(Instant::now());
         let opened = clock.now();
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             scroll: ScrollHandle::new(),
             clock,
             opened,
@@ -186,6 +190,7 @@ impl SettingsPage {
             name_input,
             hex_input,
             accent_input,
+            font_field,
             pending: Vec::new(),
             recording: None,
             recorder: None,
@@ -1349,6 +1354,17 @@ fn base_swatch(cx: &App) -> Swatch {
     }
 }
 
+/// Whether a family's name sounds like a fixed-width one; [`one_width`] has the last word. Nerd Fonts write "Mono" and "Code" without
+/// a space before them and end in their own words ("JetBrainsMono NF", "FiraCode Nerd Font").
+fn may_be_mono(name: &str) -> bool {
+    let l = name.to_lowercase();
+    // (Monotype Corsiva; Global Monospace is an alias of Windows', not a font)
+    if l.contains("monotype") || l.contains("monospace") {
+        return false;
+    }
+    l.contains("mono") || l.ends_with(" code") || l.contains("nerd font") || l.split(' ').any(|w| matches!(w, "nf" | "nfm"))
+}
+
 /// The monospace families installed here, best known first (each chip is drawn in its own font).
 fn mono_fonts(cx: &App) -> Vec<SharedString> {
     const KNOWN: &[&str] = &[
@@ -1364,9 +1380,10 @@ fn mono_fonts(cx: &App) -> Vec<SharedString> {
     let all = cx.text_system().all_font_names();
     let mut out: Vec<SharedString> = KNOWN_MAC.iter().chain(KNOWN.iter()).filter(|k| all.iter().any(|a| a == *k)).map(|k| SharedString::from(*k)).collect();
     for name in &all {
-        let l = name.to_lowercase();
-        let mono = l.contains(" mono") || l.ends_with(" code") || l.contains("nerd font mono") || l.contains("nf mono");
-        if mono && !out.iter().any(|o| o.as_ref() == name) && out.len() < 24 {
+        if out.len() >= 24 {
+            break;
+        }
+        if may_be_mono(name) && !has_longer_name(name, &all) && !out.iter().any(|o| o.as_ref() == name) && one_width(name, cx.text_system()) {
             out.push(name.clone().into());
         }
     }
@@ -1662,6 +1679,7 @@ impl Render for SettingsPage {
         let quake_rows = Vec::new();
         let mut terminal_rows = vec![
             r(self, t!("Font"), None, font_chips),
+            r(self, t!("Font name"), Some(t!("Type a few letters or pick from the list")), self.font_field.clone().into_any_element()),
             r(self, t!("Font size"), Some(t!("Ctrl+= and Ctrl+- change one terminal")), font_size),
             r(self, t!("Line height"), None, line_height),
             r(self, t!("Font weight"), Some(t!("Bold text is heavier by as much")), font_weight),
@@ -1919,4 +1937,20 @@ fn quake_keys() -> &'static [(&'static str, &'static str)] {
         let key = crate::quake::left_of_one();
         [("win-`", "Win"), ("ctrl-`", "Ctrl"), ("alt-`", "Alt")].map(|(k, m)| (k, &*format!("{m} + {key}").leak())).to_vec()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    // not `super::*`: gpui's glob brings its own `test` macro
+    use super::may_be_mono;
+
+    #[test]
+    fn nerd_fonts_are_taken_for_fixed_width_ones() {
+        for name in ["JetBrainsMono NF", "JetBrainsMono Nerd Font", "FiraCode Nerd Font Mono", "CaskaydiaCove NFM", "Hack Nerd Font", "DejaVu Sans Mono", "Cascadia Code"] {
+            assert!(may_be_mono(name), "{name}");
+        }
+        for name in ["Segoe UI", "Monotype Corsiva", "Global Monospace", "Arial", "Barcode"] {
+            assert!(!may_be_mono(name), "{name}");
+        }
+    }
 }

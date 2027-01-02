@@ -99,6 +99,8 @@ pub static TR: &[(&str, &str)] = &[
     ("Use the program's title", "Programın başlığını kullan"),
     ("Name this tab “{name}”", "Sekmenin adı “{name}” olsun"),
     ("A name for this tab (empty: the program's title)", "Bu sekmeye bir ad (boş: programın başlığı)"),
+    ("Font name", "Yazı tipi adı"),
+    ("Type a few letters or pick from the list", "Birkaç harf yazın ya da listeden seçin"),
     ("Font weight", "Yazı kalınlığı"),
     ("Bold text is heavier by as much", "Kalın yazı da o kadar kalınlaşır"),
     ("Light weight", "İnce"),
