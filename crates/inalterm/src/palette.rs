@@ -648,7 +648,7 @@ pub fn fuzzy(q: &[char], text: &str) -> Option<(i32, Vec<Range<usize>>)> {
 }
 
 /// Char-index runs to byte ranges of `text` (lower-casing can change lengths: then no highlight).
-fn char_ranges_to_bytes(text: &str, ranges: &[Range<usize>]) -> Vec<Range<usize>> {
+pub fn char_ranges_to_bytes(text: &str, ranges: &[Range<usize>]) -> Vec<Range<usize>> {
     if ranges.is_empty() || text.to_lowercase().chars().count() != text.chars().count() {
         return Vec::new();
     }

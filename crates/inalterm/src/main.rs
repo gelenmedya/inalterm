@@ -6,6 +6,7 @@ mod app;
 mod admin;
 mod args;
 mod handoff;
+mod font_field;
 mod glass;
 mod i18n_tr;
 mod items;
@@ -93,6 +94,7 @@ fn main() {
         #[cfg(target_os = "macos")]
         keys::set_menus(cx);
         palette::bind_keys(cx);
+        font_field::bind_keys(cx);
         cx.observe_global::<inal_ui::Settings>(keys::apply_keybindings).detach();
         cx.on_action(|_: &keys::Quit, cx| {
             cx.defer(|cx| {
